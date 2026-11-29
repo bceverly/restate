@@ -168,7 +168,10 @@ user's, readable by no one else, in a directory only their owner can change.
 `restate features` says `"image_from": true`; its `grant_keys` gains
 `snapshot` and `once`, so a program writes them only to a proxy that reads
 them (an older proxy refuses a grant with a key it does not know, and so
-grants nothing, which is the safe way to fail).
+grants nothing, which is the safe way to fail). Those are restate's own:
+the proxy, upgraded apart from it, may be older. A program writing grants
+on the storage host asks the proxy itself, `restate-proxy --features`,
+whose `grant_keys` are the keys that proxy reads.
 
 ## Tests
 

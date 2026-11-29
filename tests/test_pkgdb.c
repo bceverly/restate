@@ -564,6 +564,28 @@ static void test_tool_packages(void)
     e = find(&m, "/usr/bin/base");
     CHECK(e && e->cls == RS_CLASS_BASELINE && !e->package);
     rs_index_free(&m);
+
+    TEST_CASE("scan: a kept file its package has as it is, kept as state");
+    {
+        /* What the kit keeps -- the restate making the capture, installed
+         * from a package -- whole, though the walk reaches it before
+         * visit_kept does and its package has it unchanged. */
+        static const char *const keep[] = { "/usr/local/bin/new", "/usr/bin/base" };
+
+        o.keep = keep;
+        o.nkeep = 2;
+        rs_index_init(&m);
+        CHECK(rs_scan(&o, &m, &st, &err));
+        e = find(&m, "/usr/local/bin/new");
+        CHECK(e && e->cls == RS_CLASS_STATE && !e->package);
+        e = find(&m, "/usr/bin/base");
+        CHECK(e && e->cls == RS_CLASS_STATE);
+        e = find(&m, "/usr/local/bin/old");
+        CHECK(e && e->cls == RS_CLASS_BASELINE && e->package);
+        rs_index_free(&m);
+        o.keep = NULL;
+        o.nkeep = 0;
+    }
     rs_pkgdb_free(&db);
     free(text);
 

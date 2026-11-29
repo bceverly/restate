@@ -56,6 +56,7 @@ struct walk {
     unsigned                   max_depth;
     bool                       failed;    /* the store callback gave up */
     bool                       forced;    /* visiting a kept path: state, whatever the rules */
+    const char *const         *kept;      /* opts->keep, sorted */
     bool                       deferring; /* visiting a deferred group, at the end */
     bool                       gone;      /* what visit is recording was removed under it */
 };
@@ -1347,6 +1348,18 @@ static void visit(struct walk *w, int dirfd, const char *name, /* NOLINT(misc-no
     (void)close(fd);
 }
 
+static int compare_paths(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Whether `path` is one of opts->keep. */
+static bool kept_at(const struct walk *w, const char *path)
+{
+    return w->opts->nkeep > 0 &&
+           bsearch(&path, w->kept, w->opts->nkeep, sizeof(*w->kept), compare_paths) != NULL;
+}
+
 static void walk_dir(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
                      const char *tree_path, unsigned depth)
 {
@@ -1375,7 +1388,14 @@ static void walk_dir(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
         {
             char *path = child_path(tree_path, names[i]);
 
+            /* A kept path the walk reaches is kept as visit_kept would
+             * keep it -- its content, even where its package has it as it
+             * is -- since visit_kept goes by what is recorded already. */
+            bool was = w->forced;
+
+            w->forced = was || kept_at(w, path);
             visit(w, dirfd, names[i], path, depth);
+            w->forced = was;
             free(path);
         }
         free(names[i]);
@@ -1532,8 +1552,8 @@ static bool visit_deferred(struct walk *w, int rootfd)
     return true;
 }
 
-bool rs_scan(const struct rs_scan_opts *opts, struct rs_index *out,
-             struct rs_scan_stats *stats, struct rs_buf *err)
+static bool scan(const struct rs_scan_opts *opts, const char *const *kept,
+                 struct rs_index *out, struct rs_scan_stats *stats, struct rs_buf *err)
 {
     struct walk                  w;
     struct stat                  st;
@@ -1571,6 +1591,7 @@ bool rs_scan(const struct rs_scan_opts *opts, struct rs_index *out,
     }
     memset(&w, 0, sizeof(w));
     w.opts = opts;
+    w.kept = kept;
     out->records_flags = rs_chflags_supported();
     out->records_acls = rs_acl_supported();
     w.out = out;
@@ -1626,5 +1647,22 @@ bool rs_scan(const struct rs_scan_opts *opts, struct rs_index *out,
         rs_buf_addf(err, "internal error: %s", dup.data);
     }
     rs_buf_free(&dup);
+    return ok;
+}
+
+bool rs_scan(const struct rs_scan_opts *opts, struct rs_index *out,
+             struct rs_scan_stats *stats, struct rs_buf *err)
+{
+    const char **kept = NULL;
+    bool         ok;
+
+    if (opts->nkeep > 0)
+    {
+        kept = rs_xreallocarray(NULL, opts->nkeep, sizeof(*kept));
+        memcpy(kept, opts->keep, opts->nkeep * sizeof(*kept));
+        qsort(kept, opts->nkeep, sizeof(*kept), compare_paths);
+    }
+    ok = scan(opts, (const char *const *)kept, out, stats, err);
+    free(kept);
     return ok;
 }

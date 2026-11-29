@@ -61,7 +61,7 @@ restate-proxy \- serve restate repositories over HTTPS, append-only
 .IR DIR ]
 .br
 .B restate-proxy
-.BR \-\-version " | " \-\-help
+.BR \-\-features " | " \-\-version " | " \-\-help
 .SH DESCRIPTION
 .B restate-proxy
 runs on the machine that stores
@@ -196,6 +196,19 @@ if given.
 .B \-\-repository
 .I DIR
 has to hold the snapshot, with its pack list. Print the grant's file name.
+.TP
+.B \-\-features
+Print what this proxy reads and does, as one JSON object, schema 1:
+.BR version ,
+.BR protocol ,
+.BR grant_keys ,
+the keys a grant may have, and
+.BR restore_grant .
+A program that writes grants asks this of the proxy that will read them,
+not
+.B restate features
+of the restate beside it: the two are upgraded apart, and a proxy refuses a
+grant with a key it does not know.
 .TP
 .B \-\-version
 Print the version, the protocol version and the TLS library.

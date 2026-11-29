@@ -93,8 +93,10 @@ struct rs_scan_opts {
     bool                   count_only;
     /* Files recorded and kept as state whatever the rules say, even under a
      * directory the walk leaves out: the packages no repository has, from
-     * apt's and snapd's caches. Each is reached as the walk reaches anything,
-     * one directory at a time, never through a symlink. */
+     * apt's and snapd's caches, and the restate making the capture. Each is
+     * reached as the walk reaches anything, one directory at a time, never
+     * through a symlink, and is state where the walk reaches it too: its
+     * content kept, even where a package has it as it is. */
     const char *const     *keep;
     size_t                 nkeep;
     /* Mount points recorded and gone no further into, as paths beneath the

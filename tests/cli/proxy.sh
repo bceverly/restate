@@ -80,6 +80,18 @@ usable() {
 expect 0 "--version" -- "$BIN" --version
 contains "$OUT" "restate-proxy " "--version names the program"
 contains "$OUT" "protocol 1" "--version names the protocol"
+expect 0 "--features" -- "$BIN" --features
+contains "$OUT" '"grant_keys": [' "--features names the grant keys"
+contains "$OUT" '"once"' "--features has once"
+contains "$OUT" '"snapshot"' "--features has snapshot"
+contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
+if command -v python3 > /dev/null 2>&1; then
+  if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
+    ok
+  else
+    fail "--features is not JSON"
+  fi
+fi
 expect 0 "--help" -- "$BIN" --help
 contains "$OUT" "--check-grants" "--help lists --check-grants"
 expect 2 "no arguments" -- "$BIN"

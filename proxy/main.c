@@ -74,7 +74,7 @@ static void usage(FILE *out)
                   "       restate-proxy --restore-grant CLIENT --repository DIR --snapshot NAME\n"
                   "                     --token-file FILE [--hours N] [--label TEXT]\n"
                   "                     [--grants DIR]\n"
-                  "       restate-proxy --version | --help\n"
+                  "       restate-proxy --features | --version | --help\n"
                   "\n"
                   "  --serve               serve the repositories the grants allow over HTTPS,\n"
                   "                        until SIGTERM; SIGHUP reads the grants again\n"
@@ -104,6 +104,8 @@ static void usage(FILE *out)
                   "                        for N hours (24, at most 168): its token into\n"
                   "                        --token-file, which must not exist, and the grant\n"
                   "                        DIR/CLIENT.conf, which must not either\n"
+                  "  --features            what this proxy reads and does, as JSON: the\n"
+                  "                        grant keys it knows, for a program writing grants\n"
                   "  --version             print the version and the TLS library\n"
                   "  --help                print this\n");
 }
@@ -116,6 +118,29 @@ static int finish(int status)
         return RESTATE_EXIT_TROUBLE;
     }
     return status;
+}
+
+/*
+ * What this proxy reads and does, as JSON, schema 1: for a program that
+ * writes grants, the keys it may write -- this proxy's, which need not be
+ * those of the restate beside it (restate features), if one was upgraded
+ * and not the other.
+ */
+static int features(void)
+{
+    const char *const *keys;
+    size_t             n;
+    size_t             i;
+
+    (void)printf("{\"schema\": 1, \"version\": \"%s\", \"protocol\": 1, \"grant_keys\": [",
+                 RESTATE_VERSION);
+    keys = rs_grant_keys(&n);
+    for (i = 0; i < n; i++)
+    {
+        (void)printf("%s\"%s\"", i > 0 ? ", " : "", keys[i]);
+    }
+    (void)printf("], \"restore_grant\": true}\n");
+    return finish(RESTATE_EXIT_OK);
 }
 
 static int check_grants(const char *dir, bool json)
@@ -539,6 +564,10 @@ int main(int argc, char **argv)
     {
         (void)printf("restate-proxy %s (protocol 1, %s)\n", RESTATE_VERSION, rs_tls_library());
         return finish(RESTATE_EXIT_OK);
+    }
+    if (argc == 2 && strcmp(argv[1], "--features") == 0)
+    {
+        return features();
     }
     if (argc >= 2 && strcmp(argv[1], "--serve") == 0)
     {
