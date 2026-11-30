@@ -1214,6 +1214,41 @@ static char *restate_form(const char *a)
     return rs_xstrdup(a);
 }
 
+/* Where restate makes its temporary files, as TMPDIR, in restate's form:
+ * Windows' own place for them where TMPDIR does not say, and a TMPDIR given
+ * as Windows writes it ("D:\a\_temp") made "/D:/a/_temp". */
+void rs_win_tmpdir(void)
+{
+    const char *given = getenv("TMPDIR"); /* Flawfinder: ignore */
+
+    if (given && *given == '/')
+    {
+        return;
+    }
+    if (given && *given)
+    {
+        char *r = rs_win_from_native(given);
+
+        (void)_putenv_s("TMPDIR", r);
+        free(r);
+        return;
+    }
+    {
+        wchar_t tmp[MAX_PATH + 1];
+        DWORD   len = GetTempPathW(MAX_PATH + 1, tmp);
+
+        if (len > 0 && len <= MAX_PATH)
+        {
+            char *u = to_utf8(tmp);
+            char *r = rs_win_from_native(u);
+
+            (void)_putenv_s("TMPDIR", r);
+            free(u);
+            free(r);
+        }
+    }
+}
+
 void rs_win_args(int *argc, char ***argv)
 {
     int       n = 0;
@@ -1239,23 +1274,7 @@ void rs_win_args(int *argc, char ***argv)
     LocalFree(w);
     *argc = n;
     *argv = out;
-    /* Where restate makes its temporary files: Windows' own place for them,
-     * where TMPDIR does not say. */
-    if (!getenv("TMPDIR")) /* Flawfinder: ignore */
-    {
-        wchar_t tmp[MAX_PATH + 1];
-        DWORD   len = GetTempPathW(MAX_PATH + 1, tmp);
-
-        if (len > 0 && len <= MAX_PATH)
-        {
-            char *u = to_utf8(tmp);
-            char *r = rs_win_from_native(u);
-
-            (void)_putenv_s("TMPDIR", r);
-            free(u);
-            free(r);
-        }
-    }
+    rs_win_tmpdir();
     /* Binary, as a descriptor is everywhere else, and UTF-8 on the console. */
     (void)_setmode(0, _O_BINARY);
     (void)_setmode(1, _O_BINARY);

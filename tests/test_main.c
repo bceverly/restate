@@ -360,9 +360,14 @@ static bool wanted(const char *name)
 
 int main(int argc, char **argv)
 {
-    char *self = argc > 0 ? realpath(argv[0], NULL) : NULL;
+    char *self;
     int   report_fd;
 
+#ifdef _WIN32
+    /* TMPDIR as restate's own main makes it, before anything reads it. */
+    rs_win_tmpdir();
+#endif
+    self = argc > 0 ? realpath(argv[0], NULL) : NULL;
 #ifdef RS_WITH_PROXY
     if (argc == 6 && strcmp(argv[1], "--tls-serve") == 0)
     {

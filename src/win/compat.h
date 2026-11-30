@@ -588,6 +588,9 @@ int     rs_win_stream_write(int fd, const char *name, const void *value, size_t 
 /* The arguments main() was given, as UTF-8 in restate's form of a path
  * (see the top): Windows gives them in UTF-16. */
 void rs_win_args(int *argc, char ***argv);
+/* TMPDIR in restate's form, Windows' own place where it is not set (rs_win_args
+ * does this; the tests' main calls it itself). */
+void rs_win_tmpdir(void);
 /* Turns on the privileges a backup and a restore need (backup, restore,
  * security, ownership); false if the process has none of them. */
 bool rs_win_privileges(void);

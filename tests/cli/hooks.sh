@@ -81,7 +81,12 @@ EOF
 # The system's, as each answers: ps lists the postmaster(s) PS_LIST names.
 cat > stubs/ps << EOF
 #!/bin/sh
-printf '%b' "\${PS_LIST-4242 $WORK/pgbin/postgres -D $WORK/data\n}"
+# (The default is set apart: in OpenBSD's sh, a backslash inside "\${X-...}"
+# is dropped, and \n in it would be an n.)
+if [ -z "\${PS_LIST+set}" ]; then
+  PS_LIST='4242 $WORK/pgbin/postgres -D $WORK/data\n'
+fi
+printf '%b' "\$PS_LIST"
 echo "4300 /usr/sbin/sshd -D"
 EOF
 cat > stubs/service << EOF

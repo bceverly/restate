@@ -420,6 +420,10 @@ BSD_STAGE := pkg-stage
 # pkgsrc's packages go under /usr/pkg; FreeBSD's and OpenBSD's under /usr/local.
 BSD_PREFIX = $(if $(filter NetBSD,$(shell uname -s)),/usr/pkg,$(prefix))
 BSD_MANDIR = $(if $(filter OpenBSD NetBSD,$(shell uname -s)),$(BSD_PREFIX)/man,$(mandir))
+# Every directory named, not prefix alone: those made from it are exported,
+# and a sub-make keeps what it is handed over what it would make of prefix.
+BSD_DIRS = prefix=$(BSD_PREFIX) exec_prefix=$(BSD_PREFIX) sbindir=$(BSD_PREFIX)/sbin \
+           mandir=$(BSD_MANDIR)
 
 # Then restate-proxy's, the same way, where its TLS library is here (the
 # base system's on each BSD).
@@ -427,11 +431,11 @@ BSD_MANDIR = $(if $(filter OpenBSD NetBSD,$(shell uname -s)),$(BSD_PREFIX)/man,$
 bsd-pkg: build ## Build this BSD's binary packages (restate, restate-proxy) into dist/
 	@rm -rf $(BSD_STAGE)
 	@$(MAKE) --no-print-directory install-tree DESTDIR=$(CURDIR)/$(BSD_STAGE) \
-	         prefix=$(BSD_PREFIX) mandir=$(BSD_MANDIR) > /dev/null
+	         $(BSD_DIRS) > /dev/null
 	@scripts/build-bsd-pkg.sh $(BSD_STAGE) dist
 	@rm -rf $(BSD_STAGE)
 	@$(if $(PROXY_OK),$(MAKE) --no-print-directory install-proxy-tree \
-	         DESTDIR=$(CURDIR)/$(BSD_STAGE) prefix=$(BSD_PREFIX) mandir=$(BSD_MANDIR) \
+	         DESTDIR=$(CURDIR)/$(BSD_STAGE) $(BSD_DIRS) \
 	         > /dev/null \
 	   && scripts/build-bsd-pkg.sh --proxy $(BSD_STAGE) dist,$(PROXY_MISSING))
 	@rm -rf $(BSD_STAGE)

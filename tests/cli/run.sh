@@ -659,7 +659,13 @@ if [ -n "$(ls ownrepo/snapshots 2> /dev/null)" ]; then
     expect 2 "--image-from for another processor" -- \
       "$BIN" autoinstall --image-from "$RB" --image-token-file rb.token --target vm \
       --arch "$OTHER_ARCH" ownrepo
-    contains "$ERR" "the restate in the snapshot's kit" "says the kit's restate is not that one's"
+    if [ "$(uname -s)" = Darwin ]; then
+      # A Mac's snapshot: no installer's file to make of it, whatever the
+      # processor (its kit's restate is Mach-O, not ELF, and not compared).
+      contains "$ERR" "autoinstall files are for Ubuntu and Windows" "says no installer takes it"
+    else
+      contains "$ERR" "the restate in the snapshot's kit" "says the kit's restate is not that one's"
+    fi
   fi
   # On Ubuntu, the file; elsewhere autoinstall refuses the system, after it
   # has made all the rest.
