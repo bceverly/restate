@@ -338,7 +338,7 @@ bool rs_winauto(const struct rs_jval *machine, const struct rs_auto_opts *o, str
                   "  Before using it, replace every CHANGE-ME: each user's password, which\n"
                   "  is in this file as Setup needs it (keep the file as you would the\n"
                   "  passwords), and, for an image, where it is. The registry's hives are\n"
-                  "  not restored into the running system (see restate buildsheet).\n-->\n");
+                  "  not restored into the running system: see restate buildsheet.\n-->\n");
     rs_buf_addstr(out, "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" "
                        "xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\n");
 

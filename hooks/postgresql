@@ -110,7 +110,9 @@ case "$name" in
 [0-9]*-*) unit="postgresql@$name" cluster=$(printf '%s' "$name" | sed 's/-/\//') ;;
 *) unit=postgresql cluster= ;;
 esac
-(umask 077 && mkdir -p "$state")
+case "$action" in
+pause | resume) (umask 077 && mkdir -p "$state") ;;
+esac
 stopped="$state/postgresql-$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')"
 
 say() { echo "restate hook: postgresql $name: $*" >&2; }
@@ -330,7 +332,11 @@ esac
 
 # Off Linux, the cluster, found before anything is done -- for resume, as
 # pause wrote it down.
-if [ "$rs_os" != Linux ] && [ "$action" != resume ]; then
+# Asked its paths with no one cluster to name, it names none, and says
+# nothing: pause, which runs next, says why.
+if [ "$rs_os" != Linux ] && [ "$action" = paths ]; then
+  target 2> /dev/null || exit 2
+elif [ "$rs_os" != Linux ] && [ "$action" != resume ]; then
   target || exit 1
 fi
 

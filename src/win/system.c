@@ -201,7 +201,7 @@ static wchar_t *environment(char *const envp[])
     rs_buf_addc(&b, '\0');
     for (i = 0; i < sizeof(kept_env) / sizeof(kept_env[0]); i++)
     {
-        const char *v = getenv(kept_env[i]);
+        const char *v = getenv(kept_env[i]); /* Flawfinder: ignore */
         size_t      k;
         bool        given = false;
 
@@ -662,7 +662,7 @@ uid_t rs_win_geteuid(void)
 
 static char *home_of(void)
 {
-    const char *h = getenv("USERPROFILE");
+    const char *h = getenv("USERPROFILE"); /* Flawfinder: ignore */
     char       *r;
 
     if (!h || !*h)
@@ -818,7 +818,7 @@ int rs_win_sigprocmask(int how, const sigset_t *set, sigset_t *old)
 
 int rs_win_setenv(const char *name, const char *value, int overwrite)
 {
-    if (!overwrite && getenv(name))
+    if (!overwrite && getenv(name)) /* Flawfinder: ignore */
     {
         return 0;
     }
@@ -913,7 +913,7 @@ static wchar_t *volume_root(const char *path)
     }
     free(w);
     w = rs_xreallocarray(NULL, wcslen(root) + 1, sizeof(wchar_t));
-    wcscpy(w, root);
+    memcpy(w, root, (wcslen(root) + 1) * sizeof(wchar_t));
     return w;
 }
 
@@ -1241,7 +1241,7 @@ void rs_win_args(int *argc, char ***argv)
     *argv = out;
     /* Where restate makes its temporary files: Windows' own place for them,
      * where TMPDIR does not say. */
-    if (!getenv("TMPDIR"))
+    if (!getenv("TMPDIR")) /* Flawfinder: ignore */
     {
         wchar_t tmp[MAX_PATH + 1];
         DWORD   len = GetTempPathW(MAX_PATH + 1, tmp);

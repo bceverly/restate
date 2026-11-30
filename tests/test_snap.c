@@ -718,7 +718,7 @@ static void test_apfs(const char *dir)
     TEST_CASE("vss: each NTFS and ReFS volume a shadow copy's, a share read as it is");
     {
         static const char *const echoing[] = { "/usr/bin/echo", "/bin/echo" };
-        struct rs_mount          win[] = {
+        const struct rs_mount    win[] = {
             mount_of("/", "ntfs", "\\\\?\\Volume{1}\\", false),
             mount_of("/D:", "refs", "\\\\?\\Volume{2}\\", false),
             mount_of("/Z:", "cifs", "\\\\srv\\share", false),
@@ -757,17 +757,25 @@ static void test_apfs(const char *dir)
 
         /* One taken, then deleted -- and, where that fails, said with the
          * command that deletes it. */
-        CHECK(rs_snap_plan("/", win, 1, false, "restate-T-1", &z, &err));
-        z.fs[0].taken = true;
-        z.fs[0].file = rs_xstrdup("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345}");
-        rs_program_set_paths(RS_PROG_POWERSHELL, failing, 2);
-        CHECK(!rs_snap_release(&z, &err));
-        CHECK_CONTAINS(err.data ? err.data : "", "vssadmin delete shadows /shadow={0C9F2A3E");
-        rs_buf_reset(&err);
-        rs_program_set_paths(RS_PROG_POWERSHELL, working, 2);
-        CHECK(rs_snap_release(&z, &err));
-        CHECK(!z.fs[0].taken);
-        rs_snap_free(&z);
+        if (stands_in(RS_PROG_POWERSHELL, working, 2, 0) &&
+            stands_in(RS_PROG_POWERSHELL, failing, 2, 1))
+        {
+            CHECK(rs_snap_plan("/", win, 1, false, "restate-T-1", &z, &err));
+            z.fs[0].taken = true;
+            z.fs[0].file = rs_xstrdup("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345}");
+            rs_program_set_paths(RS_PROG_POWERSHELL, failing, 2);
+            CHECK(!rs_snap_release(&z, &err));
+            CHECK_CONTAINS(err.data ? err.data : "", "vssadmin delete shadows /shadow={0C9F2A3E");
+            rs_buf_reset(&err);
+            rs_program_set_paths(RS_PROG_POWERSHELL, working, 2);
+            CHECK(rs_snap_release(&z, &err));
+            CHECK(!z.fs[0].taken);
+            rs_snap_free(&z);
+        } else
+        {
+            (void)printf("  (vss release tests skipped: true and false run as powershell here "
+                         "do not exit 0 and 1)\n");
+        }
         rs_snap_pretend_devices(false);
         rs_program_set_paths(RS_PROG_POWERSHELL, NULL, 0);
 #else

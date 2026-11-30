@@ -2710,11 +2710,12 @@ static void windows_sheet(struct sheet *s)
     if (fw)
     {
         const struct rs_jval *sb = rs_jobject_get(fw, "secure_boot");
+        const char           *on = "";
 
-        const char           *on = sb && sb->type == RS_JBOOL && sb->b ? ", Secure Boot on"
-                                    : sb && sb->type == RS_JBOOL      ? ", Secure Boot off"
-                                                                      : "";
-
+        if (sb && sb->type == RS_JBOOL)
+        {
+            on = sb->b ? ", Secure Boot on" : ", Secure Boot off";
+        }
         say(s, "  Firmware   %s%s", str_or(fw, "type", "?"), on);
     }
     for (i = 0; disks && disks->type == RS_JARRAY && i < disks->n; i++)

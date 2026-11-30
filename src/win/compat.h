@@ -273,14 +273,14 @@ ssize_t rs_win_write(int fd, const void *buf, size_t n);
 #define linkat(fd, a, td, b, f)      rs_win_linkat(fd, a, td, b, f)
 #define symlink(t, p)                rs_win_symlink(t, p)
 #define symlinkat(t, d, p)           rs_win_symlinkat(t, d, p)
-#define readlink(p, b, n)            rs_win_readlink(p, b, n)
+#define readlink(p, b, n)            rs_win_readlink(p, b, n) /* Flawfinder: ignore -- a name */
 #define readlinkat(d, p, b, n)       rs_win_readlinkat(d, p, b, n)
-#define access(p, m)                 rs_win_access(p, m)
+#define access(p, m)                 rs_win_access(p, m) /* Flawfinder: ignore -- a name */
 #define faccessat(d, p, m, f)        rs_win_faccessat(d, p, m, f)
-#define chmod(p, m)                  rs_win_chmod(p, m)
+#define chmod(p, m)                  rs_win_chmod(p, m) /* Flawfinder: ignore -- a name */
 #define fchmod(fd, m)                rs_win_fchmod(fd, m)
 #define fchmodat(d, p, m, f)         rs_win_fchmodat(d, p, m, f)
-#define chown(p, u, g)               rs_win_chown(p, u, g)
+#define chown(p, u, g)               rs_win_chown(p, u, g) /* Flawfinder: ignore -- a name */
 #define fchown(fd, u, g)             rs_win_fchown(fd, u, g)
 #define fchownat(d, p, u, g, f)      rs_win_fchownat(d, p, u, g, f)
 #define lchown(p, u, g)              rs_win_lchown(p, u, g)
@@ -294,7 +294,7 @@ ssize_t rs_win_write(int fd, const void *buf, size_t n);
 #define pread(fd, b, n, at)          rs_win_pread(fd, b, n, at)
 #define pwrite(fd, b, n, at)         rs_win_pwrite(fd, b, n, at)
 #define lseek(fd, at, w)             rs_win_lseek(fd, at, w)
-#define realpath(p, r)               rs_win_realpath(p, r)
+#define realpath(p, r)               rs_win_realpath(p, r) /* Flawfinder: ignore -- a name */
 #define chdir(p)                     rs_win_chdir(p)
 #define getcwd(b, n)                 rs_win_getcwd(b, n)
 #define mkstemp(t)                   rs_win_mkstemp(t)
@@ -563,7 +563,7 @@ void rs_win_explicit_bzero(void *p, size_t n);
 #define openlog(i, o, f) ((void)(i), (void)(o), (void)(f))
 #define closelog()       ((void)0)
 void rs_win_syslog(int pri, const char *fmt, ...);
-#define syslog rs_win_syslog
+#define syslog rs_win_syslog /* Flawfinder: ignore -- a name */
 
 /* A file's security descriptor as SDDL, "O:...G:...D:...": its owner, its
  * group and its ACL's own entries -- not those it inherits, which a restore

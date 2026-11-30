@@ -124,6 +124,11 @@ contains "$OUT" "present" "says so"
 expect 0 "paths" -- hook FreeBSD sh "$PG" paths postgresql
 contains "$OUT" "$(cd -P data && pwd -P)" "names its data directory"
 contains "$OUT" "$(cd -P space && pwd -P)" "and its tablespace"
+# With no cluster running, nothing to name -- and asked by anyone, root or
+# not: where it keeps what it stopped is not made, and need not be makeable.
+expect 2 "paths, with no cluster running" -- \
+  hook FreeBSD PS_LIST= RESTATE_HOOK_STATE="$WORK/data/postmaster.pid/x" sh "$PG" paths postgresql
+if [ -z "$ERR" ]; then ok; else fail "paths, with no cluster, said: $ERR"; fi
 
 # --- FreeBSD: its service, where it runs this cluster ---------------------------
 : > log

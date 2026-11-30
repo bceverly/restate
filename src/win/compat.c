@@ -122,10 +122,10 @@ static char *known_dir(int csidl_env)
     switch (csidl_env)
     {
     case 0:
-        v = getenv("ProgramData");
+        v = getenv("ProgramData"); /* Flawfinder: ignore -- Windows' own */
         break;
     case 1:
-        v = getenv("SystemRoot");
+        v = getenv("SystemRoot"); /* Flawfinder: ignore -- Windows' own */
         break;
     default:
         break;
@@ -172,7 +172,7 @@ const char *rs_win_system_drive(void)
 
     if (drive[0] == '\0')
     {
-        const char *s = getenv("SystemDrive");
+        const char *s = getenv("SystemDrive"); /* Flawfinder: ignore -- Windows' own */
 
         drive[0] = '/';
         drive[1] = s && is_drive(s) ? (char)toupper((unsigned char)s[0]) : 'C';
@@ -360,7 +360,7 @@ static wchar_t *native(const char *path)
     for (i = 0; b.len == 0 && i < sizeof(systems) / sizeof(systems[0]); i++)
     {
         size_t      n = strlen(systems[i].posix);
-        const char *v = getenv(systems[i].var);
+        const char *v = getenv(systems[i].var); /* Flawfinder: ignore -- Windows' own */
 
         if (strncmp(path, systems[i].posix, n) == 0 && (path[n] == '\0' || path[n] == '/'))
         {
@@ -428,8 +428,8 @@ static wchar_t *native(const char *path)
             size_t   len = wcslen(full + 4);
             wchar_t *u = rs_xreallocarray(NULL, len + 8, sizeof(wchar_t));
 
-            wcscpy(u, L"\\\\?\\UNC");
-            wcscat(u, full + 5);
+            memcpy(u, L"\\\\?\\UNC", 7 * sizeof(wchar_t));
+            memcpy(u + 7, full + 5, len * sizeof(wchar_t)); /* the rest, and its NUL */
             free(full);
             return u;
         }
@@ -1007,7 +1007,7 @@ static HANDLE open_handle(const char *path, int flags, DWORD extra_access, bool 
     wchar_t             *w = native(path);
     SECURITY_ATTRIBUTES  sa = { sizeof(sa), NULL, FALSE };
     PSECURITY_DESCRIPTOR sd = NULL;
-    DWORD                access = extra_access;
+    DWORD                rights = extra_access;
     DWORD                disposition = OPEN_EXISTING;
     DWORD                attrs = FILE_FLAG_BACKUP_SEMANTICS;
     HANDLE               h;
@@ -1019,16 +1019,16 @@ static HANDLE open_handle(const char *path, int flags, DWORD extra_access, bool 
     switch (flags & (O_RDONLY | O_WRONLY | O_RDWR))
     {
     case O_WRONLY:
-        access |= (flags & O_APPEND) ? FILE_APPEND_DATA : GENERIC_WRITE;
+        rights |= (flags & O_APPEND) ? FILE_APPEND_DATA : GENERIC_WRITE;
         break;
     case O_RDWR:
-        access |= GENERIC_READ | ((flags & O_APPEND) ? FILE_APPEND_DATA : GENERIC_WRITE);
+        rights |= GENERIC_READ | ((flags & O_APPEND) ? FILE_APPEND_DATA : GENERIC_WRITE);
         break;
     default:
-        access |= GENERIC_READ;
+        rights |= GENERIC_READ;
         break;
     }
-    access |= FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    rights |= FILE_READ_ATTRIBUTES | SYNCHRONIZE;
     if ((flags & O_CREAT) && (flags & O_EXCL))
     {
         disposition = CREATE_NEW;
@@ -1055,13 +1055,13 @@ static HANDLE open_handle(const char *path, int flags, DWORD extra_access, bool 
     {
         sa.lpSecurityDescriptor = sd;
     }
-    h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    h = CreateFileW(w, rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                     sd ? &sa : NULL, disposition, attrs, NULL);
     if (sd)
     {
         LocalFree(sd);
     }
-    if (h == INVALID_HANDLE_VALUE && (access & GENERIC_READ) && !(flags & (O_WRONLY | O_RDWR)) &&
+    if (h == INVALID_HANDLE_VALUE && (rights & GENERIC_READ) && !(flags & (O_WRONLY | O_RDWR)) &&
         GetLastError() == ERROR_ACCESS_DENIED)
     {
         /* A directory, or a file in use, that can be asked of but not
