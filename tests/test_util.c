@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "sha256.h"
@@ -76,6 +78,20 @@ void test_util(void)
     p = rs_xmalloc(0);
     CHECK(p != NULL);
     free(p);
+
+    TEST_CASE("util: restate's own temporary files go where the system keeps them");
+    {
+        struct stat st;
+
+#ifdef _WIN32
+        /* Windows has no /tmp: its own place, a directory, in restate's form. */
+        CHECK(strcmp(rs_tmp_root(), "/tmp") != 0);
+        CHECK(rs_tmp_root()[0] == '/');
+#else
+        CHECK_STR(rs_tmp_root(), "/tmp");
+#endif
+        CHECK(stat(rs_tmp_root(), &st) == 0 && S_ISDIR(st.st_mode));
+    }
 
     TEST_CASE("util: warnings respect --quiet, errors do not");
     CHECK_INT(rs_test_capture(warn_then_error, NULL, &out, &err), 7);

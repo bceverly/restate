@@ -16,6 +16,7 @@
 
 #include "json.h"
 #include "run.h"
+#include "util.h"
 
 #define ARMOR "-----BEGIN PGP MESSAGE-----"
 
@@ -376,10 +377,10 @@ bool rs_pgp_encrypt(const char *const *recipients, size_t n, int out_fd, struct 
         }
         (void)close(fd);
     }
-    pg->home = rs_xstrdup("/tmp/restate-gpg.XXXXXX");
+    pg->home = rs_xasprintf("%s/restate-gpg.XXXXXX", rs_tmp_root());
     if (!mkdtemp(pg->home))
     {
-        rs_buf_addf(err, "a GnuPG home under /tmp: %s", strerror(errno));
+        rs_buf_addf(err, "a GnuPG home under %s: %s", rs_tmp_root(), strerror(errno));
         free(pg->home);
         pg->home = NULL;
         return false;
@@ -677,11 +678,11 @@ bool rs_pgp_dearmor(const char *text, size_t len, struct rs_buf *out)
 
 char *rs_pgp_home(struct rs_buf *err)
 {
-    char *home = rs_xstrdup("/tmp/restate-gpg.XXXXXX");
+    char *home = rs_xasprintf("%s/restate-gpg.XXXXXX", rs_tmp_root());
 
     if (!mkdtemp(home))
     {
-        rs_buf_addf(err, "a GnuPG home under /tmp: %s", strerror(errno));
+        rs_buf_addf(err, "a GnuPG home under %s: %s", rs_tmp_root(), strerror(errno));
         free(home);
         return NULL;
     }
@@ -1109,12 +1110,12 @@ bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
  */
 static char *memory_home(struct rs_buf *err)
 {
-    static const char *const dirs[] = {
+    const char *dirs[] = {
 #ifdef __linux__
         "/run",
         "/dev/shm",
 #endif
-        "/tmp",
+        rs_tmp_root(),
     };
     size_t i;
 
@@ -1135,7 +1136,7 @@ static char *memory_home(struct rs_buf *err)
         }
         free(home);
     }
-    rs_buf_addf(err, "a GnuPG home under /tmp: %s", strerror(errno));
+    rs_buf_addf(err, "a GnuPG home under %s: %s", rs_tmp_root(), strerror(errno));
     return NULL;
 }
 

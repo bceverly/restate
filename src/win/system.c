@@ -1217,6 +1217,47 @@ static char *restate_form(const char *a)
 /* Where restate makes its temporary files, as TMPDIR, in restate's form:
  * Windows' own place for them where TMPDIR does not say, and a TMPDIR given
  * as Windows writes it ("D:\a\_temp") made "/D:/a/_temp". */
+/* Windows' place for temporary files, as a wide path: GetTempPath2W where
+ * Windows has it (SYSTEM's is then C:\Windows\SystemTemp, which only it can
+ * write), GetTempPathW where not. */
+static bool temp_path(wchar_t *tmp)
+{
+    typedef DWORD(WINAPI * temp_fn)(DWORD, LPWSTR);
+    HMODULE k = GetModuleHandleW(L"kernel32.dll");
+    temp_fn two = k ? (temp_fn)(void (*)(void))GetProcAddress(k, "GetTempPath2W") : NULL;
+    DWORD   len = two ? two(MAX_PATH + 1, tmp) : GetTempPathW(MAX_PATH + 1, tmp);
+
+    return len > 0 && len <= MAX_PATH;
+}
+
+const char *rs_win_temp_root(void)
+{
+    static char *root;
+
+    if (!root)
+    {
+        wchar_t tmp[MAX_PATH + 1];
+        size_t  n;
+
+        if (temp_path(tmp))
+        {
+            char *u = to_utf8(tmp);
+
+            root = rs_win_from_native(u);
+            free(u);
+        } else
+        {
+            root = rs_xstrdup("/Windows/Temp");
+        }
+        n = strlen(root);
+        while (n > 1 && root[n - 1] == '/')
+        {
+            root[--n] = '\0';
+        }
+    }
+    return root;
+}
+
 void rs_win_tmpdir(void)
 {
     const char *given = getenv("TMPDIR"); /* Flawfinder: ignore */
@@ -1233,20 +1274,7 @@ void rs_win_tmpdir(void)
         free(r);
         return;
     }
-    {
-        wchar_t tmp[MAX_PATH + 1];
-        DWORD   len = GetTempPathW(MAX_PATH + 1, tmp);
-
-        if (len > 0 && len <= MAX_PATH)
-        {
-            char *u = to_utf8(tmp);
-            char *r = rs_win_from_native(u);
-
-            (void)_putenv_s("TMPDIR", r);
-            free(u);
-            free(r);
-        }
-    }
+    (void)_putenv_s("TMPDIR", rs_win_temp_root());
 }
 
 void rs_win_args(int *argc, char ***argv)

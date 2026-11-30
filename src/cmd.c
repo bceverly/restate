@@ -56,6 +56,7 @@
 #include "sources.h"
 #include "tar.h"
 #include "token.h"
+#include "util.h"
 
 /* The paths a restore's result names, of all it puts back. */
 #define RESTORE_PLAN_MAX 1000
@@ -3372,8 +3373,8 @@ int rs_cmd_check(const struct rs_options *o)
     {
         /* Where the snapshots are restored to, in a dry run: an empty
          * directory only this run knows, under /tmp as restate's others are,
-         * never where the environment says. */
-        char             empty[] = "/tmp/restate-check.XXXXXX";
+         * never where the environment says (rs_tmp_root). */
+        char            *empty = rs_xasprintf("%s/restate-check.XXXXXX", rs_tmp_root());
         char           **names = rs_repo_snapshots(r, &n);
         struct known_set known;
         size_t           i;
@@ -3400,6 +3401,7 @@ int rs_cmd_check(const struct rs_options *o)
         {
             (void)rmdir(empty);
         }
+        free(empty);
         free(known.d);
         rs_repo_free_names(names, n);
     }
@@ -6918,7 +6920,7 @@ static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
 {
     const char    *tmp = getenv("TMPDIR"); /* Flawfinder: ignore -- only where a file is made */
     char          *name = rs_xasprintf("%s/restate-kit.XXXXXX",
-                                       tmp && tmp[0] == '/' ? tmp : "/tmp");
+                                       tmp && tmp[0] == '/' ? tmp : rs_tmp_root());
     int            fd = mkstemp(name);
     struct rs_gzip gz;
     struct rs_buf  err;

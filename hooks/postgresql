@@ -204,9 +204,13 @@ service_of() {
     ;;
   *)
     # FreeBSD's postgresql, NetBSD's pgsql: their status is pg_ctl's, which
-    # names the cluster's data directory.
+    # names the cluster's data directory as it was started with it --
+    # "-D" "DIR" -- compared as the real path, as dd is (/home is a link to
+    # /usr/home on FreeBSD).
     for s in postgresql pgsql; do
-      if service "$s" status 2> /dev/null | grep -qF "$dd"; then
+      d=$(service "$s" status 2> /dev/null |
+        sed -n -e 's/.*"-D" "\([^"]*\)".*/\1/p' -e 's/.* -D \([^ "]*\).*/\1/p' | head -n 1)
+      if [ -n "$d" ] && [ "$(rs_realdir "$d")" = "$dd" ]; then
         svc=$s
         break
       fi

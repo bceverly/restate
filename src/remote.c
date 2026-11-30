@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "run.h"
+#include "util.h"
 
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
@@ -607,7 +608,7 @@ static bool ready(struct rs_remote *rm, struct rs_buf *err)
     {
         return false;
     }
-    tmp = rs_xasprintf("%s/restate-remote.XXXXXX", dir && dir[0] == '/' ? dir : "/tmp");
+    tmp = rs_xasprintf("%s/restate-remote.XXXXXX", dir && dir[0] == '/' ? dir : rs_tmp_root());
     if (!mkdtemp(tmp))
     {
         rs_buf_addf(err, "%s: %s", tmp, strerror(errno));

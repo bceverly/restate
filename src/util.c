@@ -358,6 +358,15 @@ FILE *rs_tmpfile(void)
     return fp;
 }
 
+const char *rs_tmp_root(void)
+{
+#ifdef _WIN32
+    return rs_win_temp_root();
+#else
+    return "/tmp";
+#endif
+}
+
 int rs_lstat_secure(const char *path, struct stat *st)
 {
 #ifdef _WIN32

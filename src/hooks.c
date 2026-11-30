@@ -17,6 +17,7 @@
 
 #include "run.h"
 #include "self.h"
+#include "util.h"
 
 #ifndef O_DIRECTORY
 #define O_DIRECTORY 0
@@ -486,7 +487,7 @@ static char *reply_file(void)
 
     if (!dir || dir[0] != '/')
     {
-        dir = "/tmp";
+        dir = rs_tmp_root();
     }
     path = rs_xasprintf("%s/restate-hook.XXXXXX", dir);
     fd = mkstemp(path);

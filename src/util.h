@@ -96,4 +96,12 @@ FILE *rs_tmpfile(void);
 struct stat;
 int rs_lstat_secure(const char *path, struct stat *st);
 
+/*
+ * Where restate makes the directories and files only it uses -- a GnuPG
+ * home, a dry run's restore, a script it runs -- never where the
+ * environment says: /tmp; on Windows, which has none, Windows' own place
+ * for them (GetTempPath2: C:\Windows\SystemTemp, as SYSTEM).
+ */
+const char *rs_tmp_root(void);
+
 #endif /* RESTATE_UTIL_H */

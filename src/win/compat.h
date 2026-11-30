@@ -591,6 +591,8 @@ void rs_win_args(int *argc, char ***argv);
 /* TMPDIR in restate's form, Windows' own place where it is not set (rs_win_args
  * does this; the tests' main calls it itself). */
 void rs_win_tmpdir(void);
+/* Windows' own place for temporary files, in restate's form (rs_tmp_root). */
+const char *rs_win_temp_root(void);
 /* Turns on the privileges a backup and a restore need (backup, restore,
  * security, ownership); false if the process has none of them. */
 bool rs_win_privileges(void);

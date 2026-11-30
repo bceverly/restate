@@ -146,6 +146,16 @@ lacks "$(log)" "pg_ctl stop" "not by pg_ctl"
 expect 0 "resume" -- hook FreeBSD SERVICE_NAME=postgresql sh "$PG" resume postgresql
 contains "$(log)" "service postgresql onestart" "starts it by its service"
 
+# The service names the data directory as it was started with it, through a
+# link (FreeBSD's /home is /usr/home; macOS's /var is /private/var): the
+# same directory, all the same.
+ln -s "$WORK/data" datalink
+: > log
+expect 0 "pause, where the service names it through a link" -- \
+  hook FreeBSD SERVICE_NAME=postgresql SERVICE_DATA="$WORK/datalink/" sh "$PG" pause postgresql
+contains "$(log)" "service postgresql onestop" "stops it by its service"
+expect 0 "resume" -- hook FreeBSD SERVICE_NAME=postgresql sh "$PG" resume postgresql
+
 # --- NetBSD: pkgsrc's pgsql -----------------------------------------------
 : > log
 expect 0 "pause, on NetBSD, by pgsql" -- hook NetBSD SERVICE_NAME=pgsql sh "$PG" pause postgresql
