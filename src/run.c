@@ -17,6 +17,34 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "hooks.h"
+
+#ifdef _WIN32
+/* Windows' own programs, where it keeps them (src/win/compat.c reads these
+ * as %SystemRoot% and %ProgramFiles%): curl and ssh-keygen come with
+ * Windows; gpg with Gpg4win, if it is installed. No gzip: restate's own
+ * (src/deflate.c). Each is in a directory only administrators may change. */
+static const char *const gzip_paths[] = { "/SystemRoot/System32/gzip.exe" };
+static const char *const curl_paths[] = { "/SystemRoot/System32/curl.exe" };
+static const char *const gpgv_paths[] = { "/ProgramFilesX86/GnuPG/bin/gpgv.exe",
+                                          "/ProgramFiles/GnuPG/bin/gpgv.exe" };
+static const char *const gpg_paths[] = { "/ProgramFilesX86/GnuPG/bin/gpg.exe",
+                                         "/ProgramFiles/GnuPG/bin/gpg.exe" };
+static const char *const pigz_paths[] = { "/SystemRoot/System32/pigz.exe" };
+static const char *const gpgconf_paths[] = { "/ProgramFilesX86/GnuPG/bin/gpgconf.exe",
+                                             "/ProgramFiles/GnuPG/bin/gpgconf.exe" };
+static const char *const sh_paths[] = { "/SystemRoot/System32/cmd.exe" };
+static const char *const ssh_keygen_paths[] = { "/SystemRoot/System32/OpenSSH/ssh-keygen.exe" };
+static const char *const pkg_paths[] = { "/SystemRoot/System32/pkg.exe" };
+static const char *const rpm_paths[] = { "/SystemRoot/System32/rpm.exe" };
+static const char *const zfs_paths[] = { "/SystemRoot/System32/zfs.exe" };
+static const char *const mksnap_ffs_paths[] = { "/SystemRoot/System32/mksnap_ffs.exe" };
+static const char *const mdconfig_paths[] = { "/SystemRoot/System32/mdconfig.exe" };
+static const char *const mount_paths[] = { "/SystemRoot/System32/mount.exe" };
+static const char *const umount_paths[] = { "/SystemRoot/System32/umount.exe" };
+static const char *const tmutil_paths[] = { "/SystemRoot/System32/tmutil.exe" };
+static const char *const mount_apfs_paths[] = { "/SystemRoot/System32/mount_apfs.exe" };
+#else
 static const char *const gzip_paths[] = { "/usr/bin/gzip", "/bin/gzip" };
 /* /usr/local/bin too, for curl and the GnuPG tools: that is where FreeBSD's
  * and OpenBSD's packages put them; and /usr/pkg/bin, where NetBSD's pkgsrc
@@ -49,6 +77,11 @@ static const char *const umount_paths[] = { "/sbin/umount" };
 /* macOS's, for APFS snapshots. */
 static const char *const tmutil_paths[] = { "/usr/bin/tmutil" };
 static const char *const mount_apfs_paths[] = { "/sbin/mount_apfs" };
+#endif
+/* Windows', for its volume shadow copies (src/winsnap.c). */
+static const char *const powershell_paths[] = {
+    "/SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe"
+};
 
 /* The environment each program gets beyond PATH and LC_ALL: curl the proxy
  * settings, gpg what it needs to find the key that decrypts an image and to
@@ -100,6 +133,7 @@ static struct program programs[RS_PROG_COUNT] = {
     PROGRAM("umount", umount_paths, no_env),
     PROGRAM("tmutil", tmutil_paths, no_env),
     PROGRAM("mount_apfs", mount_apfs_paths, no_env),
+    PROGRAM("powershell", powershell_paths, no_env),
 };
 
 #undef PROGRAM
@@ -374,7 +408,8 @@ static bool wait_until(pid_t pid, time_t deadline, int *code, bool *late, struct
 bool rs_run_hook(const char *path, char *const argv[], char *const env[], unsigned timeout,
                  int out_fd, int *code, struct rs_buf *err)
 {
-    char           *envp[2 + HOOK_ENV_MAX + 1];
+    char           *envp[3 + HOOK_ENV_MAX + 1];
+    char           *lib;
     size_t          nenv = 0;
     size_t          i;
     pid_t           pid;
@@ -392,8 +427,16 @@ bool rs_run_hook(const char *path, char *const argv[], char *const env[], unsign
     /* Where the administration tools a hook runs live, /snap/bin (lxc)
      * among them; nothing from the environment restate was started with. */
     envp[nenv++] = rs_xstrdup("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:"
-                              "/snap/bin");
+                              "/snap/bin:/usr/pkg/sbin:/usr/pkg/bin");
     envp[nenv++] = rs_xstrdup("LC_ALL=C");
+    /* What the shipped hooks share, for them and for a site's copy of one
+     * to source (hooks.h). */
+    lib = rs_hook_lib();
+    if (lib)
+    {
+        envp[nenv++] = rs_xasprintf("RESTATE_HOOK_LIB=%s", lib);
+        free(lib);
+    }
     for (i = 0; env && i < HOOK_ENV_MAX && env[i]; i++)
     {
         envp[nenv++] = rs_xstrdup(env[i]);

@@ -28,6 +28,12 @@ int main(int argc, char **argv)
      * describe the whole machine. mkstemp already creates 0600, and this
      * covers anything opened any other way. */
     (void)umask(077);
+#ifdef _WIN32
+    /* Its arguments as UTF-8 paths in restate's form, and the privileges an
+     * administrator has to read and set every file whatever its ACL. */
+    rs_win_args(&argc, &argv);
+    (void)rs_win_privileges();
+#endif
 
     rs_buf_init(&err);
     if (!rs_options_parse(argc, argv, &o, &err))

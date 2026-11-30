@@ -10,7 +10,8 @@
 #   scripts/verify-bsd-pkg.sh PACKAGE [PROXY-PACKAGE]
 #
 # Run as root (sudo or doas). It refuses a machine that has restate under
-# /usr/local already, since removing the package would take that one too.
+# the prefix already (/usr/local, or pkgsrc's /usr/pkg on NetBSD), since
+# removing the package would take that one too.
 #
 # PROXY-PACKAGE, restate-proxy's, is installed beside restate's once that has
 # been checked, checked by what every package's verify runs
@@ -22,7 +23,10 @@ PKG="${1:?usage: verify-bsd-pkg.sh PACKAGE [PROXY-PACKAGE]}"
 PROXY_PKG="${2:-}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION")"
-PREFIX=/usr/local
+case "$(uname -s)" in
+  NetBSD) PREFIX=/usr/pkg ;;
+  *) PREFIX=/usr/local ;;
+esac
 HOOKS="$PREFIX/libexec/restate/hooks"
 
 ok()  { printf '  \033[92m✓\033[0m %s\n' "$*"; }

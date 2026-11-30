@@ -65,6 +65,11 @@ struct rs_reinstall_opts {
 void rs_reinstall_script(const struct rs_jval *packages, const struct rs_reinstall_opts *o,
                          struct rs_buf *out);
 
+/* The package managers restore --packages installs from, by the names the
+ * inventory (packages.h) gives them; every other manager's packages are
+ * listed, for a person to install. */
+const char *const *rs_reinstall_managers(size_t *n);
+
 /* The most of the script's report restore reads. */
 #define RS_REINSTALL_REPORT_MAX (16U << 20)
 

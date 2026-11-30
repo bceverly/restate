@@ -2072,6 +2072,7 @@ fi
 # either exits 2 and says nothing, rather than print its usage into the
 # middle of the restore's output.
 for hook in "$HERE"/../../hooks/*; do
+  [ -f "$hook" ] || continue   # hooks/lib: what they source
   for asked in restored paths; do
     case "$asked:$(basename "$hook")" in
     paths:nextcloud | paths:openbao | paths:unifi | restored:nextcloud) continue ;;
@@ -2220,6 +2221,8 @@ contains "$OUT" '"protect_waits": true' "and that protect waits for files NFS ha
 contains "$OUT" '"create_resumes": true' "and that --create finishes one that failed partway"
 contains "$OUT" '"diff_job": true' "and that a job can be a diff"
 contains "$OUT" '"restore_packages_report": true' "and that restore says what became of each package"
+contains "$OUT" '"restore_package_managers": ["apt", "snap", "flatpak", "pip", "npm", "gem"]' \
+  "and which managers restore installs from"
 contains "$OUT" '"restore_resolves_links": true' "that restore goes through the snapshot's symlinks"
 contains "$OUT" '"restore_unmatched": true' "and names what matched nothing"
 contains "$OUT" '"restore_hooks": true' "and asks the hooks of the dumps it puts back"

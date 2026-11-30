@@ -127,8 +127,8 @@ void test_bsd(void)
         rs_buf_init(&out);
         rs_buf_init(&err);
         CHECK(!rs_buildsheet(&m, &o, &out, &err));
-        CHECK_CONTAINS(err.data, "written for Linux, FreeBSD, OpenBSD and NetBSD, and this is "
-                                 "Darwin");
+        CHECK_CONTAINS(err.data, "written for Linux, FreeBSD, OpenBSD, NetBSD and Windows, "
+                                 "and this is Darwin");
         rs_buf_free(&out);
         rs_buf_free(&err);
     }

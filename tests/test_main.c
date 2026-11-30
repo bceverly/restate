@@ -244,6 +244,23 @@ void rs_test_write(const char *dir, const char *name, const char *text, unsigned
     free(path);
 }
 
+bool rs_test_private(const char *path, unsigned mode)
+{
+    struct stat st;
+#ifdef _WIN32
+    int  fd = open(path, O_RDONLY);
+    bool ok = fd >= 0 && fstat(fd, &st) == 0 && (st.st_mode & 077) == (mode & 077);
+
+    if (fd >= 0)
+    {
+        (void)close(fd);
+    }
+    return ok;
+#else
+    return stat(path, &st) == 0 && (st.st_mode & 0777) == mode;
+#endif
+}
+
 char *rs_test_slurp(const char *path)
 {
     struct rs_buf b;
@@ -310,6 +327,37 @@ int rs_test_capture(int (*fn)(const void *), const void *arg, char **out, char *
     return status;
 }
 
+/* Whether the suite `name` is to run: every one, or those RS_TESTS names,
+ * "util,repo,..." -- a system the rest cannot run on (Windows, without a
+ * shell) runs the ones that can. */
+static bool wanted(const char *name)
+{
+    const char *only = getenv("RS_TESTS");
+    size_t      n = strlen(name);
+
+    while (only && *only)
+    {
+        const char *end = strchr(only, ',');
+        size_t      len = end ? (size_t)(end - only) : strlen(only);
+
+        if (len == n && strncmp(only, name, n) == 0)
+        {
+            return true;
+        }
+        only = end ? end + 1 : only + len;
+    }
+    return !getenv("RS_TESTS");
+}
+
+#define RUN(suite)              \
+    do                          \
+    {                           \
+        if (wanted(#suite))     \
+        {                       \
+            test_##suite();     \
+        }                       \
+    } while (0)
+
 int main(int argc, char **argv)
 {
     char *self = argc > 0 ? realpath(argv[0], NULL) : NULL;
@@ -346,59 +394,60 @@ int main(int argc, char **argv)
     }
     (void)printf("restate unit tests\n");
 
-    test_util();
-    test_sha256();
-    test_glob();
-    test_rules();
-    test_json();
-    test_meta();
-    test_index();
-    test_image();
-    test_machine();
-    test_packages();
-    test_restore();
-    test_accounts();
-    test_installer();
-    test_rebuild();
-    test_pgp();
-    test_bsd();
-    test_bsdsheet();
-    test_progress();
-    test_scan();
-    test_md5();
-    test_blake2b();
-    test_sha1();
-    test_pkgdb();
-    test_xattr();
-    test_fsflags();
-    test_chflags();
-    test_acl();
-    test_fda();
-    test_snapshots();
-    test_live();
-    test_sources();
-    test_repo();
-    test_diff();
-    test_opts();
-    test_reinstall();
-    test_baseline();
-    test_identity();
-    test_clones();
-    test_jobs();
-    test_arch();
-    test_result();
-    test_grant();
-    test_request();
-    test_remote();
+    RUN(util);
+    RUN(sha256);
+    RUN(glob);
+    RUN(rules);
+    RUN(json);
+    RUN(meta);
+    RUN(index);
+    RUN(image);
+    RUN(machine);
+    RUN(packages);
+    RUN(restore);
+    RUN(accounts);
+    RUN(installer);
+    RUN(rebuild);
+    RUN(pgp);
+    RUN(bsd);
+    RUN(bsdsheet);
+    RUN(progress);
+    RUN(scan);
+    RUN(md5);
+    RUN(blake2b);
+    RUN(sha1);
+    RUN(deflate);
+    RUN(pkgdb);
+    RUN(xattr);
+    RUN(fsflags);
+    RUN(chflags);
+    RUN(acl);
+    RUN(fda);
+    RUN(snapshots);
+    RUN(live);
+    RUN(sources);
+    RUN(repo);
+    RUN(diff);
+    RUN(opts);
+    RUN(reinstall);
+    RUN(baseline);
+    RUN(identity);
+    RUN(clones);
+    RUN(jobs);
+    RUN(arch);
+    RUN(result);
+    RUN(grant);
+    RUN(request);
+    RUN(remote);
 #ifdef RS_WITH_PROXY
-    test_tls();
-    test_serve();
-    test_sessions();
-    test_commit();
-    test_quota();
-    test_confine();
+    RUN(tls);
+    RUN(serve);
+    RUN(sessions);
+    RUN(commit);
+    RUN(quota);
+    RUN(confine);
 #endif
-    test_cmd();
+    RUN(cmd);
 
     case_log_end();
     if (case_log >= 0)

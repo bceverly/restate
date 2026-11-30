@@ -276,7 +276,11 @@ static void host_mounts(bool all, struct rs_mount **out, size_t *n)
         (void)read_mountinfo(test_mountinfo, all, out, n);
     } else
     {
-#ifdef RS_MOUNTS_GETMNTINFO
+#if defined(_WIN32)
+        /* Each drive letter's volume (src/win/system.c): the system drive's
+         * at "/", the others at "/D:" and the like. */
+        rs_win_drives(all, out, n);
+#elif defined(RS_MOUNTS_GETMNTINFO)
 #if defined(__NetBSD__)
         struct statvfs *mnt = NULL;
 #else

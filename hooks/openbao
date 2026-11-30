@@ -55,6 +55,9 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
 conf=/etc/restate/openbao.conf
 
 # KEY's value: --hook-option openbao.KEY=VALUE, the last one given, else
@@ -74,7 +77,7 @@ config=$(setting config /etc/openbao/openbao.hcl)
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if command -v bao > /dev/null 2>&1 || [ -d /var/lib/openbao ] || [ -r "$config" ] ||
-    systemctl cat "$unit" > /dev/null 2>&1; then
+    { [ "$rs_os" = Linux ] && systemctl cat "$unit" > /dev/null 2>&1; }; then
     echo present
   else
     echo absent
@@ -84,7 +87,14 @@ fi
 
 action=$1
 name=${2:-openbao}
-state=/run/restate/hooks
+state=$(rs_state_dir)
+# Its service: the unit (unit, above) on Linux and the rc script of that
+# name on the BSDs; Homebrew's openbao on macOS.
+if [ "$rs_os" = Darwin ]; then
+  svc=$(rs_brew openbao)
+else
+  svc=$unit
+fi
 stopped="$state/openbao-$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')"
 
 say() { echo "restate hook: openbao $name: $*" >&2; }
@@ -218,8 +228,8 @@ pause)
     ;;
   file)
     (umask 077 && mkdir -p "$state")
-    if systemctl is-active --quiet "$unit"; then
-      systemctl stop "$unit"
+    if [ "$svc" != - ] && rs_svc_active "$svc"; then
+      rs_svc_stop "$svc"
       : > "$stopped"
     fi
     ;;
@@ -234,13 +244,17 @@ resume)
   if [ "$storage" != file ] || [ ! -e "$stopped" ]; then
     exit 0
   fi
-  systemctl start "$unit"
+  rs_svc_start "$svc"
   rm -f "$stopped"
   unseal=$(setting unseal_unit '')
   if [ -n "$unseal" ]; then
     # restart, not start: a one-shot unit that has run once, and is still
     # "active" for it, would not run again for start.
-    systemctl restart "$unseal" || say "$unseal did not run"
+    if [ "$rs_os" = Linux ]; then
+      systemctl restart "$unseal" || say "$unseal did not run"
+    else
+      { rs_svc_stop "$unseal" 2> /dev/null; rs_svc_start "$unseal"; } || say "$unseal did not run"
+    fi
   fi
   if ! wait_unsealed; then
     say "started, but still sealed after $(setting unseal_wait 120) seconds: unseal it" \

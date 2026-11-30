@@ -65,6 +65,16 @@ void test_chflags(void)
         CHECK(errno == EOPNOTSUPP || errno == ENOTSUP);
     }
     CHECK(!rs_chflags_thaw(fd));
+#elif defined(_WIN32)
+    /* Windows' attributes, by name: hidden, system and read-only set. */
+    CHECK(rs_chflags_supported());
+    CHECK((rs_chflags_settable() & (RS_CHF_HIDDEN | RS_CHF_SYSTEM | RS_CHF_RDONLY)) ==
+          (RS_CHF_HIDDEN | RS_CHF_SYSTEM | RS_CHF_RDONLY));
+    CHECK(rs_chflags_set(fd, RS_CHF_HIDDEN) == 0);
+    CHECK(fstat(fd, &st) == 0);
+    CHECK_INT(rs_chflags_of(&st), RS_CHF_HIDDEN);
+    CHECK(rs_chflags_set(fd, 0) == 0);
+    CHECK(!rs_chflags_thaw(fd));
 #else
     CHECK(!rs_chflags_supported());
     CHECK_INT(rs_chflags_settable(), 0);

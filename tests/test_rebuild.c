@@ -825,7 +825,7 @@ static void package_cases(void)
                       "--strip-components=2 --exclude=restate/files/etc/fstab "
                       "--exclude=restate/files/etc/crypttab");
     CHECK_CONTAINS(s, "    r=; for p in ''/usr/local/sbin/restate ''/usr/local/bin/restate "
-                      "''/usr/sbin/restate ''/usr/bin/restate; do "
+                      "''/usr/pkg/sbin/restate ''/usr/sbin/restate ''/usr/bin/restate; do "
                       "[ -x \"$p\" ] && r=$p && break; done; if [ -n \"$r\" ]; then "
                       "\"$r\" restore --root / --exclude /etc/fstab --exclude /etc/crypttab "
                       "web01.tgz || [ \"$?\" -eq 3 ]; else echo 'restate: no restate in the image "
@@ -1141,7 +1141,8 @@ static void autoinstall_package_cases(void)
     CHECK_CONTAINS(s, "curtin in-target -- update-alternatives --set java "
                       "/usr/lib/jvm/21/bin/java");
     CHECK_CONTAINS(s, "for p in /target/usr/local/sbin/restate /target/usr/local/bin/restate "
-                      "/target/usr/sbin/restate /target/usr/bin/restate; do");
+                      "/target/usr/pkg/sbin/restate /target/usr/sbin/restate "
+                      "/target/usr/bin/restate; do");
     CHECK_CONTAINS(s, "\\\"$r\\\" restore --root /target --exclude /etc/fstab --exclude "
                       "/etc/crypttab '/media/restate/web 01.tgz' || [ \\\"$?\\\" -eq 3 ]; else "
                       "echo 'restate: no restate in the image to restore with; tar instead, "
@@ -1282,7 +1283,8 @@ static void autoinstall_cases(void)
         rs_buf_init(&out);
         rs_buf_init(&err);
         CHECK(!rs_autoinstall(&m, &o, &out, &err));
-        CHECK_CONTAINS(err.data, "autoinstall files are for Ubuntu; this machine is fedora");
+        CHECK_CONTAINS(err.data, "autoinstall files are for Ubuntu and Windows; this machine "
+                       "is fedora");
         rs_jval_free(&m);
         parse("{\"system\": {}}", &m);
         rs_buf_reset(&err);
@@ -1547,6 +1549,7 @@ static void firmware_cases(void)
     rs_jval_free(&m);
 }
 
+#ifndef _WIN32
 /* The early-command of a file for copies, as the installer gives it to sh:
  * the literal block, less its indentation. */
 static char *early_script(const char *s)
@@ -1758,6 +1761,7 @@ static void clones_cases(void)
     rs_test_rmtree(dir);
     free(dir);
 }
+#endif
 
 /* An IBM Z guest: a DASD with /boot and /, and a SCSI disk over zFCP. */
 static const char s390x_json[] =
@@ -1997,6 +2001,129 @@ static void zfs_cases(void)
     rs_jval_free(&m);
 }
 
+/* A Windows machine, as winfo.c describes one, and what it had installed. */
+static const char windows_machine[] =
+    "{\"notes\": [], \"system\": {\"kernel_name\": \"Windows\", \"arch\": \"aarch64\","
+    " \"id\": \"windows\", \"name\": \"Windows\", \"pretty_name\": \"Microsoft Windows 11 Pro\","
+    " \"edition\": \"Professional\", \"version\": \"25H2\", \"build\": \"26200.1\","
+    " \"hostname\": \"WIN01\", \"domain\": \"CORP\", \"part_of_domain\": true,"
+    " \"locale\": \"en-GB\", \"timezone\": \"GMT Standard Time\", \"type\": \"desktop\","
+    " \"users\": [{\"name\": \"Administrator\", \"disabled\": true},"
+    " {\"name\": \"alice\", \"disabled\": false}, {\"name\": \"bob <&>\", \"disabled\": false}]},"
+    " \"hardware\": {\"sys_vendor\": \"LENOVO\", \"product_name\": \"21BY\","
+    " \"cpu\": \"Snapdragon\", \"memory\": 17179869184},"
+    " \"firmware\": {\"type\": \"uefi\", \"secure_boot\": true},"
+    " \"disks\": [{\"model\": \"NVMe 2TB\", \"size\": 2000398934016,"
+    " \"partition_style\": \"GPT\"}],"
+    " \"volumes\": [{\"drive\": \"C:\", \"filesystem\": \"NTFS\", \"label\": \"Windows\","
+    " \"size\": 1999169908736}],"
+    " \"bitlocker\": [{\"drive\": \"C:\", \"protection\": \"On\"}]}";
+static const char windows_packages[] =
+    "{\"features\": [{\"name\": \"Microsoft-Hyper-V\"}, {\"name\": \"VirtualMachinePlatform\"}],"
+    " \"appx\": [{\"name\": \"Microsoft.WindowsCalculator\", \"version\": \"11.0\"},"
+    " {\"name\": \"91750D7E.Slack\", \"version\": \"4.52\"}],"
+    " \"programs\": [{\"name\": \"7-Zip\", \"version\": \"25.01\","
+    " \"publisher\": \"Igor Pavlov\"}, {\"name\": \"Git\"}]}";
+
+static void windows_cases(void)
+{
+    struct rs_jval m;
+    struct rs_jval pk;
+    char          *s;
+    const char    *c;
+    const char    *end;
+    bool           short_enough = true;
+
+    parse(windows_machine, &m);
+    parse(windows_packages, &pk);
+
+    TEST_CASE("buildsheet: a Windows machine's, Windows' own steps");
+    s = sheet_with(&m, RS_TARGET_SAME, "win01.tar", &pk);
+    CHECK_CONTAINS(s, "restate build sheet: WIN01");
+    CHECK_CONTAINS(s, "Install Windows");
+    CHECK_CONTAINS(s, "Microsoft Windows 11 Pro, version 25H2 for aarch64");
+    CHECK_CONTAINS(s, "Secure Boot on");
+    CHECK_CONTAINS(s, "NVMe 2TB");
+    CHECK_CONTAINS(s, "BitLocker protected C:");
+    CHECK_CONTAINS(s, "Rename-Computer -NewName WIN01");
+    CHECK_CONTAINS(s, "Set-TimeZone -Id 'GMT Standard Time'");
+    CHECK_CONTAINS(s, "New-LocalUser -Name 'alice'");
+    CHECK(strstr(s, "New-LocalUser -Name 'Administrator'") == NULL);
+    CHECK_CONTAINS(s, "the domain CORP");
+    CHECK_CONTAINS(s, "-FeatureName Microsoft-Hyper-V");
+    CHECK_CONTAINS(s, "91750D7E.Slack 4.52");
+    CHECK(strstr(s, "WindowsCalculator") == NULL);
+    CHECK_CONTAINS(s, "7-Zip 25.01 (Igor Pavlov)");
+    CHECK_CONTAINS(s, "--exclude /Windows/System32/config win01.tar");
+    free(s);
+    s = sheet_with(&m, RS_TARGET_SAME, NULL, NULL);
+    CHECK_CONTAINS(s, "no package list was recorded");
+    free(s);
+
+    TEST_CASE("autoinstall: a Windows machine's, as autounattend.xml");
+    s = autoinst_with(&m, RS_TARGET_SAME, &pk, "D:\\images\\win01.tar");
+    CHECK_CONTAINS(s, "<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+    CHECK_CONTAINS(s, "processorArchitecture=\"arm64\"");
+    CHECK_CONTAINS(s, "<Value>Windows 11 Pro</Value>");
+    CHECK_CONTAINS(s, "<Type>EFI</Type>");
+    CHECK_CONTAINS(s, "<PartitionID>3</PartitionID></InstallTo>");
+    CHECK_CONTAINS(s, "<ComputerName>WIN01</ComputerName>");
+    CHECK_CONTAINS(s, "<TimeZone>GMT Standard Time</TimeZone>");
+    CHECK_CONTAINS(s, "<UILanguage>en-GB</UILanguage>");
+    CHECK_CONTAINS(s, "<Name>alice</Name><Group>Administrators</Group>");
+    /* A name is XML's to escape; only the first an administrator. */
+    CHECK_CONTAINS(s, "<Name>bob &lt;&amp;&gt;</Name><Group>Users</Group>");
+    CHECK_CONTAINS(s, "<Username>alice</Username>");
+    CHECK(strstr(s, "<Name>Administrator</Name>") == NULL);
+    /* Nothing in its comment ends it early, and every command fits. */
+    c = strstr(s, "<!--");
+    end = strstr(s, "-->");
+    CHECK(c && end && strstr(c + 4, "--") == end);
+    for (c = strstr(s, "<CommandLine>"); c; c = strstr(c + 1, "<CommandLine>"))
+    {
+        const char *close = strstr(c, "</CommandLine>");
+
+        short_enough = short_enough && close && close - c - 13 < 1024;
+    }
+    CHECK(short_enough);
+    CHECK_CONTAINS(s, "FirstLogonCommands");
+    free(s);
+
+    TEST_CASE("autoinstall: a Windows machine's, by BIOS, with no users to name");
+    {
+        struct rs_auto_opts o;
+        struct rs_buf       out;
+        struct rs_buf       err;
+        struct rs_jval     *sys = (struct rs_jval *)(uintptr_t)rs_jobject_get(&m, "system");
+        size_t              i;
+
+        for (i = 0; i < sys->n; i++)
+        {
+            if (strcmp(sys->keys[i], "users") == 0)
+            {
+                rs_jval_free(&sys->items[i]);
+                rs_jval_set_array(&sys->items[i]);
+            }
+        }
+        memset(&o, 0, sizeof(o));
+        o.version = "9.9";
+        o.firmware = "bios";
+        rs_buf_init(&out);
+        rs_buf_init(&err);
+        CHECK(rs_autoinstall(&m, &o, &out, &err));
+        CHECK_CONTAINS(out.data, "<Active>true</Active>");
+        CHECK_CONTAINS(out.data, "<Name>restate</Name><Group>Administrators</Group>");
+        rs_buf_free(&out);
+        o.clones = (const struct rs_clones *)(uintptr_t)1;
+        CHECK(!rs_autoinstall(&m, &o, &out, &err));
+        CHECK_CONTAINS(err.data, "Sysprep");
+        rs_buf_free(&out);
+        rs_buf_free(&err);
+    }
+    rs_jval_free(&m);
+    rs_jval_free(&pk);
+}
+
 void test_rebuild(void)
 {
     package_cases();
@@ -2007,6 +2134,11 @@ void test_rebuild(void)
     sheet_cases();
     autoinstall_cases();
     zfs_cases();
+#ifndef _WIN32
+    /* The early-command picking each copy's configuration is a shell
+     * script, run here by /bin/sh, which Windows has none of. */
     clones_cases();
+#endif
     arch_cases();
+    windows_cases();
 }

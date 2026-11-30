@@ -12,6 +12,7 @@
 #include "json.h"
 #include "machine.h"
 #include "test.h"
+#include "winfo.h"
 
 /* Writes `text` to dir/rel, creating the directories on the way. */
 static void put(const char *dir, const char *rel, const char *text)
@@ -321,6 +322,24 @@ static const struct rs_jval *find_named(const struct rs_jval *disks, const char 
 
 void test_machine(void)
 {
+#ifndef _WIN32
+    TEST_CASE("winfo: Windows' own description, which is Windows' alone");
+    {
+        struct rs_jval v;
+        struct rs_jval desc;
+        struct rs_buf  why;
+
+        rs_buf_init(&why);
+        CHECK(!rs_winfo_json("ConvertTo-Json 1", &v, &why));
+        CHECK_CONTAINS(why.data ? why.data : "", "Windows'");
+        rs_buf_free(&why);
+        memset(&desc, 0, sizeof(desc));
+        rs_jval_set_object(&desc);
+        rs_winfo_machine(&desc);
+        CHECK(desc.n == 0);
+        rs_jval_free(&desc);
+    }
+#endif
     char                 *dir = rs_test_tmpdir();
     char                 *sys = rs_xasprintf("%s/sys", dir);
     char                 *root = rs_xasprintf("%s/root", dir);

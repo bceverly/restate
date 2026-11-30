@@ -17,6 +17,23 @@
 #define RS_CHFLAGS 1
 #endif
 
+/* Windows' file attributes are the flags FreeBSD has for them, by name
+ * (src/win/compat.h gives st_flags and fchflags): hidden, system and
+ * read-only, set again on restore; sparse, offline and reparse, said of a
+ * file but not set (a reparse point is made as what it is, a sparse file
+ * by what it holds). The archive attribute, which Windows sets on every
+ * write, is uarch's, which restate never records. */
+#ifdef _WIN32
+#define RS_CHFLAGS  1
+#define UF_READONLY 0x00000001UL /* FILE_ATTRIBUTE_READONLY */
+#define UF_HIDDEN   0x00000002UL /* FILE_ATTRIBUTE_HIDDEN */
+#define UF_SYSTEM   0x00000004UL /* FILE_ATTRIBUTE_SYSTEM */
+#define UF_ARCHIVE  0x00000020UL /* FILE_ATTRIBUTE_ARCHIVE */
+#define UF_SPARSE   0x00000200UL /* FILE_ATTRIBUTE_SPARSE_FILE */
+#define UF_REPARSE  0x00000400UL /* FILE_ATTRIBUTE_REPARSE_POINT */
+#define UF_OFFLINE  0x00001000UL /* FILE_ATTRIBUTE_OFFLINE */
+#endif
+
 /* Each flag's name, restate's bit, and this system's, or 0 where it has
  * none. The names are chflags(1)'s. */
 #ifndef SF_ARCHIVED

@@ -13,6 +13,9 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if command -v redis-server > /dev/null 2>&1; then
@@ -23,9 +26,22 @@ if [ "$1" = present ]; then
   exit 0
 fi
 
+# Its service: redis-server's unit; redis's rc script on the BSDs;
+# Homebrew's on macOS.
+svc=$(rs_service redis-server redis redis redis redis)
+
 case "$1" in
-pause) systemctl stop redis-server ;;
-resume) systemctl start redis-server ;;
+pause | resume)
+  if [ "$svc" = - ]; then
+    echo "restate hook: redis: no service of its own on this system to stop" >&2
+    exit 1
+  fi
+  if [ "$1" = pause ]; then
+    rs_svc_stop "$svc"
+  else
+    rs_svc_start "$svc"
+  fi
+  ;;
 restored | paths)
   # Asked of every hook, after a restore and before a walk: nothing to do
   # for either here, which exit 2 says without a word.

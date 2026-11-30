@@ -137,9 +137,13 @@ if [ "$UNINSTALL" = "1" ]; then
   ok "removed $BIN_TARGET"
   ok "removed $MAN_TARGET"
   for hook in hooks/*; do
-    $SUDO rm -f "$HOOKS_TARGET/$(basename "$hook")"
+    [ -f "$hook" ] && $SUDO rm -f "$HOOKS_TARGET/$(basename "$hook")"
   done
-  $SUDO rmdir "$HOOKS_TARGET" "$(dirname "$HOOKS_TARGET")" 2> /dev/null || true
+  for lib in hooks/lib/*; do
+    $SUDO rm -f "$HOOKS_TARGET/lib/$(basename "$lib")"
+  done
+  $SUDO rmdir "$HOOKS_TARGET/lib" "$HOOKS_TARGET" "$(dirname "$HOOKS_TARGET")" 2> /dev/null ||
+    true
   ok "removed $HOOKS_TARGET"
   if [ -n "$UNITS_TARGET" ]; then
     $SUDO rm -f "$UNITS_TARGET/restate-job@.service" "$UNITS_TARGET/restate-job@.timer"
@@ -160,9 +164,13 @@ else
 
   # 0755 and root's, directory too: restate runs a hook only if no one but
   # root could have changed it.
-  $SUDO install -d -m 0755 "$HOOKS_TARGET"
+  $SUDO install -d -m 0755 "$HOOKS_TARGET" "$HOOKS_TARGET/lib"
   for hook in hooks/*; do
-    $SUDO install -m 0755 "$hook" "$HOOKS_TARGET/$(basename "$hook")"
+    [ -f "$hook" ] && $SUDO install -m 0755 "$hook" "$HOOKS_TARGET/$(basename "$hook")"
+  done
+  # What the hooks share, which they source: read, never run.
+  for lib in hooks/lib/*; do
+    $SUDO install -m 0644 "$lib" "$HOOKS_TARGET/lib/$(basename "$lib")"
   done
   ok "installed the hooks in $HOOKS_TARGET"
 

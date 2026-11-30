@@ -153,11 +153,7 @@ static void collecting(const char *dir)
         }
     }
     rs_jval_free(&v);
-    {
-        struct stat st;
-
-        CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
-    }
+    CHECK(rs_test_private(path, 0600));
 
     TEST_CASE("result: many warnings, the first in full and all counted");
     rs_result_begin("check");

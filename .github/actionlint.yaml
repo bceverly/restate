@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# GitHub-hosted runner labels newer than actionlint's own list.
+self-hosted-runner:
+  labels:
+    # The Intel macOS image (2025-), in place of the retired macos-13: the
+    # release builds restate's x86_64 half on it.
+    - macos-15-intel
+    # GitHub's Arm64 Windows 11 image (2025-): restate's aarch64 Windows
+    # build is tested on it.
+    - windows-11-arm

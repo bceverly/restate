@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Bryan C. Everly
+  SPDX-License-Identifier: BSD-2-Clause
+
+  restate's Windows Installer package, one for each processor (WiX 5):
+
+    wix extension add WixToolset.Util.wixext/5.0.2
+    wix build -arch x64|arm64 -ext WixToolset.Util.wixext -d Version=VERSION -d Bin=DIR \
+        restate.wxs -o restate.msi
+
+  restate.exe in C:\Program Files\restate, put on the system PATH and named
+  in HKLM\SOFTWARE\restate (InstallPath, Version), where a program that runs
+  it, SysManage's agent among them, finds it; and %ProgramData%\restate\jobs.d,
+  for the jobs such a program writes, SYSTEM's and the Administrators' alone.
+  The jobs are a site's own and stay when restate is removed. A newer
+  package replaces an older one in place, of any version.
+
+  The UpgradeCode is restate's for good: every package of it, whatever its
+  version or processor, is the same product to Windows.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="restate" Manufacturer="Bryan C. Everly" Version="$(var.Version)"
+           UpgradeCode="61a9ed31-0e79-4f8b-9cd9-04aae007cafd" Scope="perMachine"
+           Language="1033">
+    <SummaryInformation Description="restate $(var.Version): record what makes a machine different from a fresh install" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer restate is installed already." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="restate">
+        <Component Id="Program" Guid="f1f126fa-a4f3-4d00-a280-fe941d743b26">
+          <File Id="RestateExe" Source="$(var.Bin)\restate.exe" KeyPath="yes" />
+          <File Id="License" Source="LICENSE" Name="LICENSE.txt" />
+          <Environment Id="SystemPath" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no"
+                       Part="last" Action="set" System="yes" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\restate" Name="InstallPath" Type="string"
+                         Value="[INSTALLFOLDER]" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\restate" Name="Version" Type="string"
+                         Value="$(var.Version)" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DataFolder" Name="restate">
+        <Directory Id="JobsFolder" Name="jobs.d">
+          <Component Id="Jobs" Guid="5b3f0f5e-8f0c-4a4e-9a52-7a1d3c0e6b21">
+            <!-- By SID, as SDDL: the names of SYSTEM and Administrators are
+                 the language Windows is in. Nothing inherited. -->
+            <CreateFolder>
+              <util:PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+            </CreateFolder>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="restate">
+      <ComponentRef Id="Program" />
+      <ComponentRef Id="Jobs" />
+    </Feature>
+  </Package>
+</Wix>

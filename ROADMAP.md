@@ -812,6 +812,17 @@ place:
       too -- the sealed system volume read as it is, Full Disk Access
       checked first, and deleted after by its date; only what the rules
       leave in is snapshotted, on every system. Windows' VSS to come
+- [x] **The database hooks off Linux** (2026-11-30): PostgreSQL, MySQL,
+      MongoDB, Redis, UniFi and OpenBao stop and start their services by
+      each system's own means -- rc.d's service on FreeBSD and NetBSD, rcctl
+      on OpenBSD, launchd on macOS (Homebrew's jobs booted out and
+      bootstrapped) -- through hooks/lib/service.sh, which RESTATE_HOOK_LIB
+      names; PostgreSQL's finds its cluster from ps (data_directory where
+      there are two), runs its tools as the data directory's owner, and
+      names its paths for --quiesce-with. Proved against throwaway clusters
+      on OpenBSD 8.0, FreeBSD 14.4 and macOS 15 (pg_ctl and launchd);
+      NetBSD by stand-ins. Detecting what runs without --quiesce-with is
+      still /proc's, Linux's, alone
 - [x] BSD file flags (2026-11-13): chflags(1)'s, recorded by name in the
       index ("schg,nodump") on the BSDs and macOS, set last on restore after
       every content, owner, mode and time, a file in the way thawed to be
@@ -826,6 +837,18 @@ place:
       alternate data streams, with Windows (below). macOS extended attributes
       are read and restored already; BSD file flags are done (above); NFSv4
       and macOS ACLs are above, under putting it back
+- [x] **Windows, first part** (2026-11-30): restate.exe for x64 and Arm64,
+      one codebase (src/win: POSIX made of Windows' own calls), capturing
+      and restoring files with NTFS's metadata -- security descriptors as
+      SDDL, attributes, alternate data streams, links -- into the same
+      repositories and images, through restate-proxy with Windows' own
+      curl, from Volume Shadow Copies (`--from-snapshot`); Windows' rules;
+      restate's own gzip (src/deflate.c); unsigned MSIs for both processors,
+      built, installed and tested by each release; CI on both
+- [ ] **restate-proxy on Windows**: the storage side, a repository served
+      from a Windows machine -- its TLS (Schannel or a static OpenSSL), its
+      grants and staging held to ACLs rather than modes, and a service of
+      its own
 - [ ] **Windows** (on hold): paths compared without case, as NTFS does, so
       two paths captured elsewhere that differ only in case are said to
       collide rather than one overwriting the other; long paths, past
@@ -892,9 +915,15 @@ aarch64 natively and on the others under QEMU:
       they have; `make rpm` by hand
 - [x] Alpine packages for every supported release, built with abuild,
       installed and removed there first; `make apk` by hand
-- [x] A Homebrew formula in the `bceverly/homebrew-tap` tap, installed from
-      source, tested and audited on macOS before each release's goes there
-- [ ] FreeBSD port, OpenBSD port, NetBSD pkgsrc, and Homebrew's own core tap
+- [x] A Homebrew formula in the `bceverly/homebrew-tap` tap -- discontinued
+      after 3.5.0.3 (2026-11-30): Homebrew's files are its user's, and
+      restate runs as root. In its place, an unsigned macOS installer
+      package, one universal binary (arm64 and x86_64) of each program in
+      /usr/local/sbin, root's, built on both processors and installed,
+      checked and removed on macOS by each release; `make macos-pkg` by hand
+- [ ] restate-proxy as a launchd daemon on macOS: the package installs the
+      program alone, with no user or service for it
+- [ ] FreeBSD port, OpenBSD port, NetBSD pkgsrc
 - [ ] Debian itself, as against Ubuntu's PPA, and Arch (the AUR). Each
       release now carries .debs for Debian 12 and 13, amd64 and arm64, built,
       linted and installed there (2026-11-13), and restate's own signed apt

@@ -14,6 +14,9 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if command -v mongod > /dev/null 2>&1; then
@@ -25,6 +28,9 @@ if [ "$1" = present ]; then
 fi
 
 action=$1
+# Its service: mongod's unit and rc script; mongodb's in pkgsrc;
+# Homebrew's mongodb-community on macOS.
+svc=$(rs_service mongod mongod mongod mongodb mongodb-community)
 
 case "$action" in
 pause)
@@ -32,10 +38,14 @@ pause)
     mongodump --quiet --gzip --archive="$RESTATE_DUMP_DIR/mongodump.archive.gz.tmp"
     mv -f "$RESTATE_DUMP_DIR/mongodump.archive.gz.tmp" "$RESTATE_DUMP_DIR/mongodump.archive.gz"
   fi
-  systemctl stop mongod
+  if [ "$svc" = - ]; then
+    echo "restate hook: mongodb: no service of its own on this system to stop" >&2
+    exit 1
+  fi
+  rs_svc_stop "$svc"
   ;;
 resume)
-  systemctl start mongod
+  rs_svc_start "$svc"
   ;;
 restored | paths)
   # Asked of every hook, after a restore and before a walk: nothing to do

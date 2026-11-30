@@ -37,7 +37,7 @@ void rs_tar_writer_init(struct rs_tar_writer *w, rs_tar_write_fn fn, void *ctx)
 
 static bool emit(struct rs_tar_writer *w, const void *data, size_t n)
 {
-    if (!w->write(w->ctx, data, n))
+    if (!(w->write)(w->ctx, data, n))
     {
         return false;
     }

@@ -5,10 +5,12 @@
 #include "util.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 bool rs_quiet = false;
@@ -354,4 +356,22 @@ FILE *rs_tmpfile(void)
         errno = saved;
     }
     return fp;
+}
+
+int rs_lstat_secure(const char *path, struct stat *st)
+{
+#ifdef _WIN32
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int r;
+
+    if (fd < 0)
+    {
+        return -1;
+    }
+    r = fstat(fd, st);
+    (void)close(fd);
+    return r;
+#else
+    return lstat(path, st);
+#endif
 }

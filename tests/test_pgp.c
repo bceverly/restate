@@ -97,8 +97,10 @@ static void secret_key_cases(const char *sec, const char *pub)
 {
     struct rs_buf err;
     size_t        before = secret_homes();
+#ifndef _WIN32
     pid_t         pid;
     int           st = 0;
+#endif
 
     rs_buf_init(&err);
     if (!gpg_reimports)
@@ -143,6 +145,8 @@ static void secret_key_cases(const char *sec, const char *pub)
     }
     rs_buf_free(&err);
 
+#ifndef _WIN32
+    /* Unix's alone. */
     TEST_CASE("pgp: a signal that ends restate takes the secret key's home with it");
     pid = fork();
     if (pid == 0)
@@ -159,6 +163,7 @@ static void secret_key_cases(const char *sec, const char *pub)
     CHECK(pid > 0 && waitpid(pid, &st, 0) == pid);
     CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
     CHECK_INT(secret_homes(), before);
+#endif
 }
 
 static void detect_cases(void)

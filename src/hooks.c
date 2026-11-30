@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "run.h"
+#include "self.h"
 
 #ifndef O_DIRECTORY
 #define O_DIRECTORY 0
@@ -43,30 +44,57 @@ void rs_hooks_set_dirs(const char *const *dirs, size_t n)
 }
 
 /* The hooks restate ships: libexec/restate/hooks beside the sbin (or bin)
- * this program runs from, as `make install` lays them out. */
+ * this program runs from, as `make install` lays them out -- /usr/local's,
+ * or pkgsrc's /usr/pkg -- or /usr/local's where the system does not say. */
 static char *shipped_dir(void)
 {
-    char    buf[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1); /* Flawfinder: ignore */
-    int     up;
+    char *self = rs_self_path();
+    char *dir;
+    int   up;
 
-    if (n <= 0 || buf[0] != '/')
+    if (!self)
     {
         return rs_xstrdup("/usr/local/libexec/restate/hooks");
     }
-    buf[n] = '\0';
     /* .../sbin/restate, up two: the program, then its directory. */
     for (up = 0; up < 2; up++)
     {
-        char *slash = strrchr(buf, '/');
+        char *slash = strrchr(self, '/');
 
-        if (!slash || slash == buf)
+        if (!slash || slash == self)
         {
+            free(self);
             return rs_xstrdup("/usr/local/libexec/restate/hooks");
         }
         *slash = '\0';
     }
-    return rs_xasprintf("%s/libexec/restate/hooks", buf);
+    dir = rs_xasprintf("%s/libexec/restate/hooks", self);
+    free(self);
+    return dir;
+}
+
+char *rs_hook_lib(void)
+{
+    char       *shipped = shipped_dir();
+    char       *lib = rs_xasprintf("%s/lib", shipped);
+    char       *file = rs_xasprintf("%s/service.sh", lib);
+    struct stat f;
+    struct stat d;
+    bool        ok;
+
+    /* What every hook sources, held to what a hook is: root's, and no one
+     * else's to change, the file and its directory. */
+    ok = lstat(file, &f) == 0 && S_ISREG(f.st_mode) && f.st_uid == 0 &&
+         (f.st_mode & (S_IWGRP | S_IWOTH)) == 0 && lstat(lib, &d) == 0 && S_ISDIR(d.st_mode) &&
+         d.st_uid == 0 && (d.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+    free(shipped);
+    free(file);
+    if (!ok)
+    {
+        free(lib);
+        return NULL;
+    }
+    return lib;
 }
 
 /* A kind is a hook's file name: a plain word. */

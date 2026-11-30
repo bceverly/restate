@@ -335,21 +335,7 @@ bool rs_image_store(void *ctx, struct rs_entry *e, int fd, const struct stat *st
 /* The index, rendered into memory. */
 static char *index_text(const struct rs_index *ix, size_t *len)
 {
-    char  *text = NULL;
-    FILE  *fp = open_memstream(&text, len);
-    bool   ok;
-
-    if (!fp)
-    {
-        return NULL;
-    }
-    ok = rs_index_write(ix, fp);
-    if (fclose(fp) != 0 || !ok)
-    {
-        free(text);
-        return NULL;
-    }
-    return text;
+    return rs_index_text(ix, len);
 }
 
 static bool copy_content(int from, int to, struct rs_buf *err)
@@ -788,8 +774,8 @@ void rs_image_restore_command(struct rs_buf *out, const char *image, const char 
 {
     const char *prefix = strcmp(dest, "/") == 0 ? "" : dest;
 
-    static const char *const dirs[] = {"/usr/local/sbin", "/usr/local/bin", "/usr/sbin",
-                                       "/usr/bin"};
+    static const char *const dirs[] = {"/usr/local/sbin", "/usr/local/bin", "/usr/pkg/sbin",
+                                       "/usr/sbin", "/usr/bin"};
     size_t                   i;
 
     /* sbin first: where `make install` puts it. */

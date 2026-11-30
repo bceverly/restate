@@ -583,6 +583,56 @@ bool rs_index_write(const struct rs_index *ix, FILE *out)
     return fflush(out) == 0 && !ferror(out);
 }
 
+char *rs_index_text(const struct rs_index *ix, size_t *len)
+{
+#ifdef _WIN32
+    /* Windows has no open_memstream: written to a file, and read back. */
+    FILE  *fp = rs_tmpfile();
+    char  *text;
+    long   size;
+    bool   ok;
+
+    if (!fp)
+    {
+        return NULL;
+    }
+    ok = rs_index_write(ix, fp) && fflush(fp) == 0 && (size = ftell(fp)) >= 0 &&
+         fseek(fp, 0, SEEK_SET) == 0;
+    if (!ok)
+    {
+        (void)fclose(fp);
+        return NULL;
+    }
+    text = rs_xmalloc((size_t)size + 1);
+    ok = fread(text, 1, (size_t)size, fp) == (size_t)size;
+    (void)fclose(fp);
+    if (!ok)
+    {
+        free(text);
+        return NULL;
+    }
+    text[size] = '\0';
+    *len = (size_t)size;
+    return text;
+#else
+    char *text = NULL;
+    FILE *fp = open_memstream(&text, len);
+    bool  ok;
+
+    if (!fp)
+    {
+        return NULL;
+    }
+    ok = rs_index_write(ix, fp);
+    if (fclose(fp) != 0 || !ok)
+    {
+        free(text);
+        return NULL;
+    }
+    return text;
+#endif
+}
+
 /* ------------------------------------------------------------------------- */
 /* Reading                                                                   */
 /* ------------------------------------------------------------------------- */

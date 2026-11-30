@@ -23,6 +23,11 @@ struct rs_mount {
     bool  part;    /* a bind of a directory inside a filesystem, not its root */
 };
 
+#ifdef _WIN32
+/* Windows' drives, as mounts: `all`, or the network's alone. */
+void rs_win_drives(bool all, struct rs_mount **out, size_t *n);
+#endif
+
 /* True if a filesystem of `type` is a network one, or an automount. */
 bool rs_mount_remote_type(const char *type);
 

@@ -20,6 +20,15 @@
 #            in a fresh one (scripts/build-rpm.sh, scripts/verify-rpm.sh)
 #   alpine   Alpine's package for 3.21 to 3.24, x86_64 and aarch64, the same
 #            way (scripts/build-apk.sh, scripts/verify-apk.sh)
+#   macos    restate and restate-proxy built on arm64 and on x86_64 macOS,
+#            made one universal binary each, in an unsigned installer
+#            package and a tarball, installed, checked and removed
+#            (scripts/build-macos-pkg.sh, scripts/verify-macos-pkg.sh)
+#   windows  restate.exe for x86_64 and aarch64, cross-compiled from the
+#            tarball with llvm-mingw, then on each processor's own Windows
+#            runner an unsigned Windows Installer package (WiX) and a zip,
+#            installed, tested end to end and removed
+#            (packaging/windows/restate.wxs, scripts/verify-windows-msi.ps1)
 #   debian   restate's and restate-proxy's .deb for Debian 12 and 13, amd64
 #            and arm64, from the same packaging the PPA builds from, the same
 #            way (scripts/build-deb.sh, scripts/verify-deb.sh)
@@ -39,8 +48,6 @@
 #            chroot the project has
 #   obs      the tarball and spec committed to the openSUSE Build Service,
 #            which builds them for every repository the project has
-#   homebrew the formula for this release, installed from source, tested and
-#            audited on macOS, then pushed to the Homebrew tap
 #   apt      the Debian packages added to the apt repository GitHub Pages
 #            serves, indexed and signed (scripts/apt-repo.sh), then installed
 #            from with apt on clean Debian 12 and 13 before it is published
@@ -48,9 +55,9 @@
 #
 # `ppa` needs `deb-verify`, and `copr` and `obs` need `rpm`, so a package that
 # builds but does not install never reaches a repository: an upload there
-# cannot be withdrawn, only superseded by a higher version. `homebrew` needs
-# `publish`, since the formula downloads the release's tarball, and `apt`
-# does, so the repository never offers a version the release does not have.
+# cannot be withdrawn, only superseded by a higher version. `apt` needs
+# `publish`, so the repository never offers a version the release does not
+# have.
 # The BSD ports come later; see ROADMAP.md.
 #
 # ---------------------------------------------------------------------------
@@ -73,7 +80,7 @@
 # required reviewer to hold each upload for a person's approval.
 #
 # ---------------------------------------------------------------------------
-# What COPR, OBS and Homebrew need configured
+# What COPR and OBS need configured
 # ---------------------------------------------------------------------------
 # Secrets:
 #   COPR_LOGIN, COPR_USERNAME, COPR_API_TOKEN
@@ -81,16 +88,12 @@
 #                       expire: COPR says when)
 #   OBS_USERNAME, OBS_PASSWORD
 #                       the openSUSE Build Service account
-#   HOMEBREW_TAP_DEPLOY_KEY
-#                       the private half of an SSH deploy key with write
-#                       access on the tap's repository
 #
 # Variables -- optional, defaults shown:
 #   COPR_PROJECT        bceverly/restate: made on COPR, with the chroots it is
 #                       to build for (Fedora, EPEL 9 and 10, openSUSE...)
 #   OBS_PROJECT         home:OBS_USERNAME: holding a package named restate,
 #                       with the repositories it is to build for
-#   HOMEBREW_TAP        bceverly/homebrew-tap
 #
 # ---------------------------------------------------------------------------
 # What the Debian apt repository needs configured
@@ -546,6 +549,209 @@ jobs:
           if-no-files-found: error
 
   # ==========================================================================
+  # macOS: restate and restate-proxy built from the tarball on each processor
+  # macOS runs on -- restate-proxy with Homebrew's OpenSSL linked statically,
+  # so nothing of Homebrew's is needed to run it -- then, on one runner, each
+  # made one universal binary of the two, in an unsigned installer package
+  # and a tarball, installed, checked and removed (scripts/build-macos-pkg.sh,
+  # scripts/verify-macos-pkg.sh). macos-15, not macos-latest (2026-11-10):
+  # the macos-latest pool has gone short of capacity.
+  macos-stage:
+    name: Build restate for macOS (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - name: Build and stage it
+        env:
+          V: ${{ needs.build.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          [ "$(uname -m)" = "$ARCH" ] || { echo "this runner is $(uname -m), not $ARCH" >&2; exit 1; }
+          brew install openssl@3
+          tar -xzf "source/restate-$V.tar.gz"
+          cd "restate-$V"
+          scripts/build-macos-pkg.sh stage "$GITHUB_WORKSPACE/stage"
+          # Its modes kept through the artifact, which keeps none of its own.
+          tar -C "$GITHUB_WORKSPACE/stage" -cf "$GITHUB_WORKSPACE/stage-$ARCH.tar" .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-stage-${{ matrix.arch }}
+          path: stage-${{ matrix.arch }}.tar
+          retention-days: 5
+          if-no-files-found: error
+
+  macos:
+    name: Build the macOS package
+    needs: [build, macos-stage]
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-stage-*
+          path: stages
+          merge-multiple: true
+
+      - name: Package it, install it, check it and remove it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          tar -xzf "source/restate-$V.tar.gz"
+          for a in arm64 x86_64; do
+            mkdir "stage-$a"
+            tar -C "stage-$a" -xf "stages/stage-$a.tar"
+          done
+          cd "restate-$V"
+          scripts/build-macos-pkg.sh package "$GITHUB_WORKSPACE/packages" \
+            "$GITHUB_WORKSPACE/stage-arm64" "$GITHUB_WORKSPACE/stage-x86_64"
+          sudo scripts/verify-macos-pkg.sh \
+            "$GITHUB_WORKSPACE/packages/restate-$V-macos-universal.pkg" "arm64 x86_64"
+          # The other processor's half run too, as Rosetta runs it here.
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            mkdir "$GITHUB_WORKSPACE/x86"
+            tar -C "$GITHUB_WORKSPACE/x86" -xzf "$GITHUB_WORKSPACE/packages/restate-$V-macos-universal.tar.gz"
+            arch -x86_64 "$GITHUB_WORKSPACE/x86/usr/local/sbin/restate" --version
+            arch -x86_64 "$GITHUB_WORKSPACE/x86/usr/local/sbin/restate-proxy" --version
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-macos
+          path: packages/
+          retention-days: 30
+          if-no-files-found: error
+
+  # ==========================================================================
+  # Windows: restate.exe for each processor, cross-compiled from the tarball
+  # here (scripts/llvm-mingw.sh), then on that processor's own Windows runner
+  # made a Windows Installer package with WiX and a zip of the same, the
+  # package installed, tested end to end against what it installed, and
+  # removed (scripts/verify-windows-msi.ps1). Neither is signed: the
+  # release's checksums and attestation vouch for them.
+  windows-build:
+    name: Build restate.exe for Windows
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - name: Build it for both processors
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          tar -xzf "source/restate-$V.tar.gz"
+          cd "restate-$V"
+          scripts/llvm-mingw.sh "$RUNNER_TEMP/llvm-mingw"
+          export PATH="$RUNNER_TEMP/llvm-mingw/bin:$PATH"
+          mkdir -p "$GITHUB_WORKSPACE/windows"
+          for a in x86_64 aarch64; do
+            make windows WINDOWS_ARCH=$a VERSION="$V" WERROR=-Werror
+            mkdir -p "$GITHUB_WORKSPACE/windows/$a"
+            cp "bin/windows-$a/restate.exe" "$GITHUB_WORKSPACE/windows/$a/"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-exe
+          path: windows/
+          retention-days: 5
+          if-no-files-found: error
+
+  windows:
+    name: Build the Windows ${{ matrix.arch }} package
+    needs: [build, windows-build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            wix: x64
+            runner: windows-latest
+          - arch: aarch64
+            wix: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-exe
+          path: windows
+
+      - name: Package it, install it, test it and remove it
+        shell: pwsh
+        env:
+          V: ${{ needs.build.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          WIXARCH: ${{ matrix.wix }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          tar -xzf "source/restate-$env:V.tar.gz"
+          Set-Location "restate-$env:V"
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+          $bin = Join-Path $env:GITHUB_WORKSPACE "windows\$env:ARCH"
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\packages" | Out-Null
+          $name = "restate-$env:V-windows-$env:ARCH"
+          $msi = "$env:GITHUB_WORKSPACE\packages\$name.msi"
+          wix build -arch $env:WIXARCH -ext WixToolset.Util.wixext -d "Version=$env:V" `
+            -d "Bin=$bin" packaging\windows\restate.wxs -o $msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item LICENSE "$bin\LICENSE.txt"
+          Compress-Archive -Path "$bin\restate.exe", "$bin\LICENSE.txt" `
+            -DestinationPath "$env:GITHUB_WORKSPACE\packages\$name.zip"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-windows-msi.ps1 `
+            $msi $env:V $env:ARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows-${{ matrix.arch }}
+          path: packages/
+          retention-days: 30
+          if-no-files-found: error
+
+  # ==========================================================================
   # Debian's packages for each supported release and architecture: the
   # packaging the PPA builds from (scripts/build-deb.sh), built from the
   # tarball in that release's container -- the version is VERSION~CODENAME1,
@@ -637,7 +843,7 @@ jobs:
   # Everything the release holds, checksummed and attested together.
   sign:
     name: Checksum and attest the release files
-    needs: [build, bsd, openbsd-8, rpm, alpine, debian]
+    needs: [build, bsd, openbsd-8, rpm, alpine, debian, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -745,7 +951,13 @@ jobs:
             [ -e "$f" ] || continue
             case "$f" in
               *-freebsd-*) printf '    pkg add %s\n' "$f" ;;
-              *-openbsd-*) printf '    pkg_add -D unsigned %s\n' "$f" ;;
+              # pkg_add takes the package's name and version from the
+              # file's: a copy named for the package alone.
+              *-openbsd-*)
+                stem="${f%%-"$V"-*}"
+                printf '    cp %s %s-%s.tgz && pkg_add -D unsigned ./%s-%s.tgz\n' \
+                  "$f" "$stem" "$V" "$stem" "$V"
+                ;;
               *-netbsd-*) printf '    pkg_add %s\n' "$f" ;;
             esac
           done)"
@@ -798,8 +1010,12 @@ jobs:
 
           $PACKAGES
 
-          (OpenBSD's packages are signed by OpenBSD's own means, which these are
-          not: the checksums and the attestation below vouch for them instead.)
+          OpenBSD's pkg_add reads the package's name and version from the
+          file's name, so each is installed from a copy named for the package
+          alone, as above. OpenBSD's packages are signed by OpenBSD's own
+          means, which these are not: the checksums and the attestation below
+          vouch for them instead. NetBSD's install under pkgsrc's /usr/pkg,
+          FreeBSD's and OpenBSD's under /usr/local.
 
           restate-proxy, which serves repositories over HTTPS from the machine
           that stores them, is a package of its own on each, of the same
@@ -824,10 +1040,23 @@ jobs:
                   restate-doc-$V-r0-alpineREL-ARCH.apk
               apk add --allow-untrusted restate-proxy-$V-r0-alpineREL-ARCH.apk
 
-          Install on macOS with Homebrew:
+          Install on macOS 15 or later, Apple silicon or Intel, from the
+          package here (unsigned: the checksums and the attestation vouch for
+          it), which puts restate and restate-proxy in /usr/local/sbin, root's:
 
-              brew install bceverly/tap/restate
-              brew install bceverly/tap/restate-proxy
+              sudo installer -pkg restate-$V-macos-universal.pkg -target /
+
+          and remove it with sudo /usr/local/libexec/restate/uninstall. Give
+          restate, or what runs it, Full Disk Access.
+
+          Install on Windows 10 or 11, x64 or Arm64, from the package here for
+          your processor (unsigned: the checksums and the attestation vouch
+          for it), from an elevated prompt:
+
+              msiexec /i restate-$V-windows-x86_64.msi      (or -aarch64)
+
+          It puts restate.exe in C:\\Program Files\\restate, on the system PATH,
+          named in HKLM\\SOFTWARE\\restate; the zip holds the same restate.exe.
 
           Build and install from source (Ubuntu 26.04 and any Linux, the BSDs
           with gmake, macOS):
@@ -1408,83 +1637,3 @@ jobs:
           done
           echo "::warning::OBS is still building; it publishes each repository when it is done"
 
-  # ==========================================================================
-  # Homebrew: the formula, written for this release's tarball once the
-  # release that holds it is published, then installed from source, tested,
-  # audited and removed on macOS before it goes to the tap.
-  homebrew:
-    name: Publish the Homebrew formula
-    needs: [build, publish]
-    # macos-15, not macos-latest (2026-11-10): macos-latest is the macos-26
-    # arm64 pool, which has gone short of capacity -- jobs on it queued and
-    # were then canceled, "not acquired by Runner of type hosted", with
-    # nothing of restate's run.
-    runs-on: macos-15
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: source
-          path: source
-
-      - name: Write the formula
-        env:
-          V: ${{ needs.build.outputs.version }}
-        run: |
-          set -eu
-          tar -xzf "source/restate-$V.tar.gz"
-          SHA="$(shasum -a 256 "source/restate-$V.tar.gz" | awk '{ print $1 }')"
-          # restate's and restate-proxy's, from the one tarball.
-          for f in restate restate-proxy; do
-            sed -e "s|@VERSION@|$V|g" -e "s|@SHA256@|$SHA|g" \
-              "restate-$V/packaging/homebrew/$f.rb.in" > "$f.rb"
-            cat "$f.rb"
-          done
-
-      # From a tap of its own on this runner, as brew installs formulae only
-      # from taps; the URL is the published release's, so this is what
-      # someone installing it will download.
-      - name: Install it from source, test it, audit it and remove it
-        run: |
-          set -eu
-          brew tap-new --no-git restate/check
-          for f in restate restate-proxy; do
-            cp "$f.rb" "$(brew --repository restate/check)/Formula/$f.rb"
-            brew install --build-from-source "restate/check/$f"
-            brew test "restate/check/$f"
-            brew audit --strict "restate/check/$f"
-            brew uninstall "restate/check/$f"
-          done
-          brew untap restate/check
-
-      - name: Push it to the tap
-        env:
-          DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          TAP: ${{ vars.HOMEBREW_TAP || 'bceverly/homebrew-tap' }}
-          V: ${{ needs.build.outputs.version }}
-        run: |
-          set -eu
-          if [ -z "${DEPLOY_KEY:-}" ]; then
-            echo "::error::HOMEBREW_TAP_DEPLOY_KEY is not set: see the top of this workflow"
-            exit 1
-          fi
-          KEYFILE="$(mktemp)"
-          trap 'rm -f "$KEYFILE"' EXIT
-          printf '%s\n' "$DEPLOY_KEY" > "$KEYFILE"
-          chmod 600 "$KEYFILE"
-          export GIT_SSH_COMMAND="ssh -i $KEYFILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          git clone "git@github.com:$TAP.git" tap
-          mkdir -p tap/Formula
-          cp restate.rb restate-proxy.rb tap/Formula/
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/restate.rb Formula/restate-proxy.rb
-          if git diff --cached --quiet; then
-            echo "The tap has restate $V already."
-            exit 0
-          fi
-          git commit -m "restate and restate-proxy $V"
-          git push origin HEAD

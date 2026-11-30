@@ -15,7 +15,7 @@ system — so after a reinstall, the difference can be put back.**
 [![License: BSD 2-Clause](https://img.shields.io/badge/license-BSD--2--Clause-1B4B8F.svg)](LICENSE)
 [![Language: C11](https://img.shields.io/badge/language-C11-0A2240.svg)](https://en.wikipedia.org/wiki/C11_(C_standard_revision))
 [![Links: libc only](https://img.shields.io/badge/links-libc%20only-1e7a46.svg)](#security)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20FreeBSD%20%C2%B7%20OpenBSD%20%C2%B7%20NetBSD%20%C2%B7%20macOS-0A2240.svg)](#installing)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20FreeBSD%20%C2%B7%20OpenBSD%20%C2%B7%20NetBSD%20%C2%B7%20macOS%20%C2%B7%20Windows-0A2240.svg)](#installing)
 [![Ubuntu 26.04](https://img.shields.io/badge/ubuntu-26.04-E95420.svg)](#installing)
 
 [![cppcheck](https://img.shields.io/badge/cppcheck-clean-1e7a46.svg)](#security)
@@ -775,6 +775,30 @@ right what pausing it left in the files the capture copied. A hook that exits
 do; any other failure leaves the restore incomplete. The result's
 `restore.hooks` says how each went (`ran`, `unknown`, `failed`, `no_hook`,
 `unreadable`, or for `--plan` and `--dry-run`, `would_run`).
+
+**On FreeBSD, OpenBSD, NetBSD and macOS**, which have no `/proc` to find
+them in, the database hooks are named instead (`--quiesce-with postgresql`;
+in a job, `quiesce_with = postgresql`), and stop and start each service as
+its system does: `service NAME onestop`/`onestart` (FreeBSD's rc.d, NetBSD's
+pkgsrc), `rcctl` (OpenBSD), and on macOS its launchd job -- Homebrew's, a
+user's or the system's -- booted out and bootstrapped again, since launchd
+starts at once what it keeps alive. Each uses its system's package's name
+for the service: PostgreSQL's postgresql (pgsql in pkgsrc), MySQL's
+mysql-server on FreeBSD and mysqld on OpenBSD and in pkgsrc, MongoDB's mongod
+(mongodb in pkgsrc), Redis's redis, OpenBao's openbao; on macOS, Homebrew's
+formula of each. The PostgreSQL hook finds the cluster from `ps`, or the one
+`data_directory` names in `/etc/restate/postgresql.conf` (or
+`--hook-option postgresql.data_directory=DIR`) where more than one runs; runs
+its own `pg_dumpall` and `psql` as the data directory's owner -- `_postgresql`
+on OpenBSD, whoever installed Homebrew's -- on its socket and port; names its
+data directory and tablespaces as its `paths`; and stops it by its service
+only where that service runs this data directory, and otherwise by `pg_ctl`,
+as it was started. `/etc/restate/also.d/postgresql` lists services by their
+system's names; on macOS a launchd label alone is a system daemon's
+(`/Library/LaunchDaemons/LABEL.plist`). What the hooks share is
+`libexec/restate/hooks/lib/service.sh`, which restate names to each hook as
+`RESTATE_HOOK_LIB`, so a copy of a hook in `/etc/restate/hooks.d` finds it
+too.
 
 What `/proc` does not show as one of these is named instead:
 `--quiesce-with NAME` runs the hook `NAME` whether or not anything is found.
@@ -2138,7 +2162,12 @@ gets, and one that answers `absent` is left out, so OpenBao's hook is missing
 where no OpenBao server is installed, or where the only `bao` is in a user's
 own directory. Whether a hook is installed is whether its file is in
 `/etc/restate/hooks.d` or `libexec/restate/hooks` -- for a program to ask
-before it asks. The result and progress files are their
+before it asks. `restore_package_managers` names the package managers
+`restore --packages` installs from (apt, snap, flatpak, pip, npm, gem); a
+snapshot's other managers -- in its `packages.managers` -- are inventory,
+which the build sheet turns into commands for a person to run, so a
+host's backup puts its packages back when its system's manager is one of
+these. The result and progress files are their
 owner's alone unless `--report-group GROUP` makes them that group's to read
 too. A later restate adds to all of this, and changes what something means
 only with a new schema number.
@@ -2475,8 +2504,9 @@ pkg_add restate-VERSION-netbsd-11.0-amd64.tgz                # NetBSD
 OpenBSD's `pkg_add` refuses a file whose name is not the package's own
 (`restate-VERSION`), hence the copy.
 
-Each puts `restate` in `/usr/local/sbin`, its manual in section 8 and its
-hooks in `/usr/local/libexec/restate/hooks`, all of them root's. OpenBSD's
+Each puts `restate` in `/usr/local/sbin` -- NetBSD's in pkgsrc's
+`/usr/pkg/sbin` -- its manual in section 8 and its hooks in
+`libexec/restate/hooks` beside it, all of them root's. OpenBSD's
 own packages are signed by OpenBSD's means, which these are not -- hence
 `-D unsigned`: the release's checksums and its signed attestation vouch for
 them instead. `pkg delete restate` (FreeBSD) or `pkg_delete restate` removes
@@ -2524,17 +2554,27 @@ OpenBSD's `-D unsigned` -- and the release's checksums and attestation vouch
 for them instead. `make apk` builds the same packages, as root in a
 throwaway Alpine container.
 
-On macOS, with Homebrew, from the formula each release puts in the
-[bceverly/homebrew-tap](https://github.com/bceverly/homebrew-tap) tap, after
-installing it from source, testing it and removing it on macOS:
+On macOS 15 and later, Apple silicon or Intel, from the installer package
+attached to each release -- one universal binary of each program, built on
+both processors, then installed, checked and removed on macOS before the
+release is published:
 
 ```bash
-brew install bceverly/tap/restate
+sudo installer -pkg restate-VERSION-macos-universal.pkg -target /
 ```
 
-restate runs as root, and runs only programs and hooks root owns: Homebrew's
-are yours, so the formula's hooks are not run, and an image's signature is
-checked only with a `gpgv` that is root's. `brew info restate` says so too.
+It puts `restate` and `restate-proxy` in `/usr/local/sbin`, their manuals in
+section 8 and the hooks in `/usr/local/libexec/restate/hooks`, all of them
+root's, as restate, run as root, requires of what it runs; nothing of
+Homebrew's is needed. It is not signed by an Apple Developer ID -- the
+release's checksums and attestation vouch for it -- which `installer` takes
+as it is; only opening a downloaded one in the Finder asks first.
+`sudo /usr/local/libexec/restate/uninstall` removes it, leaving what is
+yours in `/etc/restate`. The same files are attached as
+`restate-VERSION-macos-universal.tar.gz`, to unpack as root from `/`, and
+`make macos-pkg` builds the package for the Mac it runs on. (restate was in
+a Homebrew tap until 3.5.0.3; that is discontinued: Homebrew's files are its
+user's, which a program run as root must not run.)
 
 On macOS, root is not enough: macOS keeps what it counts as private -- Mail,
 Messages, Safari, Time Machine's settings, other apps' data -- from any
@@ -2544,6 +2584,26 @@ Privacy & Security, Full Disk Access: to the app you run it from (Terminal,
 iTerm) or, where launchd runs it, to `restate` itself. A capture of the Mac
 it runs on checks first, warns if it hasn't been given it, and says how many
 paths macOS refused; the capture is incomplete (exit 3) until it has.
+
+On Windows 10 and 11, x64 or Arm64, from the Windows Installer package
+attached to each release for each processor -- built for it, then
+installed, tested end to end and removed on that processor's Windows
+before the release is published -- from an elevated prompt:
+
+```powershell
+msiexec /i restate-VERSION-windows-x86_64.msi     # or restate-VERSION-windows-aarch64.msi
+```
+
+It puts `restate.exe` in `C:\Program Files\restate`, on the system PATH,
+and names it in `HKLM\SOFTWARE\restate` (`InstallPath`, `Version`) for a
+program that runs it to find; it makes `%ProgramData%\restate\jobs.d`,
+SYSTEM's and the Administrators' alone, for jobs (`restate run`). It is not
+signed -- the release's checksums and attestation vouch for it -- so
+SmartScreen asks before a downloaded one is opened by hand; `msiexec`, as an
+installer or a management agent runs it, does not. Removing it (Settings,
+Apps, or `msiexec /x`) leaves the jobs. The same `restate.exe` is attached
+as `restate-VERSION-windows-ARCH.zip`. See [Windows](#windows) for what a
+capture of a Windows machine keeps.
 
 Everywhere else, and for what is not released yet, restate is built from
 source and installed into `/usr/local`, which is the place for software the
@@ -2587,7 +2647,7 @@ is a package of its own, since it goes on a different machine from the ones
 that capture. It is built from the same source as `restate` and released
 with it, at the same version, everywhere `restate` is: from the PPA,
 COPR and the openSUSE Build Service, as packages attached to each release
-for the BSDs, the RPM distributions and Alpine, and from the Homebrew tap.
+for the BSDs, the RPM distributions, Alpine and macOS.
 
 ```bash
 sudo apt install restate-proxy                     # Ubuntu, from the PPA
@@ -2595,7 +2655,7 @@ sudo apt install restate-proxy                     # Debian, from restate's apt 
 sudo dnf install restate-proxy                     # Fedora, EL, from COPR
 pkg add restate-proxy-VERSION-freebsd-15.1-amd64.pkg  # FreeBSD (OpenBSD and NetBSD as restate's)
 apk add --allow-untrusted restate-proxy-VERSION-r0-alpine3.24-x86_64.apk
-brew install bceverly/tap/restate-proxy            # macOS
+sudo installer -pkg restate-VERSION-macos-universal.pkg -target /  # macOS, with restate
 ```
 
 Each package puts `restate-proxy` beside `restate`, with its manual
@@ -2610,8 +2670,8 @@ enabled: it needs a certificate, its key and a grant first.
 | Alpine | `/etc/init.d/restate-proxy` (OpenRC) | `rc-update add restate-proxy && rc-service restate-proxy start` |
 | FreeBSD | `/usr/local/etc/rc.d/restate_proxy` | `sysrc restate_proxy_enable=YES && service restate_proxy start` |
 | OpenBSD | `/etc/rc.d/restate_proxy` | `rcctl enable restate_proxy && rcctl start restate_proxy` |
-| NetBSD | `/usr/local/share/examples/rc.d/restate_proxy`, to copy into `/etc/rc.d` | `restate_proxy=YES` in `/etc/rc.conf`, then `service restate_proxy start` |
-| macOS | `brew services` (as you, with its files in Homebrew's `etc` and `var`) | `brew services start restate-proxy` |
+| NetBSD | `/usr/pkg/share/examples/rc.d/restate_proxy`, to copy into `/etc/rc.d` | `restate_proxy=YES` in `/etc/rc.conf`, then `service restate_proxy start` |
+| macOS | none yet: the package installs the program alone | a launchd daemon of your own |
 
 Before turning it on: the certificate chain in `/etc/restate/proxy.crt`, its
 key in `/etc/restate/proxy.key` (root's, group `restate-proxy`, mode 0640),
@@ -2671,6 +2731,58 @@ The manpage goes where each system's `man` looks for it — `share/man` on Linux
 FreeBSD and macOS, `man` on NetBSD and OpenBSD — and the man database is
 refreshed so `man restate` works at once. Every one of these is built, tested
 and installed in CI on every push.
+
+### Windows
+
+restate runs on Windows 10 and 11, x64 and Arm64, as the same program built
+for it: the same repositories (a Windows machine's snapshots go into the
+repository its Linux machines' do, on a share or behind restate-proxy), the
+same images, the same commands and jobs, run from an elevated prompt or by
+a service as SYSTEM.
+
+- **Paths:** the system drive is `/`, as a Unix root is -- `C:\Users\me` is
+  `/Users/me` in an index -- and another drive is `/D:/...`; give either
+  form on the command line, `C:\x` or `/x`. Long paths (past `MAX_PATH`) and
+  every name Windows allows are read and restored.
+- **What a capture keeps of a file:** its content, times (creation too), its
+  security descriptor -- owner, group and the ACL's own entries, as SDDL, in
+  the index's `acl`; what it inherits, its new directory gives it again --
+  its read-only, hidden and system attributes (the index's `flags`), its
+  alternate data streams (a download's `Zone.Identifier` and the like, as
+  `ntfs.stream.NAME` attributes), symlinks and junctions as links, and hard
+  links. An administrator's restate reads every file whatever its ACL, as
+  backup software does (the backup privilege), and sets owners and ACLs on
+  restore (the restore privilege).
+- **The rules:** Windows itself is baseline -- reinstalled, not restored --
+  but for the registry's hives (`\Windows\System32\config`), the hosts file
+  and the scheduled tasks; `Program Files`, `ProgramData` and `Users` are
+  state; the paging and hibernation files, temporary files, browsers' and
+  Store apps' caches, logs, the Recycle Bin and OneDrive's folders (synced,
+  and fetched again by signing in: a capture does not download them) are
+  left out. SAM and SECURITY are identity. `restate rules --os windows`
+  prints them all.
+- **Reading from a shadow copy:** `capture --from-snapshot`, elevated, takes
+  a Volume Shadow Copy of each NTFS or ReFS volume the capture reads -- the
+  writers of SQL Server, Exchange and the like make theirs consistent in it
+  -- reads it, the registry's hives whole among it, and deletes it after,
+  after Ctrl-C too. One a killed capture left is named the next time, with
+  the `vssadmin delete shadows` that removes it.
+- **What it needs:** nothing but Windows: its own `curl.exe` (Windows 10
+  1803 and later) for restate-proxy, its own `ssh-keygen`, PowerShell for
+  shadow copies, and restate's own gzip. gpg, for encrypted repositories and
+  signed images, is Gpg4win's, where it is installed.
+- **What is Unix's alone:** `--quiesce`'s hooks (shell scripts), the package
+  managers' lists and the rebuild files (`autoinstall`, `buildsheet`,
+  `installer`) are of what Linux and the BSDs have; on Windows their
+  equivalents are to come (ROADMAP.md). `restate features` says
+  `"system": "windows"` and, in `windows`, `vss`, `backup_privilege`,
+  `ntfs_metadata` and `registry_hives`, for a program to ask first.
+
+`make windows WINDOWS_ARCH=x86_64` (or `aarch64`) builds `restate.exe` on
+Linux, with llvm-mingw's clang (`scripts/llvm-mingw.sh` fetches the release
+CI uses); `make windows-tests` builds the unit tests, which run on Windows
+with `RS_TESTS` naming the suites a system without a shell can run, and
+`tests\cli\windows.ps1 restate.exe` runs the end-to-end tests there.
 
 ## Building
 

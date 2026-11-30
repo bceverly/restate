@@ -39,6 +39,9 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if command -v mysqld > /dev/null 2>&1 || command -v mariadbd > /dev/null 2>&1; then
@@ -137,6 +140,12 @@ always | never) ;;
   ;;
 esac
 
+# Its service: the unit named NAME (mysql, mariadb) on Linux; FreeBSD's
+# mysql-server, OpenBSD's and pkgsrc's mysqld; Homebrew's NAME on macOS.
+mysql_service() {
+  rs_service "$name" mysql-server mysqld mysqld "$name"
+}
+
 case "$action" in
 pause)
   if [ "$stop" = never ]; then
@@ -157,14 +166,14 @@ pause)
   if [ -n "${RESTATE_DUMP_DIR:-}" ]; then
     dump || exit 1
   fi
-  systemctl stop "$name"
+  rs_svc_stop "$(mysql_service)"
   ;;
 resume)
   # Nothing was stopped.
   if [ "$stop" = never ]; then
     exit 0
   fi
-  systemctl start "$name"
+  rs_svc_start "$(mysql_service)"
   ;;
 *)
   echo "usage: $0 present|pause|resume NAME" >&2

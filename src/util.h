@@ -87,4 +87,13 @@ void rs_shell_word(struct rs_buf *b, const char *word);
 void  rs_set_tmpfile_dir(const char *dir);
 FILE *rs_tmpfile(void);
 
+/*
+ * lstat(2), for deciding whether a file or directory is to be trusted --
+ * whose it is, and who else may write it. On Windows, where that is the
+ * ACL's to say and only a descriptor's fstat reads it (src/win/compat.h),
+ * the path is opened, never through a link, and asked; elsewhere, lstat.
+ */
+struct stat;
+int rs_lstat_secure(const char *path, struct stat *st);
+
 #endif /* RESTATE_UTIL_H */

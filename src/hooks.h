@@ -158,6 +158,14 @@ enum rs_hook_presence {
 enum rs_hook_presence rs_hook_present(const char *hook, const char *name);
 
 /*
+ * The directory of what the shipped hooks share (hooks/lib: service.sh),
+ * which every hook is told of as RESTATE_HOOK_LIB, newly allocated -- or
+ * NULL where it is not root's and writable by no one else, file and
+ * directory, as a hook has to be.
+ */
+char *rs_hook_lib(void);
+
+/*
  * For a hook named by --quiesce-with: the paths it pauses what it covers
  * for, as `HOOK paths NAME` prints them, one absolute path a line, each
  * resolved to its real path (one that is not there is left out). None -- a

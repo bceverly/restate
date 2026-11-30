@@ -404,7 +404,7 @@ static struct pretended *pretended_of(int fd, bool make)
 
 bool rs_acl_supported(void)
 {
-#if defined(RS_ACL_NFS4) || defined(RS_ACL_DARWIN)
+#if defined(RS_ACL_NFS4) || defined(RS_ACL_DARWIN) || defined(_WIN32)
     return true;
 #else
     return pretending;
@@ -1019,7 +1019,19 @@ bool rs_acl_read(int fd, char **out)
         *out = p && p->text ? rs_xstrdup(p->text) : NULL;
         return true;
     }
-#if defined(RS_ACL_NFS4) || defined(RS_ACL_DARWIN)
+#if defined(_WIN32)
+    /* Windows': its security descriptor, as SDDL (src/win/compat.h). */
+    {
+        char *sddl = rs_win_acl_read(fd);
+
+        if (sddl)
+        {
+            *out = rs_xasprintf("sddl:%s", sddl);
+            free(sddl);
+        }
+        return sddl != NULL;
+    }
+#elif defined(RS_ACL_NFS4) || defined(RS_ACL_DARWIN)
     return read_native(fd, out);
 #else
     (void)fd;
@@ -1036,6 +1048,18 @@ int rs_acl_set(int fd, const char *text,
     int            rc;
     int            saved;
 
+    /* A Windows security descriptor: set there, and nowhere else. */
+    if (text != NULL && strncmp(text, "sddl:", 5) == 0)
+    {
+#ifdef _WIN32
+        (void)map;
+        (void)ctx;
+        return pretending ? 0 : rs_win_acl_set(fd, text + 5);
+#else
+        errno = ENOTSUP;
+        return -1;
+#endif
+    }
     if (text != NULL && !rs_acl_parse(text, &aces, &n))
     {
         errno = EINVAL;

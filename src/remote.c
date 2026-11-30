@@ -622,6 +622,12 @@ static bool ready(struct rs_remote *rm, struct rs_buf *err)
 static void conf(struct rs_buf *b, const char *key, const char *value)
 {
     const char *p;
+#ifdef _WIN32
+    /* A path, as curl.exe reads one: Windows' own (src/win/compat.h). */
+    char *native = value[0] == '/' ? rs_win_to_display(value) : NULL;
+
+    value = native ? native : value;
+#endif
 
     rs_buf_addf(b, "%s = \"", key);
     for (p = value; *p; p++)
@@ -633,6 +639,9 @@ static void conf(struct rs_buf *b, const char *key, const char *value)
         rs_buf_addc(b, *p);
     }
     rs_buf_addstr(b, "\"\n");
+#ifdef _WIN32
+    free(native);
+#endif
 }
 
 /* `len` bytes as the new file `path`, 0600. */
@@ -1148,27 +1157,12 @@ static void remove_tmp(const struct rs_remote *rm)
  * session and removes the directory. It outlives a Ctrl-C to the process
  * group, which it ignores, so as to end the session after it.
  */
-static void renewer(struct rs_remote *rm, int fd)
+/* Renews the session every fifth of its lease until `fd` says the capture
+ * is done -- its other end closed, or written to -- then ends it. */
+static void renew_until_done(struct rs_remote *rm, int fd)
 {
-    static const int sigs[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE };
-    unsigned         every = rm->lease / 5 > 5 ? rm->lease / 5 : 5;
-    long             max = sysconf(_SC_OPEN_MAX);
-    int              k;
-    size_t           i;
+    unsigned every = rm->lease / 5 > 5 ? rm->lease / 5 : 5;
 
-    for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
-    {
-        (void)signal(sigs[i], SIG_IGN);
-    }
-    /* Nothing of its parent's but the pipe: held open here, another child's
-     * pipe would never see its end. */
-    for (k = 3; k < (max > 0 && max < 65536 ? (int)max : 65536); k++)
-    {
-        if (k != fd)
-        {
-            (void)close(k);
-        }
-    }
     for (;;)
     {
         struct pollfd p = { fd, POLLIN, 0 };
@@ -1192,8 +1186,50 @@ static void renewer(struct rs_remote *rm, int fd)
     }
     rs_remote_end(rm);
     remove_tmp(rm);
+}
+
+#ifdef _WIN32
+/* Windows has no fork: the renewer is a thread, with a copy of the session
+ * of its own, which this process does not change while it runs -- it is
+ * waited for (stop_session) before the session is let go. */
+struct renewing {
+    struct rs_remote rm;
+    int              fd;
+};
+
+static void renewer_thread(void *arg)
+{
+    struct renewing *r = arg;
+
+    renew_until_done(&r->rm, r->fd);
+    (void)close(r->fd);
+    free(r);
+}
+#else
+static void renewer(struct rs_remote *rm, int fd)
+{
+    static const int sigs[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE };
+    long             max = sysconf(_SC_OPEN_MAX);
+    int              k;
+    size_t           i;
+
+    for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+    {
+        (void)signal(sigs[i], SIG_IGN);
+    }
+    /* Nothing of its parent's but the pipe: held open here, another child's
+     * pipe would never see its end. */
+    for (k = 3; k < (max > 0 && max < 65536 ? (int)max : 65536); k++)
+    {
+        if (k != fd)
+        {
+            (void)close(k);
+        }
+    }
+    renew_until_done(rm, fd);
     _exit(0);
 }
+#endif
 
 static void start_renewer(struct rs_remote *rm)
 {
@@ -1204,6 +1240,20 @@ static void start_renewer(struct rs_remote *rm)
     {
         return;
     }
+#ifdef _WIN32
+    {
+        struct renewing *r = rs_xcalloc(1, sizeof(*r));
+
+        r->rm = *rm;
+        r->fd = p[0];
+        pid = rs_win_thread(renewer_thread, r);
+        if (pid < 0)
+        {
+            (void)close(p[0]);
+            free(r);
+        }
+    }
+#else
     pid = fork();
     if (pid == 0)
     {
@@ -1211,6 +1261,7 @@ static void start_renewer(struct rs_remote *rm)
         renewer(rm, p[0]);
     }
     (void)close(p[0]);
+#endif
     if (pid < 0)
     {
         (void)close(p[1]);

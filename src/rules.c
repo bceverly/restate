@@ -383,6 +383,74 @@ static const struct builtin darwin_rules[] = {
 };
 
 /*
+ * Windows, the system drive (restate's "/"; src/win/compat.h); the broad
+ * first, the last match winning. Windows itself
+ * is reinstalled, not restored: \Windows is baseline, but for what makes
+ * this installation this one -- the registry's hives, the hosts file, the
+ * scheduled tasks. A shadow copy (capture --from-snapshot) reads the hives
+ * whole; read live, Windows has them open and they are not. What programs
+ * installed is kept: a winget list (restate packages) puts some back, not all.
+ */
+static const struct builtin windows_rules[] = {
+    { B, "/Windows",                   "Windows itself, reinstalled rather than restored" },
+    { S, "/Program Files",             "installed programs" },
+    { S, "/Program Files (x86)",       "installed 32-bit programs" },
+    { S, "/ProgramData",               "programs' machine-wide data and settings" },
+    { S, "/Users",                     "user data, and each user's registry (NTUSER.DAT)" },
+    { E, "/pagefile.sys",              "the paging file" },
+    { E, "/swapfile.sys",              "the paging file of Store apps" },
+    { E, "/hiberfil.sys",              "the hibernation image" },
+    { E, "/DumpStack.log*",            "the boot's crash-dump log" },
+    { E, "/System Volume Information", "shadow copies and the volume's own databases" },
+    { E, "/$WinREAgent",               "a pending update's recovery staging" },
+    { E, "/Config.Msi",                "an installation's rollback files" },
+    { E, "/Windows/Temp",              "temporary files" },
+    { E, "/Users/*/AppData/Local/Temp", "temporary files" },
+    { E, "/ProgramData/restate/run",   "restate's own runtime state" },
+    { X, "/$Recycle.Bin",              "the Recycle Bin: deleted already" },
+    { X, "/Recovery",                  "Windows' recovery environment, made again by setup" },
+    { X, "/$WINDOWS.~BT",              "an upgrade's leftovers" },
+    { X, "/$Windows.~WS",              "an upgrade's leftovers" },
+    { X, "/Windows.old",               "the installation before the last upgrade" },
+    { X, "/Windows/SoftwareDistribution/Download", "downloaded updates" },
+    { X, "/Windows/Prefetch",          "the prefetcher's traces, made again" },
+    { X, "/Windows/Logs",              "logs" },
+    { X, "/Windows/System32/LogFiles", "logs" },
+    { X, "/Windows/System32/winevt/Logs", "the event logs" },
+    { X, "/Windows/System32/spool/PRINTERS", "queued print jobs" },
+    { X, "/Windows/Minidump",          "crash dumps" },
+    { X, "/Windows/MEMORY.DMP",        "a crash dump" },
+    { X, "/ProgramData/Package Cache", "installers' caches" },
+    { X, "/ProgramData/Microsoft/Windows/WER", "error reports" },
+    { X, "/ProgramData/Microsoft/Search/Data", "the search index, made again" },
+    { X, "/ProgramData/Microsoft/Windows Defender/Definition Updates", "fetched again" },
+    { X, "/ProgramData/Microsoft/Windows Defender/Scans", "Defender's scan history" },
+    { X, "/ProgramData/Microsoft/Diagnosis", "telemetry" },
+    { X, "/ProgramData/restate/cache", "restate's own cache" },
+    { S, "/Windows/System32/config",   "the registry's hives" },
+    { I, "/Windows/System32/config/SAM", "local accounts and this installation's SID" },
+    { I, "/Windows/System32/config/SAM.LOG*", "local accounts and this installation's SID" },
+    { I, "/Windows/System32/config/SECURITY", "the machine's secrets (LSA)" },
+    { I, "/Windows/System32/config/SECURITY.LOG*", "the machine's secrets (LSA)" },
+    { S, "/Windows/System32/drivers/etc", "the hosts file and its neighbors" },
+    { S, "/Windows/System32/Tasks",    "scheduled tasks" },
+    { X, "/Users/*/OneDrive",          "synced with OneDrive: fetched again by signing in" },
+    { X, "/Users/*/OneDrive - *",      "synced with OneDrive: fetched again by signing in" },
+    { X, "/Users/*/AppData/Local/Microsoft/Windows/INetCache", "the browser cache" },
+    { X, "/Users/*/AppData/Local/Microsoft/Windows/Explorer/thumbcache_*", "thumbnails" },
+    { X, "/Users/*/AppData/Local/CrashDumps", "crash dumps" },
+    { X, "/Users/*/AppData/Local/Packages/*/LocalCache", "Store apps' caches" },
+    { X, "/Users/*/AppData/Local/Packages/*/AC/INetCache", "Store apps' caches" },
+    { X, "/Users/*/AppData/Local/Microsoft/Edge/User Data/*/Cache", "Edge's cache" },
+    { X, "/Users/*/AppData/Local/Microsoft/Edge/User Data/*/Code Cache", "Edge's cache" },
+    { X, "/Users/*/AppData/Local/Google/Chrome/User Data/*/Cache", "Chrome's cache" },
+    { X, "/Users/*/AppData/Local/Google/Chrome/User Data/*/Code Cache", "Chrome's cache" },
+    { X, "/Users/*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2", "Firefox's cache" },
+    { X, "/Users/*/AppData/Local/D3DSCache", "the shader cache" },
+    { X, "/Users/*/AppData/Local/NVIDIA/DXCache", "the shader cache" },
+};
+
+/*
  * In every user's home, on every system: where homes live (/home on Linux
  * and the BSDs, /usr/home on older FreeBSD installs, /Users on macOS) and
  * root's own. What is here was fetched from somewhere and can be fetched
@@ -539,6 +607,7 @@ static const struct os_table os_tables[] = {
     TABLE("openbsd", openbsd_rules),
     TABLE("netbsd",  netbsd_rules),
     TABLE("darwin",  darwin_rules),
+    TABLE("windows", windows_rules),
 };
 
 #undef TABLE

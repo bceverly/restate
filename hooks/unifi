@@ -28,6 +28,9 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if [ -d /usr/lib/unifi ]; then
@@ -54,10 +57,16 @@ pause)
     mongodump --quiet --port "$port" --gzip --archive="$RESTATE_DUMP_DIR/unifi.archive.gz.tmp"
     mv -f "$RESTATE_DUMP_DIR/unifi.archive.gz.tmp" "$RESTATE_DUMP_DIR/unifi.archive.gz"
   fi
-  systemctl stop unifi
+  svc=$(rs_service unifi unifi - - -)
+  if [ "$svc" = - ]; then
+    echo "restate hook: unifi: no service of its own on this system to stop" >&2
+    exit 1
+  fi
+  rs_svc_stop "$svc"
   ;;
 resume)
-  systemctl start unifi
+  svc=$(rs_service unifi unifi - - -)
+  [ "$svc" = - ] || rs_svc_start "$svc"
   ;;
 restored)
   # Asked of every hook after a restore: nothing to do for it here, which

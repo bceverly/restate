@@ -19,6 +19,7 @@
 #include "index.h"
 #include "run.h"
 #include "sha256.h"
+#include "winfo.h"
 
 /* A key file is a few kilobytes; one that is not is not a key file. */
 #define KEY_MAX    ((size_t)1024 * 1024)
@@ -3754,6 +3755,107 @@ static bool guix_pkgs(const char *root, char **home, size_t nhome, struct rs_jva
     return any;
 }
 
+#ifdef _WIN32
+/* What Windows says is installed (winfo.h): each program's uninstall entry
+ * -- what Settings, Apps lists -- in both registry views; the Store's apps,
+ * every user's, but for the frameworks and the system's own; and the
+ * optional features turned on. Of the machine restate runs on alone: the
+ * registry it reads is the running one's. */
+static const char windows_script[] =
+    "$ErrorActionPreference = 'SilentlyContinue'; "
+    "$p = foreach ($k in 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', "
+    "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*') { "
+    "Get-ItemProperty $k | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and "
+    "-not $_.ParentKeyName } | ForEach-Object { [pscustomobject]@{ name = $_.DisplayName; "
+    "version = \"$($_.DisplayVersion)\"; publisher = \"$($_.Publisher)\"; "
+    "msi = ($_.PSChildName -match '^\\{[0-9A-F-]+\\}$') } } }; "
+    "$a = Get-AppxPackage -AllUsers | Where-Object { -not $_.IsFramework -and "
+    "$_.SignatureKind -ne 'System' } | ForEach-Object { [pscustomobject]@{ name = $_.Name; "
+    "version = \"$($_.Version)\"; family = $_.PackageFamilyName } }; "
+    "$f = Get-WindowsOptionalFeature -Online | Where-Object State -eq 'Enabled' | "
+    "ForEach-Object { $_.FeatureName }; "
+    "[pscustomobject]@{ programs = @($p | Sort-Object name -Unique); "
+    "appx = @($a | Sort-Object name -Unique); features = @($f | Sort-Object) } | "
+    "ConvertTo-Json -Depth 3 -Compress";
+
+static void windows_list(struct rs_jval *out, const struct rs_jval *from, const char *key,
+                         const char *where)
+{
+    const struct rs_jval *list = rs_jobject_get(from, key);
+    struct rs_jval       *arr;
+    size_t                i;
+
+    if (!list || list->type != RS_JARRAY || list->n == 0)
+    {
+        return;
+    }
+    arr = array_member(out, key);
+    for (i = 0; i < list->n; i++)
+    {
+        const struct rs_jval *e = &list->items[i];
+
+        if (e->type == RS_JSTRING)
+        {
+            (void)add_item(arr, e->s, NULL, where);
+        } else if (e->type == RS_JOBJECT && rs_jobject_str(e, "name"))
+        {
+            const char     *version = rs_jobject_str(e, "version");
+            struct rs_jval *o = add_item(arr, rs_jobject_str(e, "name"),
+                                         version && *version ? version : NULL, where);
+            size_t          k;
+
+            for (k = 0; k < e->n; k++)
+            {
+                if (strcmp(e->keys[k], "name") != 0 && strcmp(e->keys[k], "version") != 0)
+                {
+                    rs_jval_copy(rs_jobj_add(o, e->keys[k]), &e->items[k]);
+                }
+            }
+        }
+    }
+}
+
+static void describe_windows(const char *root, struct rs_jval *out)
+{
+    struct rs_jval w;
+    struct rs_buf  err;
+
+    if (strcmp(root, "/") != 0)
+    {
+        return;
+    }
+    rs_buf_init(&err);
+    if (rs_winfo_json(windows_script, &w, &err) && w.type == RS_JOBJECT)
+    {
+        windows_list(out, &w, "programs", "HKLM\\...\\Uninstall");
+        windows_list(out, &w, "appx", "Get-AppxPackage -AllUsers");
+        windows_list(out, &w, "features", "Get-WindowsOptionalFeature -Online");
+        if (rs_jobject_get(out, "programs"))
+        {
+            add_manager(out, "windows-programs",
+                        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall", true);
+        }
+        if (rs_jobject_get(out, "appx"))
+        {
+            add_manager(out, "appx", "Get-AppxPackage -AllUsers", true);
+        }
+        if (rs_jobject_get(out, "features"))
+        {
+            add_manager(out, "windows-features", "Get-WindowsOptionalFeature -Online", true);
+        }
+    } else
+    {
+        char *n = rs_xasprintf("what Windows has installed could not be read: %s",
+                               err.data ? err.data : "");
+
+        rs_jval_set_string(rs_jarr_add(array_member(out, "notes")), n);
+        free(n);
+    }
+    rs_jval_free(&w);
+    rs_buf_free(&err);
+}
+#endif
+
 /* The managers restate reads beyond apt, snap and the languages', each
  * listed in "managers" where it has an inventory. */
 static void describe_systems(const char *root, char **home, size_t nhome, struct rs_jval *out)
@@ -3766,6 +3868,9 @@ static void describe_systems(const char *root, char **home, size_t nhome, struct
     size_t                   i;
     size_t                   k;
 
+#ifdef _WIN32
+    describe_windows(root, out);
+#endif
     if (bsd_pkgs(root, "/var/db/pkg", "pkg", out))
     {
         add_manager(out, "pkg", "/var/db/pkg", true);

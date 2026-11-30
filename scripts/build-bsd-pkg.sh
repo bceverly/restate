@@ -13,7 +13,8 @@
 #   scripts/build-bsd-pkg.sh [--proxy] STAGE [OUTDIR]
 #
 # STAGE is a DESTDIR the program, its manual page and its hooks are installed
-# into under /usr/local; OUTDIR (default dist) is where the package goes.
+# into under the prefix -- /usr/local, or on NetBSD pkgsrc's /usr/pkg; OUTDIR
+# (default dist) is where the package goes.
 #
 # With --proxy, the package is restate-proxy's (restate-proxy-VERSION-...),
 # from a stage of make install-proxy-tree: the program and its manual, with
@@ -25,7 +26,7 @@
 #   OpenBSD   _restate-proxy, uid and gid 993, by @newuser and @newgroup;
 #             the service in /etc/rc.d (rcctl enable restate_proxy)
 #   NetBSD    restate-proxy, by useradd in the package's +INSTALL; the
-#             service in /usr/local/share/examples/rc.d, as pkgsrc's are,
+#             service in /usr/pkg/share/examples/rc.d, as pkgsrc's are,
 #             to copy into /etc/rc.d
 #
 # and /etc/restate/proxy.d, its grants, made for it. None is enabled: it needs
@@ -52,7 +53,11 @@ fi
 STAGE="${1:?usage: build-bsd-pkg.sh [--proxy] STAGE [OUTDIR]}"
 OUTDIR="${2:-dist}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PREFIX=/usr/local
+# Where each system's packages go: pkgsrc's /usr/pkg on NetBSD.
+case "$(uname -s)" in
+  NetBSD) PREFIX=/usr/pkg ;;
+  *) PREFIX=/usr/local ;;
+esac
 NAME=restate
 COMMENT="record what makes a machine different from a fresh install"
 if [ "$PROXY" = 1 ]; then

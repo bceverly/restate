@@ -13,6 +13,7 @@
 #include "bsdsheet.h"
 #include "image.h"
 #include "packages.h"
+#include "winauto.h"
 
 #define MIB ((uint64_t)1024 * 1024)
 
@@ -1819,9 +1820,14 @@ bool rs_autoinstall(const struct rs_jval *machine, const struct rs_auto_opts *o,
         /* FreeBSD's bsdinstall script, OpenBSD's install.conf. */
         return rs_bsdsheet_autoinstall(machine, o, out, err);
     }
+    if (eq(rs_jobject_str(g.sys, "kernel_name"), "Windows"))
+    {
+        /* Windows Setup's answer file, autounattend.xml (winauto.h). */
+        return rs_winauto(machine, o, out, err);
+    }
     if (!eq(rs_jobject_str(g.sys, "id"), "ubuntu"))
     {
-        rs_buf_addf(err, "autoinstall files are for Ubuntu; this machine is %s",
+        rs_buf_addf(err, "autoinstall files are for Ubuntu and Windows; this machine is %s",
                     rs_jobject_str(g.sys, "id") ? rs_jobject_str(g.sys, "id")
                                                 : "of an unknown system");
         return false;

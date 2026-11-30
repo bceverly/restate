@@ -185,6 +185,9 @@ struct rs_child *rs_index_children(const struct rs_index *ix, const char *dir, s
 void             rs_index_children_free(struct rs_child *c, size_t n);
 
 bool rs_index_write(const struct rs_index *ix, FILE *out);
+/* The index as rs_index_write writes it, in memory, NUL-terminated, its
+ * length in `len`; NULL if it could not be written. */
+char *rs_index_text(const struct rs_index *ix, size_t *len);
 
 bool rs_index_parse(struct rs_index *ix, const char *text, size_t len,
                     const char *name, struct rs_buf *err);

@@ -548,6 +548,31 @@ static void test_apfs(const char *dir)
                   "/private\tprivate\r\nno-tab\n/abs\t/Users\n/up\t../x\n",
                   0644);
 
+    TEST_CASE("vss: what PowerShell said it made");
+    {
+        char *id = NULL;
+        char *dev = NULL;
+
+        CHECK(rs_snap_parse_vss("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345} "
+                                "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy12\r\n",
+                                &id, &dev));
+        CHECK_STR(id ? id : "", "{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345}");
+        CHECK_STR(dev ? dev : "", "//?/GLOBALROOT/Device/HarddiskVolumeShadowCopy12");
+        free(id);
+        free(dev);
+        /* Nothing else: not a GUID, not that device, a name after it. */
+        CHECK(!rs_snap_parse_vss("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF01234} "
+                                 "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1",
+                                 &id, &dev));
+        CHECK(!rs_snap_parse_vss("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345} C:\\", &id, &dev));
+        CHECK(!rs_snap_parse_vss("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345} "
+                                 "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1x",
+                                 &id, &dev));
+        CHECK(!rs_snap_parse_vss("", &id, &dev));
+        CHECK(!rs_snap_parse_vss(NULL, &id, &dev));
+        CHECK(id == NULL && dev == NULL);
+    }
+
     TEST_CASE("apfs: what tmutil said it made");
     date = rs_snap_parse_tmutil_date("NOTE: local snapshots are considered purgeable\n"
                                      "Created local snapshot with date: 2026-11-18-030000\n");
@@ -689,6 +714,67 @@ static void test_apfs(const char *dir)
     }
 
     rs_program_set_paths(RS_PROG_TMUTIL, NULL, 0);
+
+    TEST_CASE("vss: each NTFS and ReFS volume a shadow copy's, a share read as it is");
+    {
+        static const char *const echoing[] = { "/usr/bin/echo", "/bin/echo" };
+        struct rs_mount          win[] = {
+            mount_of("/", "ntfs", "\\\\?\\Volume{1}\\", false),
+            mount_of("/D:", "refs", "\\\\?\\Volume{2}\\", false),
+            mount_of("/Z:", "cifs", "\\\\srv\\share", false),
+        };
+
+        /* Where pretending reads each from: base/FLATNAME. */
+        {
+            char *root_dir = rs_xasprintf("%s/_", base);
+            char *d_dir = rs_xasprintf("%s/_D:", base);
+
+            (void)mkdir(root_dir, 0755);
+            (void)mkdir(d_dir, 0755);
+            free(root_dir);
+            free(d_dir);
+        }
+        CHECK(rs_snap_plan("/", win, 3, false, "restate-T-1", &z, &err));
+        CHECK(z.nfs >= 1 && z.fs[0].kind == RS_SNAP_VSS);
+        rs_snap_describe(&z, &said);
+        CHECK_CONTAINS(said.data ? said.data : "", "NTFS or ReFS volume");
+        rs_buf_reset(&said);
+        CHECK(rs_snap_take(&z, &err));
+        CHECK(z.fs[0].taken);
+        CHECK(rs_snap_release(&z, &err));
+        rs_snap_free(&z);
+
+#ifndef _WIN32
+        /* What PowerShell says is not a shadow copy: none taken. (Unix's
+         * echo, true and false stand in for it.) */
+        rs_snap_pretend_devices(true);
+        rs_program_set_paths(RS_PROG_POWERSHELL, echoing, 2);
+        CHECK(rs_snap_plan("/", win, 1, false, "restate-T-1", &z, &err));
+        CHECK(!rs_snap_take(&z, &err));
+        CHECK_CONTAINS(err.data ? err.data : "", "no shadow copy of /");
+        rs_buf_reset(&err);
+        rs_snap_free(&z);
+
+        /* One taken, then deleted -- and, where that fails, said with the
+         * command that deletes it. */
+        CHECK(rs_snap_plan("/", win, 1, false, "restate-T-1", &z, &err));
+        z.fs[0].taken = true;
+        z.fs[0].file = rs_xstrdup("{0C9F2A3E-1B2C-4D5E-8F90-ABCDEF012345}");
+        rs_program_set_paths(RS_PROG_POWERSHELL, failing, 2);
+        CHECK(!rs_snap_release(&z, &err));
+        CHECK_CONTAINS(err.data ? err.data : "", "vssadmin delete shadows /shadow={0C9F2A3E");
+        rs_buf_reset(&err);
+        rs_program_set_paths(RS_PROG_POWERSHELL, working, 2);
+        CHECK(rs_snap_release(&z, &err));
+        CHECK(!z.fs[0].taken);
+        rs_snap_free(&z);
+        rs_snap_pretend_devices(false);
+        rs_program_set_paths(RS_PROG_POWERSHELL, NULL, 0);
+#else
+        (void)echoing;
+#endif
+    }
+
     rs_snap_pretend(NULL);
     rs_buf_free(&err);
     rs_buf_free(&said);

@@ -8,7 +8,9 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/un.h>
+#endif
 #include <unistd.h>
 
 #include "mounts.h"
@@ -766,6 +768,8 @@ void test_scan(void)
         free(srv);
     }
 
+#ifndef _WIN32
+    /* Unix's alone. */
     TEST_CASE("scan: sockets are never recorded");
     {
         struct sockaddr_un sun;
@@ -794,6 +798,7 @@ void test_scan(void)
         free(sock);
     }
 
+#endif
     TEST_CASE("scan: --verbose names what it skips");
     {
         char *out;

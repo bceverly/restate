@@ -910,10 +910,17 @@ void rs_reinstall_script(const struct rs_jval *packages, const struct rs_reinsta
 
 /* The managers restore --packages installs for; an image's others are only
  * listed, for a person to install. */
+static const char *const ours[] = { "apt", "snap", "flatpak", "pip", "npm", "gem" };
+
+const char *const *rs_reinstall_managers(size_t *n)
+{
+    *n = sizeof(ours) / sizeof(ours[0]);
+    return ours;
+}
+
 static bool installs_for(const char *manager)
 {
-    static const char *const ours[] = { "apt", "snap", "flatpak", "pip", "npm", "gem" };
-    size_t                   i;
+    size_t i;
 
     for (i = 0; manager && i < sizeof(ours) / sizeof(ours[0]); i++)
     {

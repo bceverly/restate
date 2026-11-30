@@ -254,6 +254,7 @@ $(BIN_DIR)/unittests: $(LIB_SRC) $(TEST_SRC) $(PROXY_LIB_SRC) $(PROXY_TEST_SRC) 
 .PHONY: test-cli
 test-cli: build ## Run the end-to-end tests against the built binaries
 	@tests/cli/run.sh ./$(BIN_DIR)/$(PROG)
+	@tests/cli/hooks.sh
 	@$(if $(PROXY_OK),$(MAKE) --no-print-directory proxy && tests/cli/proxy.sh ./$(BIN_DIR)/$(PROXY),$(PROXY_MISSING))
 
 # The repository on other storage: a share, a USB disk, anything mounted.
@@ -392,11 +393,13 @@ deb-sbuild: build ## Build in a clean chroot with no network, as a Launchpad bui
 .PHONY: install-tree
 install-tree: build ## Install into DESTDIR, for the package build
 	@$(INSTALL) -d $(DESTDIR)$(sbindir) $(DESTDIR)$(mandir)/man8 \
-	              $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks
+	              $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/lib
 	@$(INSTALL) -d -m 0755 $(DESTDIR)$(sysconfdir)/$(PROG)/jobs.d
 	@$(INSTALL) -m 0755 $(BIN_DIR)/$(PROG) $(DESTDIR)$(sbindir)/$(PROG)
 	@$(INSTALL) -m 0644 $(MAN_PAGE) $(DESTDIR)$(mandir)/man8/$(PROG).8
-	@$(INSTALL) -m 0755 hooks/* $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/
+	@$(INSTALL) -m 0755 $(filter-out hooks/lib,$(wildcard hooks/*)) \
+	  $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/
+	@$(INSTALL) -m 0644 hooks/lib/* $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/lib/
 	@printf '  \033[92m✓\033[0m installed into %s\n' "$(DESTDIR)$(prefix)"
 
 # restate-proxy's staged install, as install-tree is restate's, for the
@@ -414,7 +417,9 @@ install-proxy-tree: proxy ## Install restate-proxy into DESTDIR, for the package
 # install (scripts/build-bsd-pkg.sh). OpenBSD's and NetBSD's packages put the
 # manual under $(prefix)/man, as their ports and pkgsrc do.
 BSD_STAGE := pkg-stage
-BSD_MANDIR = $(if $(filter OpenBSD NetBSD,$(shell uname -s)),$(prefix)/man,$(mandir))
+# pkgsrc's packages go under /usr/pkg; FreeBSD's and OpenBSD's under /usr/local.
+BSD_PREFIX = $(if $(filter NetBSD,$(shell uname -s)),/usr/pkg,$(prefix))
+BSD_MANDIR = $(if $(filter OpenBSD NetBSD,$(shell uname -s)),$(BSD_PREFIX)/man,$(mandir))
 
 # Then restate-proxy's, the same way, where its TLS library is here (the
 # base system's on each BSD).
@@ -422,13 +427,58 @@ BSD_MANDIR = $(if $(filter OpenBSD NetBSD,$(shell uname -s)),$(prefix)/man,$(man
 bsd-pkg: build ## Build this BSD's binary packages (restate, restate-proxy) into dist/
 	@rm -rf $(BSD_STAGE)
 	@$(MAKE) --no-print-directory install-tree DESTDIR=$(CURDIR)/$(BSD_STAGE) \
-	         mandir=$(BSD_MANDIR) > /dev/null
+	         prefix=$(BSD_PREFIX) mandir=$(BSD_MANDIR) > /dev/null
 	@scripts/build-bsd-pkg.sh $(BSD_STAGE) dist
 	@rm -rf $(BSD_STAGE)
 	@$(if $(PROXY_OK),$(MAKE) --no-print-directory install-proxy-tree \
-	         DESTDIR=$(CURDIR)/$(BSD_STAGE) mandir=$(BSD_MANDIR) > /dev/null \
+	         DESTDIR=$(CURDIR)/$(BSD_STAGE) prefix=$(BSD_PREFIX) mandir=$(BSD_MANDIR) \
+	         > /dev/null \
 	   && scripts/build-bsd-pkg.sh --proxy $(BSD_STAGE) dist,$(PROXY_MISSING))
 	@rm -rf $(BSD_STAGE)
+
+# macOS's installer package, for this Mac's processor alone, unsigned
+# (scripts/build-macos-pkg.sh; the release makes one universal binary of
+# arm64's and x86_64's). Needs Homebrew's openssl@3, linked statically.
+MACOS_STAGE := pkg-stage-macos
+.PHONY: macos-pkg
+macos-pkg: ## Build macOS's installer package for this Mac into dist/
+	@rm -rf $(MACOS_STAGE)
+	@scripts/build-macos-pkg.sh stage $(MACOS_STAGE)
+	@scripts/build-macos-pkg.sh package dist $(MACOS_STAGE)
+	@rm -rf $(MACOS_STAGE)
+
+# Windows: restate.exe for one processor, x86_64 or aarch64, cross-compiled
+# with llvm-mingw's clang (WINDOWS_CC), linked statically against nothing
+# but Windows' own libraries. src/win holds the POSIX restate is written to,
+# made of Windows' (src/win/compat.h); `make windows-tests` builds the unit
+# tests, run on Windows with RS_TESTS naming the suites that can run there.
+WINDOWS_ARCH  ?= x86_64
+WINDOWS_CC    ?= $(WINDOWS_ARCH)-w64-mingw32-clang
+WINDOWS_DIR   := $(BIN_DIR)/windows-$(WINDOWS_ARCH)
+WINDOWS_SRC   := $(wildcard src/win/*.c)
+WINDOWS_DEPS  := $(SRC) $(WINDOWS_SRC) $(wildcard src/*.h src/win/*.h src/win/include/*.h \
+                   src/win/include/*/*.h)
+WINDOWS_FLAGS  = -std=c11 -O2 -g -D_WIN32_WINNT=0x0A00 -D_FILE_OFFSET_BITS=64 \
+                 -include src/win/compat.h -Isrc/win/include -Iinclude -Isrc \
+                 -DRESTATE_VERSION='"$(VERSION)"'
+WINDOWS_LIBS  := -static -lshell32 -ladvapi32 -lpthread
+
+.PHONY: windows windows-tests
+windows: $(WINDOWS_DIR)/$(PROG).exe ## Cross-compile restate.exe for Windows (WINDOWS_ARCH=x86_64|aarch64)
+
+$(WINDOWS_DIR)/$(PROG).exe: $(WINDOWS_DEPS)
+	@mkdir -p $(WINDOWS_DIR)
+	@$(WINDOWS_CC) $(WINDOWS_FLAGS) $(RS_WARNINGS) $(WERROR) -o $@ $(SRC) $(WINDOWS_SRC) \
+	  $(WINDOWS_LIBS)
+	@printf '  \033[92m✓\033[0m %s (%s, Windows %s)\n' "$@" "$(VERSION)" "$(WINDOWS_ARCH)"
+
+windows-tests: $(WINDOWS_DIR)/unittests.exe ## Cross-compile the unit tests for Windows
+
+$(WINDOWS_DIR)/unittests.exe: $(WINDOWS_DEPS) $(TEST_SRC) $(wildcard tests/*.h)
+	@mkdir -p $(WINDOWS_DIR)
+	@$(WINDOWS_CC) $(WINDOWS_FLAGS) $(TEST_WARNINGS) $(WERROR) -Itests -o $@ \
+	  $(filter-out src/main.c,$(SRC)) $(WINDOWS_SRC) $(TEST_SRC) $(WINDOWS_LIBS)
+	@printf '  \033[92m✓\033[0m %s\n' "$@"
 
 # An RPM for the Fedora, EL or openSUSE this runs on, and an Alpine package
 # for the Alpine release it runs on, each from a tarball of this tree
@@ -477,7 +527,7 @@ install-dev: ## Install the compilers, analyzers and tools development needs
 # as a fresh checkout. The generated manpage and the coverage badge are kept:
 # both are committed.
 CLEAN_DIRS := $(OBJ_DIR) $(BIN_DIR) $(COV_DIR) .lint .sanitize .sanitize.lock .fuzz .security-reports \
-              dist pkg-stage
+              dist pkg-stage pkg-stage-macos
 
 .PHONY: clean
 clean: ## Remove every intermediate file: objects, binaries, coverage, logs

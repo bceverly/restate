@@ -11,6 +11,10 @@
  * platform restate runs on, and running it as its own process keeps its code
  * out of this address space.
  *
+ * On Windows, which has no gzip, it is restate's own (deflate.h), on a
+ * thread of its own behind the same pipe, so that nothing that uses it
+ * changes.
+ *
  * It is found at a fixed absolute path -- /usr/bin/gzip, then /bin/gzip --
  * and never through $PATH: restate runs as root, and a PATH that reaches a
  * user-writable directory would hand that user root. It is run with
@@ -28,6 +32,7 @@
 struct rs_gzip {
     pid_t pid;
     int   fd;      /* write uncompressed data here, or read it from here */
+    void *job;     /* Windows: the thread's, restate's own gzip; else NULL */
 };
 
 /* The gzip this system has, or NULL. */

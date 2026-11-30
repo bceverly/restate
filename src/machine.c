@@ -17,6 +17,7 @@
 #include "arch.h"
 #include "bsd.h"
 #include "mounts.h"
+#include "winfo.h"
 
 /* Text files read here are small; anything larger is not what it claims. */
 #define TEXT_MAX ((size_t)4 * 1024 * 1024)
@@ -2236,6 +2237,15 @@ void rs_machine_describe(const char *sysroot, const char *root, struct rs_jval *
     rs_jval_set_array(rs_jobj_add(out, "notes"));
     describe_system(sysroot, root, out);
     describe_hardware(sysroot, out);
+#ifdef _WIN32
+    /* Windows' own description, asked of Windows (winfo.h), of the machine
+     * restate runs on. */
+    if (strcmp(root, "/") == 0)
+    {
+        rs_winfo_machine(out);
+        return;
+    }
+#endif
     if (!exists(sysroot, "/sys/block"))
     {
         /* Not Linux: ask the kernel the BSD way, where there is one to ask. */

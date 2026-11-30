@@ -379,8 +379,8 @@ static void refusal_cases(void)
     rs_buf_reset(&err);
     parse("{\"system\": {\"kernel_name\": \"Darwin\"}, \"disks\": []}", &m);
     CHECK(!rs_buildsheet(&m, &o, &out, &err));
-    CHECK_CONTAINS(err.data, "written for Linux, FreeBSD, OpenBSD and NetBSD, and this is "
-                             "Darwin");
+    CHECK_CONTAINS(err.data, "written for Linux, FreeBSD, OpenBSD, NetBSD and Windows, "
+                             "and this is Darwin");
     rs_jval_free(&m);
     rs_buf_free(&out);
     rs_buf_free(&err);

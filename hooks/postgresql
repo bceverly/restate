@@ -19,6 +19,16 @@
 #
 # NAME is a Debian cluster's VERSION-NAME ("18-main"), whose unit is
 # postgresql@18-main; anything else is stopped as the one unit "postgresql".
+#
+# Off Linux -- FreeBSD, OpenBSD, NetBSD, macOS -- the cluster is the one
+# running (ps), or the one data_directory names (below), and its own
+# programs, beside its postgres, are run as the owner of its data directory,
+# on its port and socket (postmaster.pid). It is stopped and started by its
+# service where the service is this cluster's -- service onestop/onestart
+# (FreeBSD's postgresql, NetBSD's pgsql), rcctl (OpenBSD's postgresql), its
+# launchd job (Homebrew's, booted out and bootstrapped: launchd keeps it
+# alive) -- and otherwise with pg_ctl, as it was started. `paths` names its
+# data directory and tablespaces, for --quiesce-with postgresql.
 # The dump is the copy that survives a move to another major version, which
 # the data directory alone does not; the stopped cluster's own files are a
 # consistent copy without it. /etc/restate/postgresql.conf says when to dump:
@@ -30,6 +40,8 @@
 #   dump_limit = 10G    auto's limit, in bytes or with K, M, G or T
 #   stop = always       (the default) stop the cluster while its files are
 #                       copied, as above
+#   data_directory = D  off Linux, the cluster whose data directory is D,
+#                       where more than one runs (the one running, if not)
 #   stop = never        never stop it: the dump is taken whatever its size
 #                       (dump_limit does not apply, and dump = never is
 #                       refused, since it would leave nothing of the
@@ -54,10 +66,28 @@
 # mode 0755) and edit the copy: that one is used in place of this.
 set -eu
 
+# shellcheck source=hooks/lib/service.sh
+. "${RESTATE_HOOK_LIB:-${0%/*}/lib}/service.sh"
+
+also=$rs_etc/also.d/postgresql
+conf=$rs_etc/postgresql.conf
+
+# Every postmaster running, a line each: its pid, its program and its data
+# directory (-D). Off Linux, where no systemd unit names a cluster.
+postmasters() {
+  ps -ax -o pid= -o args= 2> /dev/null | awk '{
+    n = split($2, p, "/")
+    if (p[n] != "postgres" && p[n] != "postmaster") next
+    for (i = 3; i < NF; i++) if ($i == "-D") { print $1 "\t" $2 "\t" $(i + 1); next }
+  }'
+}
+
 # Before anything is made: present only looks.
 if [ "$1" = present ]; then
   if [ -d /usr/lib/postgresql ] || command -v postgres > /dev/null 2>&1 ||
-    command -v pg_ctl > /dev/null 2>&1; then
+    command -v pg_ctl > /dev/null 2>&1 || [ -n "$(postmasters)" ] ||
+    ls /opt/homebrew/opt/postgresql*/bin/postgres /usr/local/opt/postgresql*/bin/postgres \
+      /usr/pkg/bin/postgres > /dev/null 2>&1; then
     echo present
   else
     echo absent
@@ -65,17 +95,16 @@ if [ "$1" = present ]; then
   exit 0
 fi
 
-# Nothing to do after a restore, or before a walk: exit 2 says so, quietly,
-# before any setting here is looked at or anything made.
+# Nothing to do after a restore, or, on Linux, before a walk: exit 2 says
+# so, quietly, before any setting here is looked at or anything made.
 case "$1" in
-restored | paths) exit 2 ;;
+restored) exit 2 ;;
+paths) [ "$rs_os" != Linux ] || exit 2 ;;
 esac
 
 action=$1
 name=$2
-state=/run/restate/hooks
-also=/etc/restate/also.d/postgresql
-conf=/etc/restate/postgresql.conf
+state=$(rs_state_dir)
 
 case "$name" in
 [0-9]*-*) unit="postgresql@$name" cluster=$(printf '%s' "$name" | sed 's/-/\//') ;;
@@ -116,12 +145,86 @@ bytes() {
 # BYTES as GiB, for a person to read.
 gib() { awk -v n="$1" 'BEGIN { printf "%.1f GiB\n", n / 1073741824 }'; }
 
+# Off Linux: the cluster to pause, into dd, pid, bindir and owner -- the one
+# data_directory names, or else the one running; false, having said why.
+target() {
+  want=$(setting data_directory "")
+  if [ -n "$want" ]; then
+    want=$(rs_realdir "$want")
+    if [ -z "$want" ]; then
+      say "data_directory = $(setting data_directory "") is not a directory"
+      return 1
+    fi
+  fi
+  dd='' pid='' bin='' n=0
+  tab=$(printf '\t')
+  found=$(postmasters)
+  while IFS=$tab read -r p b d; do
+    [ -n "$p" ] || continue
+    d=$(rs_realdir "$d")
+    if [ -z "$want" ] || [ "$d" = "$want" ]; then
+      n=$((n + 1))
+      dd=$d pid=$p bin=$b
+    fi
+  done << LIST
+$found
+LIST
+  if [ "$n" -eq 0 ]; then
+    say "no PostgreSQL cluster is running${want:+ with $want}"
+    return 1
+  fi
+  if [ "$n" -gt 1 ]; then
+    say "$n PostgreSQL clusters are running: say which with data_directory" \
+      "(--hook-option postgresql.data_directory=DIR)"
+    return 1
+  fi
+  case "$bin" in
+  /*) bindir=${bin%/*} ;;
+  *) bindir=$(dirname "$(command -v postgres)") ;;
+  esac
+  owner=$(rs_owner "$dd")
+}
+
+# The service that runs the cluster in dd, as rs_svc_* take one, or pg_ctl
+# where none does: the service's data directory has to be this one.
+service_of() {
+  svc=
+  case "$rs_os" in
+  Darwin) svc=$(rs_launchd "$pid" "$dd") ;;
+  OpenBSD)
+    if rcctl check postgresql > /dev/null 2>&1; then
+      d=$(rcctl get postgresql flags 2> /dev/null |
+        awk '{ for (i = 1; i < NF; i++) if ($i == "-D") print $(i + 1) }')
+      if [ -n "$d" ] && [ "$(rs_realdir "$d")" = "$dd" ]; then
+        svc=postgresql
+      fi
+    fi
+    ;;
+  *)
+    # FreeBSD's postgresql, NetBSD's pgsql: their status is pg_ctl's, which
+    # names the cluster's data directory.
+    for s in postgresql pgsql; do
+      if service "$s" status 2> /dev/null | grep -qF "$dd"; then
+        svc=$s
+        break
+      fi
+    done
+    ;;
+  esac
+  echo "${svc:-pg_ctl}"
+}
+
 # A PostgreSQL program, as postgres, for this cluster where Debian's wrapper
-# picks one.
+# picks one -- or, off Linux, the cluster's own, as its data directory's
+# owner, on its socket and port (postmaster.pid's fourth and fifth lines).
 pg() {
   p=$1
   shift
-  if [ -n "$cluster" ] && command -v pg_lsclusters > /dev/null 2>&1; then
+  if [ "$rs_os" != Linux ]; then
+    port=$(sed -n 4p "$dd/postmaster.pid" 2> /dev/null)
+    sock=$(sed -n 5p "$dd/postmaster.pid" 2> /dev/null)
+    rs_as "$owner" env PGHOST="${sock:-/tmp}" PGPORT="${port:-5432}" "$bindir/$p" "$@"
+  elif [ -n "$cluster" ] && command -v pg_lsclusters > /dev/null 2>&1; then
     runuser -u postgres -- "$p" --cluster "$cluster" "$@"
   else
     runuser -u postgres -- "$p" "$@"
@@ -225,7 +328,68 @@ always | never) ;;
   ;;
 esac
 
+# Off Linux, the cluster, found before anything is done -- for resume, as
+# pause wrote it down.
+if [ "$rs_os" != Linux ] && [ "$action" != resume ]; then
+  target || exit 1
+fi
+
+# The cluster stopped, as it runs: its unit on Linux; off Linux, its service
+# or pg_ctl (service_of), with how written down for resume.
+stop_cluster() {
+  if [ "$rs_os" = Linux ]; then
+    systemctl stop "$unit"
+    return
+  fi
+  svc=$(service_of)
+  {
+    printf '%s\n' "$svc" "$dd" "$owner" "$bindir"
+    # As it was started, for pg_ctl to start it so again: postmaster.opts,
+    # less the program.
+    sed -n '1s/^[^ ]* *//p' "$dd/postmaster.opts" 2> /dev/null
+  } > "$stopped.cluster"
+  if [ "$svc" = pg_ctl ]; then
+    rs_as "$owner" "$bindir/pg_ctl" stop -D "$dd" -m fast -w > /dev/null
+  else
+    rs_svc_stop "$svc"
+  fi
+}
+
+start_cluster() {
+  if [ "$rs_os" = Linux ]; then
+    systemctl start "$unit"
+    return
+  fi
+  [ -r "$stopped.cluster" ] || return 0
+  {
+    read -r svc
+    read -r dd
+    read -r owner
+    read -r bindir
+    read -r opts || opts=
+  } < "$stopped.cluster"
+  if [ "$svc" = pg_ctl ]; then
+    # Its log is its own (logging_collector), or nobody's: pg_ctl's -l would
+    # be a file restate made.
+    rs_as "$owner" "$bindir/pg_ctl" start -D "$dd" -w -l /dev/null ${opts:+-o "$opts"} \
+      > /dev/null
+  else
+    rs_svc_start "$svc"
+  fi
+  rm -f "$stopped.cluster"
+}
+
 case "$action" in
+paths)
+  # Its data directory and its tablespaces, which --quiesce-with pauses it
+  # for: each tablespace is a link in pg_tblspc.
+  printf '%s\n' "$dd"
+  for t in "$dd"/pg_tblspc/*; do
+    [ -L "$t" ] || continue
+    rs_realdir "$t" || true
+  done
+  exit 0
+  ;;
 pause)
   if [ "$stop" = never ]; then
     # The files are left out whatever happens: copied while the cluster
@@ -249,12 +413,12 @@ pause)
   : > "$stopped"
   if [ -r "$also" ]; then
     grep -v '^[[:space:]]*\(#\|$\)' "$also" | while read -r u; do
-      if systemctl is-active --quiet "$u"; then
-        systemctl stop "$u" && printf '%s\n' "$u" >> "$stopped"
+      if rs_svc_active "$u"; then
+        rs_svc_stop "$u" && printf '%s\n' "$u" >> "$stopped"
       fi
     done
   fi
-  systemctl stop "$unit"
+  stop_cluster
   if [ -n "$failed" ]; then
     say "stopped, and its files are copied as they are, with no pg_dumpall beside them"
     exit 1
@@ -265,21 +429,21 @@ resume)
   if [ "$stop" = never ]; then
     exit 0
   fi
-  systemctl start "$unit"
+  start_cluster
   if [ -r "$stopped" ]; then
     while read -r u; do
-      systemctl start "$u" || echo "restate hook: $u did not start" >&2
+      rs_svc_start "$u" || echo "restate hook: $u did not start" >&2
     done < "$stopped"
     rm -f "$stopped"
   fi
   ;;
-restored | paths)
-  # Asked of every hook, after a restore and before a walk: nothing to do
-  # for either here, which exit 2 says without a word.
+restored)
+  # Asked of every hook after a restore: nothing to do here, which exit 2
+  # says without a word.
   exit 2
   ;;
 *)
-  echo "usage: $0 present|pause|resume NAME" >&2
+  echo "usage: $0 present|paths|pause|resume NAME" >&2
   exit 2
   ;;
 esac

@@ -307,10 +307,24 @@ void rs_job_free(struct rs_job *job)
     rs_job_init(job);
 }
 
-/* A copy of `s` that lives as long as the job. */
+/* A copy of `s` that lives as long as the job. On Windows, a path written
+ * as Windows writes one -- C:\x, \\server\share -- is taken in restate's
+ * form (src/win/compat.h), as one on the command line is. */
 static char *keep(struct rs_job *job, const char *s, size_t len)
 {
     char *copy = rs_xstrndup(s, len);
+
+#ifdef _WIN32
+    if ((len >= 3 && copy[1] == ':' && (copy[2] == '\\' || copy[2] == '/') &&
+         ((copy[0] >= 'A' && copy[0] <= 'Z') || (copy[0] >= 'a' && copy[0] <= 'z'))) ||
+        (len >= 2 && copy[0] == '\\' && copy[1] == '\\'))
+    {
+        char *form = rs_win_from_native(copy);
+
+        free(copy);
+        copy = form;
+    }
+#endif
 
     job->strings = rs_xreallocarray(job->strings, job->nstrings + 1, sizeof(*job->strings));
     job->strings[job->nstrings++] = copy;
@@ -1287,11 +1301,12 @@ static char *secret_refused(const char *job, const char *key, const char *path)
     struct stat dst;
     char       *why = NULL;
 
-    if (lstat(path, &st) != 0)
+    if (rs_lstat_secure(path, &st) != 0)
     {
         why = rs_xasprintf("run %s: %s %s: %s", job, key, path, strerror(errno));
     } else if (!S_ISREG(st.st_mode) || !owned_safely(&st) || (st.st_mode & 077) != 0 ||
-               lstat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) || !owned_safely(&dst))
+               rs_lstat_secure(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) ||
+               !owned_safely(&dst))
     {
         why = rs_xasprintf("run %s: not run: %s %s has to be a regular file, root's (or yours) "
                            "and readable and writable by no one else, in a directory only its "
@@ -1340,7 +1355,7 @@ int rs_job_load(const struct rs_options *given, struct rs_job *job)
                                         : strerror(saved)));
     }
     ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && owned_safely(&st) &&
-         lstat(dir, &dst) == 0 && S_ISDIR(dst.st_mode) && owned_safely(&dst);
+         rs_lstat_secure(dir, &dst) == 0 && S_ISDIR(dst.st_mode) && owned_safely(&dst);
     if (!ok)
     {
         /* Not read, so nothing in it is taken: not even where to report. */

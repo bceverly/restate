@@ -62,14 +62,16 @@
 enum rs_snap_kind {
     RS_SNAP_ZFS = 0,
     RS_SNAP_UFS,
-    RS_SNAP_APFS
+    RS_SNAP_APFS,
+    RS_SNAP_VSS     /* Windows: a volume shadow copy of an NTFS or ReFS volume */
 };
 
 struct rs_snap_fs {
     enum rs_snap_kind kind;
     char             *name;      /* ZFS: the dataset, "rpool/ROOT/ubuntu"; else its mount point */
     char             *snapdir;   /* where its snapshot is read */
-    char             *file;      /* UFS: the snapshot file, MOUNTPOINT/.snap/NAME */
+    char             *file;      /* UFS: the snapshot file, MOUNTPOINT/.snap/NAME;
+                                  * VSS: the shadow copy's ID, "{GUID}" */
     char             *md;        /* UFS: the device it is attached as, "md3" */
     int               fd;        /* open on snapdir once taken, or -1 */
     bool              taken;     /* the snapshot is there */
@@ -144,6 +146,15 @@ void rs_snap_parse_zfs_leftovers(const char *text, const char *snapshot, char **
 /* The date in what `tmutil localsnapshot` printed -- "Created local
  * snapshot with date: 2026-11-18-030000" -- or NULL. */
 char *rs_snap_parse_tmutil_date(const char *text);
+
+/*
+ * What the PowerShell that makes a shadow copy prints, "{GUID} DEVICE" --
+ * its ID, and the device it is read through,
+ * \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN -- into *id and the
+ * device in restate's form of a path (//?/GLOBALROOT/...), newly
+ * allocated; false for anything else.
+ */
+bool rs_snap_parse_vss(const char *text, char **id, char **device);
 
 void rs_snap_free(struct rs_snap *z);
 

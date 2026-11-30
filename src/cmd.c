@@ -51,6 +51,7 @@
 #include "rules.h"
 #include "run.h"
 #include "scan.h"
+#include "self.h"
 #include "snap.h"
 #include "sources.h"
 #include "tar.h"
@@ -420,24 +421,10 @@ static bool is_live_root(const char *root)
            a.st_ino == b.st_ino;
 }
 
-/* This program's own path, where the system says (Linux's /proc), if it is a
- * clean absolute path to a regular file; else NULL. */
+/* This program's own path, where the system says (self.h); else NULL. */
 static char *self_path(void)
 {
-    char        buf[4096];
-    struct stat st;
-    ssize_t     n = readlink("/proc/self/exe", buf, sizeof(buf) - 1); /* Flawfinder: ignore */
-
-    if (n <= 0)
-    {
-        return NULL;
-    }
-    buf[n] = '\0';
-    if (!rs_path_is_clean(buf) || lstat(buf, &st) != 0 || !S_ISREG(st.st_mode))
-    {
-        return NULL;
-    }
-    return rs_xstrdup(buf);
+    return rs_self_path();
 }
 
 /*
@@ -3924,7 +3911,11 @@ int rs_cmd_features(const struct rs_options *o)
     static const enum rs_program programs[] = { RS_PROG_GZIP, RS_PROG_PIGZ, RS_PROG_GPG,
                                                 RS_PROG_GPGV, RS_PROG_CURL, RS_PROG_SSH_KEYGEN,
                                                 RS_PROG_ZFS,  RS_PROG_MKSNAP_FFS,
-                                                RS_PROG_TMUTIL };
+                                                RS_PROG_TMUTIL,
+#ifdef _WIN32
+                                                RS_PROG_POWERSHELL
+#endif
+    };
     static const char *const members[] = { "capture.cache",          "diff.changes",
                                            "diff.from",              "diff.packages",
                                            "full_disk_access",       "list",
@@ -3951,6 +3942,33 @@ int rs_cmd_features(const struct rs_options *o)
     rs_jobj_str(&doc, "version", RESTATE_VERSION);
     rs_jobj_u64(&doc, "job_schema", RS_JOB_SCHEMA);
     rs_jobj_u64(&doc, "result_schema", RS_RESULT_SCHEMA);
+    /* The system it runs on, as --os names it, or null where it has no
+     * rules of its own. */
+    {
+        const char *os = rs_rules_host_os();
+
+        if (os)
+        {
+            rs_jobj_str(&doc, "system", os);
+        } else
+        {
+            (void)rs_jobj_add(&doc, "system"); /* null */
+        }
+    }
+#ifdef _WIN32
+    /* What a Windows capture can do here: read from a shadow copy (an
+     * administrator, with PowerShell), read every file whatever its ACL (the
+     * backup privilege), and keep what NTFS keeps of a file. */
+    {
+        struct rs_jval *w = rs_jobj_add(&doc, "windows");
+
+        rs_jval_set_object(w);
+        rs_jobj_bool(w, "vss", geteuid() == 0 && rs_program_path(RS_PROG_POWERSHELL) != NULL);
+        rs_jobj_bool(w, "backup_privilege", rs_win_privileges());
+        rs_jobj_bool(w, "ntfs_metadata", true);
+        rs_jobj_bool(w, "registry_hives", true);
+    }
+#endif
     list = rs_jobj_add(&doc, "commands");
     rs_jval_set_array(list);
     for (i = 0; (name = rs_command_name_at(i)) != NULL; i++)
@@ -4067,6 +4085,15 @@ int rs_cmd_features(const struct rs_options *o)
      * job's packages, whose result says what became of each. */
     rs_jobj_bool(&doc, "diff_job", true);
     rs_jobj_bool(&doc, "restore_packages_report", true);
+    /* The managers whose packages restore --packages installs again; any
+     * other's are inventory, put back by hand (the build sheet's commands). */
+    list = rs_jobj_add(&doc, "restore_package_managers");
+    rs_jval_set_array(list);
+    keys = rs_reinstall_managers(&nkeys);
+    for (i = 0; i < nkeys; i++)
+    {
+        rs_jval_set_string(rs_jarr_add(list), keys[i]);
+    }
     rs_jobj_bool(&doc, "create_resumes", true);
     /* restore's --include goes through the snapshot's own symlinks, and its
      * result names what it went through, and each include that matched
@@ -6792,20 +6819,21 @@ static ssize_t read_kit(void *ctx, void *data, size_t n)
  */
 static bool kit_restate(const char *ref, struct rs_buf *out)
 {
-    static const char *const dirs[] = { "/usr/local/sbin", "/usr/local/bin", "/usr/sbin",
-                                        "/usr/bin" };
+    static const char *const dirs[] = { "/usr/local/sbin", "/usr/local/bin", "/usr/pkg/sbin",
+                                        "/usr/sbin", "/usr/bin" };
+    enum { NDIRS = sizeof(dirs) / sizeof(dirs[0]) };
     struct rs_index          ix;
     struct rs_image_stream   s;
     struct rs_tar_reader     r;
     struct rs_tar_entry      m;
     struct rs_buf            err;
-    struct rs_buf            found[5];
+    struct rs_buf            found[NDIRS + 1];
     size_t                   k;
     bool                     ok = false;
 
     rs_index_init(&ix);
     rs_buf_init(&err);
-    for (k = 0; k < 5; k++)
+    for (k = 0; k <= NDIRS; k++)
     {
         rs_buf_init(&found[k]);
     }
@@ -6828,15 +6856,16 @@ static bool kit_restate(const char *ref, struct rs_buf *out)
             continue;
         }
         in += strlen(RS_IMAGE_FILES_DIR);
-        for (k = 0; k < 5; k++)
+        for (k = 0; k <= NDIRS; k++)
         {
-            char                  *path = k < 4 ? rs_xasprintf("%s/restate", dirs[k])
+            char                  *path = k < NDIRS ? rs_xasprintf("%s/restate", dirs[k])
                                                 : rs_xstrdup(in);
             const struct rs_entry *e = rs_index_find(&ix, path);
 
             /* Each place once: the first of the others it ran from. */
-            if (strcmp(in, path) == 0 && (k < 4 || found[4].len == 0) && m.typeflag == '0' &&
-                e && e->hash_state == RS_HASH_PRESENT && m.size <= KIT_RESTATE_MAX)
+            if (strcmp(in, path) == 0 && (k < NDIRS || found[NDIRS].len == 0) &&
+                m.typeflag == '0' && e && e->hash_state == RS_HASH_PRESENT &&
+                m.size <= KIT_RESTATE_MAX)
             {
                 unsigned char    chunk[8192];
                 struct rs_sha256 sha;
@@ -6864,7 +6893,7 @@ static bool kit_restate(const char *ref, struct rs_buf *out)
     }
     rs_tar_entry_free(&m);
     (void)rs_image_close_files(&s, true, &err);
-    for (k = 0; k < 5; k++)
+    for (k = 0; k <= NDIRS; k++)
     {
         if (!ok && found[k].len > 0)
         {
@@ -6947,8 +6976,16 @@ static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
  * the kit's restate of the snapshot `exact`, the token, the certificate
  * authorities and the key, each in base64. False, having said why.
  */
+/* Whether the machine description `m` is of a Windows machine. */
+static bool windows_machine(const struct rs_jval *m)
+{
+    const char *k = rs_jobject_str(rs_jobject_get(m, "system"), "kernel_name");
+
+    return k && strcmp(k, "Windows") == 0;
+}
+
 static bool from_prepare(const struct rs_options *o, const char *exact, bool sealed, bool knows,
-                         struct from_owned *fo)
+                         bool windows, struct from_owned *fo)
 {
     const char   *name = strstr(rs_remote_sep_from(exact), "::");
     struct rs_buf bytes;
@@ -6985,7 +7022,12 @@ static bool from_prepare(const struct rs_options *o, const char *exact, bool sea
     rs_buf_init(&gz);
     rs_buf_init(&b64);
     fo->ref = rs_xasprintf("%s%s", o->image_from, name ? name : "");
-    if (kit_restate(exact, &bytes))
+    if (windows)
+    {
+        /* Windows installs restate from its own package (winauto.c), not
+         * from the kit, which is the program alone. */
+        ok = true;
+    } else if (kit_restate(exact, &bytes))
     {
         const struct rs_arch *built = rs_arch_of_elf((const unsigned char *)bytes.data, bytes.len);
         const struct rs_arch *want = o->arch ? rs_arch_find(o->arch) : NULL;
@@ -6999,10 +7041,13 @@ static bool from_prepare(const struct rs_options *o, const char *exact, bool sea
             ok = true;
         }
     }
-    if (ok)
+    if (ok && !windows)
     {
         rs_base64_encode(&b64, gz.data, gz.len);
         fo->restate = rs_buf_detach(&b64);
+    }
+    if (ok)
+    {
         rs_buf_reset(&bytes);
         ok = read_whole("--image-token-file", o->image_token_file, FROM_FILE_MAX, &bytes);
         if (ok && !rs_token_valid(bytes.data, strcspn(bytes.data, "\r\n")))
@@ -7180,7 +7225,9 @@ int rs_cmd_autoinstall(const struct rs_options *o)
             bool           kn;
 
             if (!machine_for(o, image, &m, NULL, &oi, &kn, NULL) ||
-                !from_prepare(o, exact, sealed, kn, &fo))
+                !from_prepare(o, exact, sealed, kn,
+                              windows_machine(&m),
+                              &fo))
             {
                 rs_jval_free(&m);
                 free(exact);

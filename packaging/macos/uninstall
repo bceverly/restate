@@ -1,0 +1,31 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Remove what restate's macOS package installed, as root:
+#
+#   sudo /usr/local/libexec/restate/uninstall
+#
+# Every file the package put in place, by what macOS's installer recorded of
+# it, then the directories that were restate's alone, if they are empty: the
+# jobs in /etc/restate/jobs.d and the grants in /etc/restate/proxy.d are a
+# site's own, and stay. Then the installer is told to forget the package.
+set -eu
+
+ID=com.github.bceverly.restate
+
+[ "$(id -u)" -eq 0 ] || { echo "uninstall: run it as root (sudo)" >&2; exit 2; }
+if ! pkgutil --pkg-info "$ID" > /dev/null 2>&1; then
+  echo "uninstall: $ID is not installed" >&2
+  exit 1
+fi
+pkgutil --only-files --files "$ID" | while IFS= read -r f; do
+  rm -f "/$f"
+done
+for d in usr/local/libexec/restate/hooks usr/local/libexec/restate \
+  private/etc/restate/jobs.d private/etc/restate/proxy.d private/etc/restate; do
+  rmdir "/$d" 2> /dev/null || true
+done
+pkgutil --forget "$ID" > /dev/null
+echo "restate is removed; what is left in /etc/restate is your own."

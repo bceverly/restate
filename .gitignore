@@ -95,6 +95,7 @@ restate-lucky13.*
 # --- BSD packages (make bsd-pkg) -------------------------------------------
 /dist/
 /pkg-stage/
+/pkg-stage-macos/
 
 # --- Debian packaging ------------------------------------------------------
 #

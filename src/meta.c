@@ -246,7 +246,7 @@ void rs_birth_time_at(int dirfd, const char *name, const struct stat *st,
     (void)name;
     from_timespec(out, (int64_t)st->st_birthtimespec.tv_sec,
                   (long)st->st_birthtimespec.tv_nsec);
-#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#elif defined(__FreeBSD__) || defined(__DragonFly__) || defined(_WIN32)
     (void)dirfd;
     (void)name;
     from_timespec(out, (int64_t)st->st_birthtim.tv_sec, (long)st->st_birthtim.tv_nsec);

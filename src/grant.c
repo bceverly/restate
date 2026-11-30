@@ -716,7 +716,7 @@ bool rs_grant_load(const char *dir, const char *file, struct rs_grant *g, struct
         return false;
     }
     ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && owned_safely(&st) &&
-         lstat(dir, &dst) == 0 && S_ISDIR(dst.st_mode) && owned_safely(&dst);
+         rs_lstat_secure(dir, &dst) == 0 && S_ISDIR(dst.st_mode) && owned_safely(&dst);
     if (!ok)
     {
         rs_buf_addf(err, "%s: not read: it has to be a regular file, and it and %s have to be "

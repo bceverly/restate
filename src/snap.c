@@ -23,6 +23,11 @@
 #define RS_SNAP_UFS_HERE false
 #endif
 
+#ifdef _WIN32
+#define RS_SNAP_VSS_HERE true
+#else
+#define RS_SNAP_VSS_HERE false
+#endif
 #ifdef __APPLE__
 #define RS_SNAP_APFS_HERE true
 #include "fda.h"
@@ -158,6 +163,23 @@ static bool is_apfs(const struct rs_mount *m)
 
 /* macOS's Data volume, or NULL where there is none: an older macOS, or not
  * macOS. */
+/* Windows: another drive than the root's, "/D:" when the root is "/" (the
+ * system drive) -- not beneath it, as its path makes it look. */
+static bool other_drive(const char *root, const char *path)
+{
+    bool drive = path[0] == '/' && path[1] != '\0' && path[2] == ':' &&
+                 (path[3] == '\0' || path[3] == '/');
+
+    return RS_SNAP_VSS_HERE && drive && strncmp(root, path, 3) != 0;
+}
+
+/* An NTFS or ReFS volume, which Windows makes shadow copies of. */
+static bool is_vss(const struct rs_mount *m)
+{
+    return (strcmp(m->type, "ntfs") == 0 || strcmp(m->type, "refs") == 0) && !m->part &&
+           (RS_SNAP_VSS_HERE || pretend_base);
+}
+
 static const struct rs_mount *data_volume(const struct rs_mount *m, size_t n)
 {
     size_t i;
@@ -362,7 +384,7 @@ bool rs_snap_plan(const char *root, const struct rs_mount *m, size_t n, bool one
         size_t                 d;
 
         if (!is_root && (one_fs || !beneath(root, at->path) || strcmp(at->path, root) == 0 ||
-                         rs_mount_remote_type(at->type)))
+                         rs_mount_remote_type(at->type) || other_drive(root, at->path)))
         {
             continue;
         }
@@ -380,7 +402,7 @@ bool rs_snap_plan(const char *root, const struct rs_mount *m, size_t n, bool one
             rs_snap_free(z);
             return false;
         }
-        if (!is_dataset(at) && !is_ufs(at) && !is_apfs(at))
+        if (!is_dataset(at) && !is_ufs(at) && !is_apfs(at) && !is_vss(at))
         {
             z->live = rs_xreallocarray(z->live, z->nlive + 1, sizeof(*z->live));
             z->live[z->nlive++] = rs_xstrdup(is_root ? root : at->path);
@@ -392,6 +414,7 @@ bool rs_snap_plan(const char *root, const struct rs_mount *m, size_t n, bool one
         }
         d = is_dataset(at) ? filesystem(z, RS_SNAP_ZFS, at->source, at->path)
             : is_ufs(at)   ? filesystem(z, RS_SNAP_UFS, at->path, at->path)
+            : is_vss(at)   ? filesystem(z, RS_SNAP_VSS, at->path, at->path)
                            : filesystem(z, RS_SNAP_APFS, at->path, at->path);
         if (is_root)
         {
@@ -416,6 +439,7 @@ bool rs_snap_plan(const char *root, const struct rs_mount *m, size_t n, bool one
         rs_buf_addf(err, "--from-snapshot: nothing at or under %s is on ZFS%s%s", root,
                     RS_SNAP_UFS_HERE    ? " or UFS"
                     : RS_SNAP_APFS_HERE ? " or APFS"
+                    : RS_SNAP_VSS_HERE  ? ", NTFS or ReFS"
                                         : "",
                     one_fs ? " (--one-file-system: only its own filesystem)" : "");
         rs_snap_free(z);
@@ -490,17 +514,22 @@ bool rs_snap_keep(struct rs_snap *z, bool (*wanted)(const char *tree, const void
 
 void rs_snap_describe(const struct rs_snap *z, struct rs_buf *out)
 {
-    static const char *const one[] = { "ZFS dataset", "UFS filesystem", "APFS volume" };
-    size_t                   count[3] = { 0, 0, 0 };
+    /* By rs_snap_kind. */
+    static const char *const one[] = { "ZFS dataset", "UFS filesystem", "APFS volume",
+                                       "NTFS or ReFS volume" };
+    size_t                   count[sizeof(one) / sizeof(one[0])] = { 0 };
     size_t                   kinds = 0;
     size_t                   said = 0;
     size_t                   i;
 
     for (i = 0; i < z->nfs; i++)
     {
-        kinds += count[z->fs[i].kind]++ == 0 ? 1 : 0;
+        if ((size_t)z->fs[i].kind < sizeof(count) / sizeof(count[0]))
+        {
+            kinds += count[z->fs[i].kind]++ == 0 ? 1 : 0;
+        }
     }
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < sizeof(count) / sizeof(count[0]); i++)
     {
         if (count[i] > 0)
         {
@@ -936,11 +965,336 @@ static bool apfs_take(struct rs_snap *z, struct rs_buf *err)
     return ok;
 }
 
+/* ---- Windows' volume shadow copies -------------------------------------- */
+
+static bool tries(enum rs_program p, char *const argv[], struct rs_buf *why);
+static void undone(struct rs_buf *err, const char *what, const struct rs_buf *why,
+                   const char *command);
+static void leftover(struct rs_snap_leftover **out, size_t *n, char *name, char *remove);
+
+/* Where each shadow copy restate takes is written down until it is deleted,
+ * so that one a capture left behind (it was killed) is found and said. */
+#define VSS_RECORDS "/var/lib/restate/vss"
+
+static bool guid_ok(const char *s)
+{
+    size_t i;
+
+    if (strlen(s) != 38 || s[0] != '{' || s[37] != '}')
+    {
+        return false;
+    }
+    for (i = 1; i < 37; i++)
+    {
+        bool dash = i == 9 || i == 14 || i == 19 || i == 24;
+        char c = s[i];
+
+        if (dash ? c != '-'
+                 : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool rs_snap_parse_vss(const char *text, char **id, char **device)
+{
+    static const char prefix[] = "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy";
+    const char       *sp;
+    const char       *dev;
+    size_t            n;
+    size_t            i;
+    struct rs_buf     b;
+
+    *id = NULL;
+    *device = NULL;
+    if (!text)
+    {
+        return false;
+    }
+    while (*text == ' ' || *text == '\r' || *text == '\n')
+    {
+        text++;
+    }
+    sp = strchr(text, ' ');
+    if (!sp || sp - text != 38)
+    {
+        return false;
+    }
+    *id = rs_xstrndup(text, 38);
+    dev = sp + 1;
+    n = strcspn(dev, "\r\n");
+    if (!guid_ok(*id) || n <= sizeof(prefix) - 1 || strncmp(dev, prefix, sizeof(prefix) - 1) != 0)
+    {
+        free(*id);
+        *id = NULL;
+        return false;
+    }
+    for (i = sizeof(prefix) - 1; i < n; i++)
+    {
+        if (dev[i] < '0' || dev[i] > '9')
+        {
+            free(*id);
+            *id = NULL;
+            return false;
+        }
+    }
+    rs_buf_init(&b);
+    for (i = 0; i < n; i++)
+    {
+        if (dev[i] == '\\')
+        {
+            rs_buf_addc(&b, '/');
+        } else
+        {
+            rs_buf_addc(&b, dev[i]);
+        }
+    }
+    *device = rs_buf_detach(&b);
+    return true;
+}
+
+/* The volume a VSS filesystem is, as Win32_ShadowCopy.Create is given it:
+ * "C:\" for "/" (the system drive), "D:\" for "/D:". */
+static char *vss_volume(const char *name)
+{
+#ifdef _WIN32
+    if (strcmp(name, "/") == 0)
+    {
+        return rs_xasprintf("%c:\\", rs_win_system_drive()[1]);
+    }
+#endif
+    if (name[0] == '/' && name[1] != '\0' && name[2] == ':')
+    {
+        return rs_xasprintf("%c:\\", name[1]);
+    }
+    return rs_xstrdup(name);
+}
+
+static char *vss_record(const struct rs_snap *z, size_t i)
+{
+    return rs_xasprintf("%s/%s.%zu", VSS_RECORDS, z->snapshot, i);
+}
+
+/* Source `k` read from what filesystem `i`'s snapshot is now: its device,
+ * known only once it is taken. */
+static void vss_moved(struct rs_snap *z, const char *was, const char *now)
+{
+    size_t k;
+    size_t n = strlen(was);
+
+    for (k = 0; k < z->nsources; k++)
+    {
+        const char *dir = z->sources[k].dir;
+        size_t      j;
+
+        if (strncmp(dir, was, n) != 0 || (dir[n] != '\0' && dir[n] != '/'))
+        {
+            continue;
+        }
+        for (j = 0; j < z->nowned; j++)
+        {
+            if (z->owned[j] == dir)
+            {
+                char *old = z->owned[j];
+
+                z->owned[j] = rs_xasprintf("%s%s", now, old + n);
+                z->sources[k].dir = z->owned[j];
+                free(old);
+                break;
+            }
+        }
+    }
+}
+
+/* One shadow copy of each volume, by PowerShell's CIM (Windows has no
+ * vssadmin create but on its servers) -- each volume's at its own moment,
+ * a second or so apart, which VSS's writers make each consistent in. */
+static bool vss_take(struct rs_snap *z, struct rs_buf *err)
+{
+    size_t i;
+
+    if (!pretend_base)
+    {
+        (void)mkdir("/var/lib/restate", 0700);
+        (void)mkdir(VSS_RECORDS, 0700);
+    }
+    for (i = 0; i < z->nfs; i++)
+    {
+        struct rs_snap_fs *f = &z->fs[i];
+        char              *vol;
+        char              *script;
+        char              *argv[8];
+        char              *id = NULL;
+        char              *device = NULL;
+        struct rs_buf      out;
+        struct rs_buf      why;
+        bool               ok;
+
+        if (f->kind != RS_SNAP_VSS)
+        {
+            continue;
+        }
+        if (pretend_base && !pretend_devices)
+        {
+            f->taken = true;
+            continue;
+        }
+        vol = vss_volume(f->name);
+        script = rs_xasprintf(
+            "$ErrorActionPreference = 'Stop'; "
+            "$r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create "
+            "-Arguments @{Volume = '%s'; Context = 'ClientAccessible'}; "
+            "if ($r.ReturnValue -ne 0) { [Console]::Error.WriteLine("
+            "'Win32_ShadowCopy.Create returned ' + $r.ReturnValue); exit 1 }; "
+            "$s = Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $r.ShadowID }; "
+            "[Console]::Out.WriteLine($r.ShadowID + ' ' + $s.DeviceObject)",
+            vol);
+        argv[0] = rs_xstrdup("powershell");
+        argv[1] = rs_xstrdup("-NoProfile");
+        argv[2] = rs_xstrdup("-NonInteractive");
+        argv[3] = rs_xstrdup("-ExecutionPolicy");
+        argv[4] = rs_xstrdup("Bypass");
+        argv[5] = rs_xstrdup("-Command");
+        argv[6] = script;
+        argv[7] = NULL;
+        rs_buf_init(&out);
+        rs_buf_init(&why);
+        ok = tool(RS_PROG_POWERSHELL, argv, &out, &why);
+        free_args(argv);
+        if (!ok || !rs_snap_parse_vss(out.data, &id, &device))
+        {
+            rs_buf_addf(err, "no shadow copy of %s: %s", vol,
+                        !ok ? (why.data ? why.data : "") : (out.data ? out.data : "nothing said"));
+            free(vol);
+            rs_buf_free(&out);
+            rs_buf_free(&why);
+            return false;
+        }
+        rs_buf_free(&out);
+        rs_buf_free(&why);
+        f->file = id;
+        f->taken = true;
+        {
+            char *record = vss_record(z, i);
+            FILE *fp = fopen(record, "w");
+
+            if (fp)
+            {
+                (void)fprintf(fp, "%s %s\n", id, vol);
+                (void)fclose(fp);
+            }
+            free(record);
+        }
+        free(vol);
+        vss_moved(z, f->snapdir, device);
+        free(f->snapdir);
+        f->snapdir = device;
+    }
+    return true;
+}
+
+static char *vss_remove_command(const char *id)
+{
+    return rs_xasprintf("vssadmin delete shadows /shadow=%s /quiet", id);
+}
+
+static bool vss_release(struct rs_snap *z, size_t i, struct rs_buf *err)
+{
+    struct rs_snap_fs *f = &z->fs[i];
+    char              *argv[8];
+    struct rs_buf      why;
+    bool               ok;
+
+    if (!f->taken || !f->file)
+    {
+        f->taken = false;
+        return true;
+    }
+    argv[0] = rs_xstrdup("powershell");
+    argv[1] = rs_xstrdup("-NoProfile");
+    argv[2] = rs_xstrdup("-NonInteractive");
+    argv[3] = rs_xstrdup("-ExecutionPolicy");
+    argv[4] = rs_xstrdup("Bypass");
+    argv[5] = rs_xstrdup("-Command");
+    argv[6] = rs_xasprintf("$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_ShadowCopy | "
+                           "Where-Object { $_.ID -eq '%s' } | Remove-CimInstance",
+                           f->file);
+    argv[7] = NULL;
+    rs_buf_init(&why);
+    ok = tries(RS_PROG_POWERSHELL, argv, &why);
+    free_args(argv);
+    if (!ok)
+    {
+        char *cmd = vss_remove_command(f->file);
+
+        undone(err, "a shadow copy was left", &why, cmd);
+        free(cmd);
+    } else
+    {
+        char *record = vss_record(z, i);
+
+        (void)unlink(record);
+        free(record);
+        f->taken = false;
+    }
+    rs_buf_free(&why);
+    return ok;
+}
+
+/* The shadow copies an earlier capture wrote down and did not delete. */
+static void vss_leftovers(const struct rs_snap *z, struct rs_snap_leftover **out, size_t *n)
+{
+    DIR                 *d = opendir(VSS_RECORDS);
+    const struct dirent *e;
+    size_t               mine = strlen(z->snapshot);
+
+    while (d && (e = readdir(d)) != NULL)
+    {
+        char  *path;
+        FILE  *fp;
+        char   line[128];
+
+        if (strncmp(e->d_name, "restate-", 8) != 0 ||
+            (strncmp(e->d_name, z->snapshot, mine) == 0 && e->d_name[mine] == '.'))
+        {
+            continue;
+        }
+        path = join(VSS_RECORDS, e->d_name);
+        fp = fopen(path, "r");
+        if (fp && fgets(line, sizeof(line), fp))
+        {
+            size_t end = strcspn(line, " \r\n");
+
+            line[end < sizeof(line) ? end : sizeof(line) - 1] = '\0';
+            if (guid_ok(line))
+            {
+                char *cmd = vss_remove_command(line);
+
+                leftover(out, n, rs_xasprintf("the shadow copy %s", line),
+                         rs_xasprintf("%s (then remove %s)", cmd, path));
+                free(cmd);
+            }
+        }
+        if (fp)
+        {
+            (void)fclose(fp);
+        }
+        free(path);
+    }
+    if (d)
+    {
+        (void)closedir(d);
+    }
+}
+
 bool rs_snap_take(struct rs_snap *z, struct rs_buf *err)
 {
     bool   zfs = false;
     bool   ufs = false;
     bool   apfs = false;
+    bool   vss = false;
     bool   devices = !pretend_base || pretend_devices;
     size_t i;
 
@@ -949,8 +1303,11 @@ bool rs_snap_take(struct rs_snap *z, struct rs_buf *err)
         zfs = zfs || z->fs[i].kind == RS_SNAP_ZFS;
         ufs = ufs || z->fs[i].kind == RS_SNAP_UFS;
         apfs = apfs || z->fs[i].kind == RS_SNAP_APFS;
+        vss = vss || z->fs[i].kind == RS_SNAP_VSS;
     }
-    if ((zfs && !have(RS_PROG_ZFS, "/sbin/zfs, /usr/sbin/zfs, /usr/local/sbin/zfs", err)) ||
+    if ((vss && !pretend_base &&
+         !have(RS_PROG_POWERSHELL, "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0", err)) ||
+        (zfs && !have(RS_PROG_ZFS, "/sbin/zfs, /usr/sbin/zfs, /usr/local/sbin/zfs", err)) ||
         (ufs && !have(RS_PROG_MKSNAP_FFS, "/sbin/mksnap_ffs", err)) ||
         (ufs && devices &&
          (!have(RS_PROG_MDCONFIG, "/sbin/mdconfig", err) ||
@@ -978,7 +1335,7 @@ bool rs_snap_take(struct rs_snap *z, struct rs_buf *err)
         rs_buf_addf(err, "%s: %s", z->mounts, strerror(errno));
         return false;
     }
-    if (!zfs_take(z, err) || (apfs && !apfs_take(z, err)))
+    if (!zfs_take(z, err) || (apfs && !apfs_take(z, err)) || (vss && !vss_take(z, err)))
     {
         (void)rs_snap_release(z, err);
         return false;
@@ -1273,6 +1630,9 @@ bool rs_snap_release(struct rs_snap *z, struct rs_buf *err)
         } else if (z->fs[i].kind == RS_SNAP_APFS)
         {
             unmounted = apfs_unmount(&z->fs[i], err) && unmounted;
+        } else if (z->fs[i].kind == RS_SNAP_VSS)
+        {
+            ok = vss_release(z, i, err) && ok;
         }
     }
     ok = ok && unmounted;
@@ -1408,6 +1768,14 @@ void rs_snap_leftovers(const struct rs_snap *z, struct rs_snap_leftover **out, s
     *out = NULL;
     *n = 0;
     zfs_leftovers(z, out, n);
+    for (i = 0; i < z->nfs && RS_SNAP_VSS_HERE; i++)
+    {
+        if (z->fs[i].kind == RS_SNAP_VSS)
+        {
+            vss_leftovers(z, out, n);
+            break;
+        }
+    }
     for (i = 0; i < z->nfs; i++)
     {
         if (z->fs[i].kind == RS_SNAP_UFS)

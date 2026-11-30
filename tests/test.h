@@ -45,6 +45,10 @@ void  rs_test_write(const char *dir, const char *name, const char *text, unsigne
 int   rs_test_capture(int (*fn)(const void *), const void *arg, char **out, char **err);
 /* What is in the file at `path`, "" if it cannot be read; the caller frees it. */
 char *rs_test_slurp(const char *path);
+/* Whether the file at `path` is private as a mode of `mode` says: its mode,
+ * on Unix; on Windows, which has none, whether anyone besides its owner may
+ * read or write it (as fstat says, from its ACL) where `mode` says no one. */
+bool rs_test_private(const char *path, unsigned mode);
 
 #define TEST_CASE(name) rs_test_begin(name)
 
@@ -90,6 +94,7 @@ void test_sha256(void);
 void test_md5(void);
 void test_blake2b(void);
 void test_sha1(void);
+void test_deflate(void);
 void test_pkgdb(void);
 void test_xattr(void);
 void test_fsflags(void);

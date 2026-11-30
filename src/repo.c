@@ -3760,21 +3760,7 @@ bool rs_repo_store(void *ctx, struct rs_entry *e, int fd, const struct stat *st,
 /* The index, rendered into memory. */
 static char *index_text(const struct rs_index *ix, size_t *len)
 {
-    char *text = NULL;
-    FILE *fp = open_memstream(&text, len);
-    bool  ok;
-
-    if (!fp)
-    {
-        return NULL;
-    }
-    ok = rs_index_write(ix, fp);
-    if (fclose(fp) != 0 || !ok)
-    {
-        free(text);
-        return NULL;
-    }
-    return text;
+    return rs_index_text(ix, len);
 }
 
 /* `len` bytes, gzip'd, into `out`. */

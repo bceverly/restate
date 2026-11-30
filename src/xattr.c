@@ -319,6 +319,81 @@ size_t rs_xattr_write(int fd, const struct rs_xattr *x, size_t n)
     return failed;
 }
 
+#elif defined(_WIN32)
+
+/* Windows: a file's alternate data streams, each the attribute
+ * "ntfs.stream.NAME" -- a download's Zone.Identifier, and what programs
+ * keep beside a file -- held to the same limits. */
+#define STREAM_PREFIX "ntfs.stream."
+
+static int by_name(const void *a, const void *b)
+{
+    return strcmp(((const struct rs_xattr *)a)->name, ((const struct rs_xattr *)b)->name);
+}
+
+bool rs_xattr_read(int fd, struct rs_xattr **out, size_t *n)
+{
+    char         **names = NULL;
+    int            count = rs_win_streams(fd, &names);
+    unsigned char *value = rs_xmalloc(VALUE_MAX);
+    size_t         total = 0;
+    int            i;
+    bool           ok = count >= 0;
+
+    *out = NULL;
+    *n = 0;
+    for (i = 0; i < count; i++)
+    {
+        ssize_t got = rs_win_stream_read(fd, names[i], value, VALUE_MAX);
+
+        if (got >= 0 && total + (size_t)got <= FILE_MAX)
+        {
+            struct rs_xattr *x;
+
+            *out = rs_xreallocarray(*out, *n + 1, sizeof(**out));
+            x = &(*out)[(*n)++];
+            x->name = rs_xasprintf(STREAM_PREFIX "%s", names[i]);
+            x->value = rs_xmalloc(got > 0 ? (size_t)got : 1);
+            memcpy(x->value, value, (size_t)got);
+            x->len = (size_t)got;
+            total += (size_t)got;
+        } else
+        {
+            /* Too big to keep beside the index: left out, as a value too
+             * big is everywhere. */
+            ok = false;
+        }
+        free(names[i]);
+    }
+    free(names);
+    free(value);
+    if (*n > 1)
+    {
+        qsort(*out, *n, sizeof(**out), by_name);
+    }
+    return ok;
+}
+
+/* How many of them could not be set: another system's attributes among
+ * them, which a Windows file has nowhere to keep. */
+size_t rs_xattr_write(int fd, const struct rs_xattr *x, size_t n)
+{
+    size_t failed = 0;
+    size_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        if (!rs_starts_with(x[i].name, STREAM_PREFIX) ||
+            x[i].name[sizeof(STREAM_PREFIX) - 1] == '\0' ||
+            rs_win_stream_write(fd, x[i].name + sizeof(STREAM_PREFIX) - 1, x[i].value,
+                                x[i].len) != 0)
+        {
+            failed++;
+        }
+    }
+    return failed;
+}
+
 #else
 
 /* No extended attributes on this system (OpenBSD): every file has none. */

@@ -284,7 +284,6 @@ void test_image(void)
         struct rs_index        back;
         struct rs_image_writer iw;
         const struct rs_entry *e;
-        struct stat            sb;
 
         (void)mkdir(tree, 0755);
         (void)mkdir(sub, 0755);
@@ -336,7 +335,7 @@ void test_image(void)
         ix.content = rs_xstrdup("state");
         CHECK(rs_image_finish(&iw, &ix, &err));
         CHECK_STR(err.data ? err.data : "", "");
-        CHECK(stat(img, &sb) == 0 && (sb.st_mode & 0777) == 0600);
+        CHECK(rs_test_private(img, 0600));
 
         rs_index_init(&back);
         CHECK(rs_index_load(&back, img, &err));

@@ -958,7 +958,7 @@ void test_live(void)
         CHECK_INT(rs_test_capture(run_env, NULL, &out, &errs), 0);
         CHECK_CONTAINS(out, "RESTATE_TEST=yes\n");
         CHECK_CONTAINS(out, "LC_ALL=C\n");
-        CHECK_CONTAINS(out, "/snap/bin\n");
+        CHECK_CONTAINS(out, ":/snap/bin:/usr/pkg/sbin:/usr/pkg/bin\n");
         CHECK(strstr(out, "HOME=") == NULL);
         free(out);
         free(errs);

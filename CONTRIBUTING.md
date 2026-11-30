@@ -81,9 +81,14 @@ installs them first whenever they differ.
   snapshot: tmutil snapshots the Data volume itself, and restate deletes it
   again after each capture. CI runs it on its macOS runner; run it on a Mac
   of your own knowing that.
+- A change that touches the Windows build (src/win, or anything Windows
+  compiles) builds with `make windows WINDOWS_ARCH=x86_64` and `aarch64`
+  (llvm-mingw, `scripts/llvm-mingw.sh`), and passes `tests\cli\windows.ps1`
+  and the unit tests CI runs there; CI does both on x64 and Arm64 Windows.
 - A change to the packaging builds and installs where it is built for: the
-  RPM, Alpine and Homebrew packages are built and installed by CI and by
-  the release workflow, and `make rpm` and `make apk` build them by hand.
+  RPM, Alpine, BSD and macOS packages are built and installed by the
+  release workflow, and `make rpm`, `make apk`, `make bsd-pkg` and
+  `make macos-pkg` build them by hand.
 
 ## House style
 

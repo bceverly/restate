@@ -2092,6 +2092,89 @@ static void reinstall_conda(struct sheet *s, const struct rs_jval *arr)
     }
 }
 
+/* Whether a Store app is Windows' own, which a fresh installation has. */
+static bool windows_own_app(const char *name)
+{
+    return rs_starts_with(name, "Microsoft.") || rs_starts_with(name, "MicrosoftWindows.") ||
+           rs_starts_with(name, "Windows.") || rs_starts_with(name, "MicrosoftCorporationII.");
+}
+
+/*
+ * What Windows had installed (winfo.h): its optional features, turned on
+ * again by name; the Store's apps that were not Windows' own, and the
+ * programs Settings listed, each to be installed again from where it came
+ * from -- neither has a name a package manager would know it by, and
+ * `winget search` finds most.
+ */
+static void reinstall_windows(struct sheet *s, const struct rs_jval *pk)
+{
+    const struct rs_jval *features = rs_jobject_get(pk, "features");
+    const struct rs_jval *appx = rs_jobject_get(pk, "appx");
+    const struct rs_jval *programs = rs_jobject_get(pk, "programs");
+    size_t                i;
+    size_t                n = 0;
+
+    if (features && features->type == RS_JARRAY && features->n > 0)
+    {
+        say(s, "%s", "");
+        say(s, "%s", "Windows' optional features, from an elevated PowerShell:");
+        say(s, "%s", "");
+        for (i = 0; i < features->n; i++)
+        {
+            const char *name = rs_jobject_str(&features->items[i], "name");
+
+            if (name)
+            {
+                say(s, "    Enable-WindowsOptionalFeature -Online -NoRestart -FeatureName %s",
+                    name);
+            }
+        }
+    }
+    for (i = 0; appx && appx->type == RS_JARRAY && i < appx->n; i++)
+    {
+        const char *name = rs_jobject_str(&appx->items[i], "name");
+
+        n += name && !windows_own_app(name);
+    }
+    if (n > 0)
+    {
+        say(s, "%s", "");
+        say(s, "%s", "Apps from the Microsoft Store, each installed again from the Store:");
+        say(s, "%s", "");
+        for (i = 0; i < appx->n; i++)
+        {
+            const char *name = rs_jobject_str(&appx->items[i], "name");
+            const char *version = rs_jobject_str(&appx->items[i], "version");
+
+            if (name && !windows_own_app(name))
+            {
+                say(s, "    %s%s%s", name, version ? " " : "", version ? version : "");
+            }
+        }
+    }
+    if (programs && programs->type == RS_JARRAY && programs->n > 0)
+    {
+        say(s, "%s", "");
+        say(s, "%s", "Programs, each installed again from where it came from "
+                     "(`winget search NAME` finds most):");
+        say(s, "%s", "");
+        for (i = 0; i < programs->n; i++)
+        {
+            const struct rs_jval *e = &programs->items[i];
+            const char           *name = rs_jobject_str(e, "name");
+            const char           *version = rs_jobject_str(e, "version");
+            const char           *publisher = rs_jobject_str(e, "publisher");
+
+            if (name)
+            {
+                say(s, "    %s%s%s%s%s%s", name, version ? " " : "", version ? version : "",
+                    publisher && *publisher ? " (" : "", publisher ? publisher : "",
+                    publisher && *publisher ? ")" : "");
+            }
+        }
+    }
+}
+
 /* The other system package managers' packages, and macOS's receipts, which
  * are a note: what installed them is not a package manager to ask. */
 static void reinstall_systems(struct sheet *s, const struct rs_jval *pk)
@@ -2117,6 +2200,7 @@ static void reinstall_systems(struct sheet *s, const struct rs_jval *pk)
     reinstall_system(s, rs_jobject_get(pk, "guix"), "Guix's packages, as each profile's owner",
                      "guix install", 0);
     reinstall_conda(s, rs_jobject_get(pk, "conda"));
+    reinstall_windows(s, pk);
     for (i = 0; receipts && receipts->type == RS_JARRAY && i < receipts->n; i++)
     {
         const char *id = rs_jobject_str(&receipts->items[i], "name");
@@ -2559,6 +2643,165 @@ static void notes(struct sheet *s)
     }
 }
 
+/* The string member `key` of `obj`, or `otherwise`. */
+static const char *str_or(const struct rs_jval *obj, const char *key, const char *otherwise)
+{
+    const char *v = rs_jobject_str(obj, key);
+
+    return v ? v : otherwise;
+}
+
+static const char *gib(const struct rs_jval *v, char buf[32])
+{
+    uint64_t bytes = 0;
+
+    if (!rs_jval_u64(v, &bytes))
+    {
+        return "?";
+    }
+    (void)snprintf(buf, 32, "%.1f GiB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
+    return buf;
+}
+
+/*
+ * Windows' build sheet: Windows installed as it was -- the edition, the
+ * version, the firmware, the disk -- set up as it was, what was installed
+ * put back, and then the files. The steps are Windows' own; the layout of
+ * its disk is Windows Setup's to make, not restate's.
+ */
+static void windows_sheet(struct sheet *s)
+{
+    const struct rs_jval *hw = rs_jobject_get(s->machine, "hardware");
+    const struct rs_jval *fw = rs_jobject_get(s->machine, "firmware");
+    const struct rs_jval *disks = rs_jobject_get(s->machine, "disks");
+    const struct rs_jval *vols = rs_jobject_get(s->machine, "volumes");
+    const struct rs_jval *locked = rs_jobject_get(s->machine, "bitlocker");
+    const struct rs_jval *users = rs_jobject_get(s->sys, "users");
+    const char           *host = rs_jobject_str(s->sys, "hostname");
+    const char           *pretty = rs_jobject_str(s->sys, "pretty_name");
+    const char           *version = rs_jobject_str(s->sys, "version");
+    const char           *build = rs_jobject_str(s->sys, "build");
+    const char           *arch = rs_jobject_str(s->sys, "arch");
+    const char           *img = s->o->image ? s->o->image : "IMAGE.tar";
+    char                  buf[32];
+    size_t                i;
+
+    say(s, "restate build sheet: %s", host ? host : "(no host name recorded)");
+    say(s, "%s", "==========================================================================");
+    say(s, "%s", "");
+    say(s, "  System     %s%s%s%s%s", pretty ? pretty : "Windows", version ? " " : "",
+        version ? version : "", build ? ", build " : "", build ? build : "");
+    if (rs_jobject_str(hw, "product_name"))
+    {
+        say(s, "  Hardware   %s %s", str_or(hw, "sys_vendor", ""), str_or(hw, "product_name", ""));
+    }
+    if (rs_jobject_str(hw, "cpu"))
+    {
+        say(s, "             %s, %s memory", rs_jobject_str(hw, "cpu"),
+            gib(rs_jobject_get(hw, "memory"), buf));
+    }
+
+    heading(s, "Install Windows");
+    say(s, "Install %s%s%s for %s, from Microsoft's installation media",
+        pretty ? pretty : "Windows", version ? ", version " : "", version ? version : "",
+        arch ? arch : "this processor");
+    say(s, "%s", "(or with the answer file `restate autoinstall --target windows` writes):");
+    say(s, "%s", "");
+    if (fw)
+    {
+        const struct rs_jval *sb = rs_jobject_get(fw, "secure_boot");
+
+        const char           *on = sb && sb->type == RS_JBOOL && sb->b ? ", Secure Boot on"
+                                    : sb && sb->type == RS_JBOOL      ? ", Secure Boot off"
+                                                                      : "";
+
+        say(s, "  Firmware   %s%s", str_or(fw, "type", "?"), on);
+    }
+    for (i = 0; disks && disks->type == RS_JARRAY && i < disks->n; i++)
+    {
+        const struct rs_jval *d = &disks->items[i];
+
+        say(s, "  Disk       %s, %s, %s", str_or(d, "model", "?"),
+            gib(rs_jobject_get(d, "size"), buf), str_or(d, "partition_style", "?"));
+    }
+    for (i = 0; vols && vols->type == RS_JARRAY && i < vols->n; i++)
+    {
+        const struct rs_jval *v = &vols->items[i];
+        const char           *label = rs_jobject_str(v, "label");
+
+        say(s, "  Volume     %s %s%s%s%s, %s", str_or(v, "drive", "?"), str_or(v, "filesystem", ""),
+            label && *label ? " \"" : "", label ? label : "", label && *label ? "\"" : "",
+            gib(rs_jobject_get(v, "size"), buf));
+    }
+    for (i = 0; locked && locked->type == RS_JARRAY && i < locked->n; i++)
+    {
+        const char *on = rs_jobject_str(&locked->items[i], "protection");
+
+        if (on && strcmp(on, "On") == 0)
+        {
+            note(s, "BitLocker protected %s: turn it on again once Windows is installed.",
+                 str_or(&locked->items[i], "drive", "a volume"));
+        }
+    }
+
+    heading(s, "Set it up as it was");
+    if (host)
+    {
+        say(s, "    Rename-Computer -NewName %s", host);
+    }
+    if (rs_jobject_str(s->sys, "timezone"))
+    {
+        say(s, "    Set-TimeZone -Id '%s'", rs_jobject_str(s->sys, "timezone"));
+    }
+    if (rs_jobject_str(s->sys, "locale"))
+    {
+        say(s, "    Set-WinSystemLocale %s", rs_jobject_str(s->sys, "locale"));
+    }
+    for (i = 0; users && users->type == RS_JARRAY && i < users->n; i++)
+    {
+        const struct rs_jval *u = &users->items[i];
+        const struct rs_jval *off = rs_jobject_get(u, "disabled");
+        const char           *name = rs_jobject_str(u, "name");
+
+        if (name && !(off && off->type == RS_JBOOL && off->b))
+        {
+            say(s, "    New-LocalUser -Name '%s' -Password (Read-Host -AsSecureString)", name);
+        }
+    }
+    if (rs_jobject_get(s->sys, "part_of_domain") &&
+        rs_jobject_get(s->sys, "part_of_domain")->type == RS_JBOOL &&
+        rs_jobject_get(s->sys, "part_of_domain")->b)
+    {
+        note(s, "It was a member of the domain %s: join it again (Add-Computer).",
+             str_or(s->sys, "domain", "?"));
+    }
+
+    heading(s, "Put back what was installed");
+    if (s->o->packages)
+    {
+        reinstall_windows(s, s->o->packages);
+    } else
+    {
+        say(s, "%s", "(no package list was recorded: `restate packages` on the machine makes one)");
+    }
+
+    heading(s, "Restore the files");
+    say(s, "%s", "Install restate (msiexec /i restate-VERSION-windows-ARCH.msi), and from an");
+    say(s, "%s", "elevated prompt, with nobody but you signed in:");
+    say(s, "%s", "");
+    say(s, "    restate restore --root C:\\ --exclude /Windows/System32/config %s", img);
+    say(s, "%s", "");
+    say(s, "%s", "A running Windows has its registry's hives open, and they cannot be put back");
+    say(s, "%s", "into it: they are restored apart, to be read with `reg load`, or put in place");
+    say(s, "%s", "from Windows' recovery environment, where nothing has them open:");
+    say(s, "%s", "");
+    say(s, "    restate restore --root D:\\old --include /Windows/System32/config %s", img);
+    say(s, "%s", "");
+    say(s, "%s", "Each user's own registry (NTUSER.DAT) is restored with their profile: restore");
+    say(s, "%s", "before they first sign in, or while they are signed out.");
+    notes(s);
+}
+
 bool rs_buildsheet(const struct rs_jval *machine, const struct rs_sheet_opts *o,
                    struct rs_buf *out, struct rs_buf *err)
 {
@@ -2590,10 +2833,18 @@ bool rs_buildsheet(const struct rs_jval *machine, const struct rs_sheet_opts *o,
             rs_buf_free(&s.notes);
             return true;
         }
+        if (kernel && strcmp(kernel, "Windows") == 0)
+        {
+            rs_buf_init(&s.notes);
+            windows_sheet(&s);
+            rs_buf_free(&s.notes);
+            return true;
+        }
         /* The commands are Linux's: sfdisk, cryptsetup, mdadm, LVM. */
         if (kernel && strcmp(kernel, "Linux") != 0)
         {
-            rs_buf_addf(err, "build sheets are written for Linux, FreeBSD, OpenBSD and NetBSD, "
+            rs_buf_addf(err, "build sheets are written for Linux, FreeBSD, OpenBSD, NetBSD and "
+                             "Windows, "
                         "and this is %s; its disk layout is in `restate machine`", kernel);
             return false;
         }

@@ -214,7 +214,7 @@ void test_cmd(void)
     o.nrules_files = 1;
     CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
     CHECK_CONTAINS(err_text, "recorded 3 paths");
-    CHECK(stat(m1, &st) == 0 && (st.st_mode & 0777) == 0600);
+    CHECK(rs_test_private(m1, 0600));
     {
         struct rs_index m;
         struct rs_buf   err;
@@ -372,7 +372,7 @@ void test_cmd(void)
         CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
         CHECK_CONTAINS(err_text, "--no-hash is ignored");
         CHECK_CONTAINS(err_text, "kept the content of");
-        CHECK(stat(img, &st) == 0 && (st.st_mode & 0777) == 0600);
+        CHECK(rs_test_private(img, 0600));
         o.no_hash = false;
         o.baseline_content = true;
         CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
@@ -598,6 +598,8 @@ void test_cmd(void)
         free(cache);
     }
 
+#ifndef _WIN32
+    /* Unix's alone. */
     TEST_CASE("cmd: a prune a signal stops says so, in its result too, and its record follows");
     {
         char         *repo = rs_xasprintf("%s/repo", work);
@@ -651,6 +653,7 @@ void test_cmd(void)
         free(result);
         free(record);
     }
+#endif
 
     buildsheet_snapshot_cases(root, work);
 

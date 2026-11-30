@@ -453,8 +453,12 @@ fi
 # ---------------------------------------------------------------------------
 section "shellcheck"
 if command -v shellcheck > /dev/null 2>&1; then
-  if shellcheck --severity=style scripts/*.sh tests/cli/*.sh .githooks/* hooks/* \
-       > "$WORK/shellcheck.log" 2>&1; then
+  # The hooks with -x, through what they source (hooks/lib), each file of
+  # them: hooks/lib is a directory.
+  if shellcheck --severity=style scripts/*.sh tests/cli/*.sh .githooks/* \
+       > "$WORK/shellcheck.log" 2>&1 &&
+     find hooks -type f -exec shellcheck --severity=style -x {} + \
+       >> "$WORK/shellcheck.log" 2>&1; then
     ok "every script is clean"
   else
     bad "shellcheck found something"

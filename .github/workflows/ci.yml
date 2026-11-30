@@ -492,6 +492,88 @@ jobs:
           man -w restate
 
   # ==========================================================================
+  # Windows: restate.exe for x86_64 and aarch64, cross-compiled here with
+  # llvm-mingw (scripts/llvm-mingw.sh), then run on Windows itself, each on
+  # its own processor: the unit tests that a system without a shell can run
+  # (RS_TESTS names them; the rest drive /bin/sh, or Unix's modes), and
+  # tests/cli/windows.ps1 end to end, elevated, shadow copies and all.
+  windows-build:
+    name: Build for Windows (cross)
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install llvm-mingw
+        run: |
+          scripts/llvm-mingw.sh "$RUNNER_TEMP/llvm-mingw"
+          echo "$RUNNER_TEMP/llvm-mingw/bin" >> "$GITHUB_PATH"
+
+      - name: make windows, both processors
+        run: |
+          for a in x86_64 aarch64; do
+            make windows windows-tests WINDOWS_ARCH=$a WERROR=-Werror
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-bin
+          path: bin/windows-*/
+          retention-days: 5
+          if-no-files-found: error
+
+  windows:
+    name: Tests (Windows ${{ matrix.arch }})
+    needs: windows-build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-latest
+          - arch: aarch64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-bin
+          path: bin
+
+      - name: Say what this actually is
+        shell: pwsh
+        run: |
+          [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          [System.Environment]::OSVersion.VersionString
+          bin\windows-${{ matrix.arch }}\restate.exe --version
+
+      - name: Unit tests
+        shell: pwsh
+        env:
+          RS_TESTS: accounts,arch,baseline,blake2b,bsd,bsdsheet,chflags,clones,cmd,deflate,diff,fda,glob,index,json,md5,meta,opts,pgp,pkgdb,progress,rebuild,request,rules,sha1,sha256,snapshots,sources,util,xattr
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\rs-unit" | Out-Null
+          $env:TMPDIR = "$env:RUNNER_TEMP\rs-unit"
+          & "bin\windows-${{ matrix.arch }}\unittests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: End to end
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\cli\windows.ps1 `
+            "bin\windows-${{ matrix.arch }}\restate.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # ==========================================================================
   # The three BSDs, each in a QEMU virtual machine. The configuration, the
   # pinned action and the versions are the ones proven in ../tmd's CI.
   #
@@ -810,6 +892,8 @@ jobs:
       - share
       - zfs
       - macos
+      - windows-build
+      - windows
       - freebsd
       - openbsd
       - openbsd-8
