@@ -104,4 +104,14 @@ int rs_lstat_secure(const char *path, struct stat *st);
  */
 const char *rs_tmp_root(void);
 
+/*
+ * All of `n` bytes written to `fd`, a write at a time of at most
+ * RS_WRITE_MAX, again where a signal interrupts one: false, with errno, if
+ * any fails. macOS refuses outright (EINVAL) a write of more than INT_MAX
+ * bytes, where Linux writes part of it -- and a snapshot's index of three
+ * million paths is more than that.
+ */
+#define RS_WRITE_MAX ((size_t)1 << 30)
+bool rs_write_all(int fd, const void *data, size_t n);
+
 #endif /* RESTATE_UTIL_H */

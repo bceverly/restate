@@ -42,6 +42,7 @@
 #define RESTATE_IMAGE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <sys/stat.h>
 
 #include "gzip.h"
@@ -70,8 +71,14 @@
 #define RS_IMAGE_KIT_KEEP_ACCOUNTS                                             \
     "--exclude=restate/files/etc/passwd --exclude=restate/files/etc/group "   \
     "--exclude=restate/files/etc/shadow --exclude=restate/files/etc/gshadow"
-/* An index larger than this is not one restate wrote. */
-#define RS_IMAGE_INDEX_MAX  ((size_t)2 * 1024 * 1024 * 1024 - 1)
+/* An index larger than this is not one restate wrote: 16 GiB, where a
+ * process can hold one that size -- three and a half million paths are more
+ * than 2 GiB of it -- and 2 GiB where it cannot (32 bits). */
+#if SIZE_MAX > 0xffffffffU
+#define RS_IMAGE_INDEX_MAX ((size_t)16 * 1024 * 1024 * 1024)
+#else
+#define RS_IMAGE_INDEX_MAX ((size_t)2 * 1024 * 1024 * 1024 - 1)
+#endif
 
 struct rs_image_writer {
     int                  content_fd;   /* the unlinked temporary */

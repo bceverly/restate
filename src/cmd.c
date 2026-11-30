@@ -2035,7 +2035,7 @@ int rs_cmd_sign(const struct rs_options *o)
 
         data = rs_xasprintf("%s/index", dir);
         fd = open(data, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        ok = fd >= 0 && write(fd, index_part.data, index_part.len) == (ssize_t)index_part.len;
+        ok = fd >= 0 && rs_write_all(fd, index_part.data, index_part.len);
         if (fd >= 0 && close(fd) != 0)
         {
             ok = false;
@@ -6941,14 +6941,7 @@ static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
         const unsigned char *p = data;
         size_t               left = len;
 
-        while (ok && left > 0)
-        {
-            ssize_t n = write(gz.fd, p, left);
-
-            ok = n > 0;
-            p += ok ? (size_t)n : 0;
-            left -= ok ? (size_t)n : 0;
-        }
+        ok = rs_write_all(gz.fd, p, left);
         ok = rs_gzip_finish(&gz, !ok, &err) && ok;
     }
     if (ok)

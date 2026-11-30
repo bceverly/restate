@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Bryan C. Everly
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -91,6 +93,30 @@ void test_util(void)
         CHECK_STR(rs_tmp_root(), "/tmp");
 #endif
         CHECK(stat(rs_tmp_root(), &st) == 0 && S_ISDIR(st.st_mode));
+    }
+
+    TEST_CASE("util: rs_write_all writes all of it, or says it could not");
+    {
+        char *path = rs_test_tmpdir();
+        char *file = rs_xasprintf("%s/written", path);
+        int   fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        char  back[16] = { 0 };
+
+        CHECK(fd >= 0);
+        CHECK(rs_write_all(fd, "hello, world", 12));
+        CHECK(rs_write_all(fd, "", 0));
+        CHECK(close(fd) == 0);
+        fd = open(file, O_RDONLY | O_CLOEXEC);
+        CHECK(fd >= 0 && read(fd, back, sizeof(back)) == 12);
+        CHECK_STR(back, "hello, world");
+        /* Read-only: refused, with why. */
+        errno = 0;
+        CHECK(!rs_write_all(fd, "x", 1));
+        CHECK(errno != 0);
+        (void)close(fd);
+        rs_test_rmtree(path);
+        free(file);
+        free(path);
     }
 
     TEST_CASE("util: warnings respect --quiet, errors do not");

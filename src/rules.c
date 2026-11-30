@@ -350,16 +350,12 @@ static const struct builtin netbsd_rules[] = {
 
 static const struct builtin darwin_rules[] = {
     { E, "/Volumes",               "mount points for other volumes" },
-    { E, "/System/Volumes",        "the data volume, reachable again through firmlinks" },
     { E, "/private/tmp",           "temporary files" },
     { E, "/private/var/tmp",       "temporary files" },
     { E, "/private/var/run",       "runtime state" },
     { E, "/private/var/folders",   "per-user temporary and cache directories" },
     { E, "/private/var/vm",        "swap and the sleep image" },
     { E, "/cores",                 "core dumps" },
-    { E, "/.Spotlight-V100",       "the Spotlight index" },
-    { E, "/.fseventsd",            "the filesystem event log" },
-    { E, "/.DocumentRevisions-V100", "document versions database" },
     { E, "/.vol",                  "volume-by-id pseudo-filesystem" },
     { B, "/System",                "the sealed system volume" },
     { B, "/bin",                   "the sealed system volume" },
@@ -380,6 +376,16 @@ static const struct builtin darwin_rules[] = {
     { X, "/Library/Logs",          "logs" },
     { X, "/Library/Updates",       "downloaded system updates" },
     { X, "/private/var/db/diagnostics", "the unified log's store" },
+    /* Last, as they cover what the rules above would otherwise claim:
+     * /System's "baseline" would have the Data volume walked a second time,
+     * all of it, through /System/Volumes/Data; and each volume's own
+     * Spotlight index, event log and versions database -- macOS's to
+     * rebuild, unreadable without Full Disk Access, and tied to the volume
+     * they were made on -- are wherever a volume's root is in the walk. */
+    { E, "/System/Volumes",        "the data volume, reachable again through firmlinks" },
+    { E, "**/.Spotlight-V100",     "a volume's Spotlight index, which macOS rebuilds" },
+    { E, "**/.fseventsd",          "a volume's filesystem event log" },
+    { E, "**/.DocumentRevisions-V100", "a volume's document versions database" },
 };
 
 /*

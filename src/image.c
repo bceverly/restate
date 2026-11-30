@@ -23,24 +23,7 @@
 
 static bool write_all(int fd, const void *data, size_t n)
 {
-    const char *p = data;
-
-    while (n > 0)
-    {
-        ssize_t w = write(fd, p, n);
-
-        if (w < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            return false;
-        }
-        p += w;
-        n -= (size_t)w;
-    }
-    return true;
+    return rs_write_all(fd, data, n);
 }
 
 static bool tar_to_fd(void *ctx, const void *data, size_t n)

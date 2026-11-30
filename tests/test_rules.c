@@ -106,6 +106,27 @@ void test_rules(void)
     CHECK_INT(which, -1);
     rs_rules_free(&rs);
 
+    TEST_CASE("rules: macOS's Data volume is walked once, and no volume's Spotlight index");
+    rs_rules_init(&rs);
+    CHECK(rs_rules_add_builtin(&rs, "darwin"));
+    /* Reached through the firmlinks, as state ... */
+    CHECK_INT(classify(&rs, "/Users/me/notes.txt"), RS_CLASS_STATE);
+    CHECK_INT(classify(&rs, "/Library/Preferences/x.plist"), RS_CLASS_STATE);
+    /* ... and not again where the Data volume is mounted, nor its siblings,
+     * whatever /System says of the sealed system volume. */
+    CHECK_INT(classify(&rs, "/System/Volumes/Data/Users/me/notes.txt"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/System/Volumes/Data/.Spotlight-V100/Store-V2"),
+              RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/System/Volumes/Preboot/x"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/System/Library/CoreServices/x"), RS_CLASS_BASELINE);
+    /* A volume's own, at its root, wherever the walk meets one. */
+    CHECK_INT(classify(&rs, "/.Spotlight-V100/Store-V2"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/Users/me/disk/.Spotlight-V100/x"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/Users/me/disk/.fseventsd/x"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/Users/me/disk/.DocumentRevisions-V100/x"), RS_CLASS_EPHEMERAL);
+    CHECK_INT(classify(&rs, "/Users/me/Spotlight-V100.txt"), RS_CLASS_STATE);
+    rs_rules_free(&rs);
+
     TEST_CASE("rules: the built-in linux rules");
     rs_rules_init(&rs);
     CHECK(rs_rules_add_builtin(&rs, "linux"));

@@ -348,21 +348,7 @@ bool rs_result_write(int status, const char *path, const char *group)
         const char *p = text.data;
         size_t      left = text.len;
 
-        while (ok && left > 0)
-        {
-            ssize_t w = write(fd, p, left);
-
-            if (w < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            ok = w > 0;
-            if (ok)
-            {
-                p += w;
-                left -= (size_t)w;
-            }
-        }
+        ok = rs_write_all(fd, p, left);
     }
     ok = ok && fsync(fd) == 0;
     if (close(fd) != 0)

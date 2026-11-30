@@ -1177,13 +1177,19 @@ static bool vss_take(struct rs_snap *z, struct rs_buf *err)
         f->file = id;
         f->taken = true;
         {
+            /* root's alone, as everything restate keeps of a run is: what
+             * names a shadow copy is not anyone else's to rewrite. */
             char *record = vss_record(z, i);
-            FILE *fp = fopen(record, "w");
+            int   fd = open(record, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            FILE *fp = fd >= 0 ? fdopen(fd, "w") : NULL;
 
             if (fp)
             {
                 (void)fprintf(fp, "%s %s\n", id, vol);
                 (void)fclose(fp);
+            } else if (fd >= 0)
+            {
+                (void)close(fd);
             }
             free(record);
         }

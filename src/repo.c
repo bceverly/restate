@@ -80,24 +80,7 @@
 
 static bool write_all(int fd, const void *data, size_t n)
 {
-    const char *p = data;
-
-    while (n > 0)
-    {
-        ssize_t w = write(fd, p, n);
-
-        if (w < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            return false;
-        }
-        p += w;
-        n -= (size_t)w;
-    }
-    return true;
+    return rs_write_all(fd, data, n);
 }
 
 static bool to_buf(void *ctx, const void *data, size_t n)
@@ -3779,8 +3762,13 @@ static bool gzip_bytes(const char *text, size_t len, struct rs_buf *out, struct 
     if (ok)
     {
         bool wrote = write_all(gz.fd, text, len);
+        int  e = errno;
 
         ok = rs_gzip_finish(&gz, !wrote, err) && wrote;
+        if (!wrote && err->len == 0)
+        {
+            rs_buf_addf(err, "the index, into gzip: %s", strerror(e));
+        }
     }
     ok = ok && lseek(fileno(tmp), 0, SEEK_SET) == 0 &&
          slurp_fd("the index", fileno(tmp), false, RS_IMAGE_INDEX_MAX, out, err);
@@ -4158,6 +4146,13 @@ bool rs_repo_writer_finish(struct rs_repo_writer *w, const struct rs_index *ix,
         writer_free(w);
     } else
     {
+        /* Whatever failed says why; where nothing did, this does, rather
+         * than an empty message. */
+        if (err->len == 0)
+        {
+            rs_buf_addf(err, "%s: the snapshot%s%s could not be written, and nothing said why",
+                        w->r->dir, name ? " " : "", name ? name : "");
+        }
         if (tmp)
         {
             (void)remove_snapshot_dir(w->r->st, tmp);

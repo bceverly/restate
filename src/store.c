@@ -665,24 +665,7 @@ bool rs_store_read(const struct rs_store *st, const char *name, size_t max, stru
 
 static bool write_all(int fd, const void *data, size_t n)
 {
-    const char *p = data;
-
-    while (n > 0)
-    {
-        ssize_t w = write(fd, p, n);
-
-        if (w < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            return false;
-        }
-        p += w;
-        n -= (size_t)w;
-    }
-    return true;
+    return rs_write_all(fd, data, n);
 }
 
 /* Whether to act as root does in adopt(): root's alone, but for the tests. */

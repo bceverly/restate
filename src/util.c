@@ -358,6 +358,32 @@ FILE *rs_tmpfile(void)
     return fp;
 }
 
+bool rs_write_all(int fd, const void *data, size_t n)
+{
+    const char *p = data;
+
+    while (n > 0)
+    {
+        ssize_t w = write(fd, p, n > RS_WRITE_MAX ? RS_WRITE_MAX : n);
+
+        if (w < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (w <= 0)
+        {
+            if (w == 0)
+            {
+                errno = EIO;
+            }
+            return false;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
 const char *rs_tmp_root(void)
 {
 #ifdef _WIN32
