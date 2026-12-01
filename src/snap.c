@@ -1271,9 +1271,14 @@ static void vss_leftovers(const struct rs_snap *z, struct rs_snap_leftover **out
         fp = fopen(path, "r");
         if (fp && fgets(line, sizeof(line), fp))
         {
-            size_t end = strcspn(line, " \r\n");
+            /* The GUID: the line up to its first blank or line end, if
+             * it has one; fgets ended it within the buffer either way. */
+            char *stop = strpbrk(line, " \r\n");
 
-            line[end < sizeof(line) ? end : sizeof(line) - 1] = '\0';
+            if (stop)
+            {
+                *stop = '\0';
+            }
             if (guid_ok(line))
             {
                 char *cmd = vss_remove_command(line);

@@ -255,10 +255,10 @@ char *rs_win_to_display(const char *path)
     s = narrow(w);
     free(w);
     /* Without the \\?\ that lifts MAX_PATH, which no one types. */
-    if (strncmp(s, "\\\\?\\UNC\\", 8) == 0)
+    if (rs_starts_with(s, "\\\\?\\UNC\\"))
     {
         r = rs_xasprintf("\\\\%s", s + 8);
-    } else if (strncmp(s, "\\\\?\\", 4) == 0 && is_drive(s + 4))
+    } else if (rs_starts_with(s, "\\\\?\\") && is_drive(s + 4))
     {
         r = rs_xstrdup(s + 4);
     } else

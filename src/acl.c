@@ -1024,12 +1024,13 @@ bool rs_acl_read(int fd, char **out)
     {
         char *sddl = rs_win_acl_read(fd);
 
-        if (sddl)
+        if (!sddl)
         {
-            *out = rs_xasprintf("sddl:%s", sddl);
-            free(sddl);
+            return false;
         }
-        return sddl != NULL;
+        *out = rs_xasprintf("sddl:%s", sddl);
+        free(sddl);
+        return true;
     }
 #elif defined(RS_ACL_NFS4) || defined(RS_ACL_DARWIN)
     return read_native(fd, out);
