@@ -798,22 +798,58 @@ static void late_comment(struct gen *g, const char *text)
     rs_buf_addf(&g->late, "    # %s\n", text);
 }
 
+/*
+ * The late-command BEFORE "echo B64 | base64 -d" AFTER: base64 decoded into
+ * where AFTER says ("> FILE", "| gzip -dc > FILE"). Base64 too long for one
+ * command (RS_AUTO_ARG_MAX) is written to RS_AUTO_B64_FILE in parts first,
+ * and decoded from there.
+ */
+static void late_b64(struct gen *g, const char *before, const char *b64, const char *after)
+{
+    struct rs_buf cmd;
+    size_t        len = b64 ? strlen(b64) : 0;
+    size_t        at;
+
+    rs_buf_init(&cmd);
+    if (len <= RS_AUTO_PART)
+    {
+        rs_buf_addf(&cmd, "%secho %s | base64 -d %s", before, b64 ? b64 : "", after);
+        late(g, cmd.data);
+        rs_buf_free(&cmd);
+        return;
+    }
+    for (at = 0; at < len; at += RS_AUTO_PART)
+    {
+        size_t n = len - at < RS_AUTO_PART ? len - at : RS_AUTO_PART;
+
+        rs_buf_reset(&cmd);
+        rs_buf_addf(&cmd, "umask 077 && printf %%s %.*s %s " RS_AUTO_B64_FILE, (int)n, b64 + at,
+                    at == 0 ? ">" : ">>");
+        late(g, cmd.data);
+    }
+    rs_buf_reset(&cmd);
+    rs_buf_addf(&cmd, "%sbase64 -d < " RS_AUTO_B64_FILE " %s", before, after);
+    late(g, cmd.data);
+    late(g, "rm -f " RS_AUTO_B64_FILE);
+    rs_buf_free(&cmd);
+}
+
 /* A file written into the new system, carried as base64 so that nothing in
  * it is ever read by the shell or YAML. */
 static void late_file(struct gen *g, const char *path, const char *content, const char *mode)
 {
     struct rs_buf b64;
-    struct rs_buf cmd;
     const char   *slash = strrchr(path, '/');
+    char         *before;
+    char         *after;
 
     rs_buf_init(&b64);
-    rs_buf_init(&cmd);
     rs_base64_encode(&b64, content, strlen(content));
-    rs_buf_addf(&cmd, "mkdir -p /target%.*s && echo %s | base64 -d > /target%s && "
-                "chmod %s /target%s",
-                (int)(slash - path), path, b64.data ? b64.data : "", path, mode, path);
-    late(g, cmd.data);
-    rs_buf_free(&cmd);
+    before = rs_xasprintf("mkdir -p /target%.*s && ", (int)(slash - path), path);
+    after = rs_xasprintf("> /target%s && chmod %s /target%s", path, mode, path);
+    late_b64(g, before, b64.data, after);
+    free(before);
+    free(after);
     rs_buf_free(&b64);
 }
 
@@ -1128,13 +1164,20 @@ static void late_keys(struct gen *g, const struct rs_jval *keys)
         }
         dir = rs_xasprintf("/target%.*s", (int)(base - path), path);
         target = rs_xasprintf("/target%s", path);
-        rs_buf_init(&b);
-        rs_buf_addstr(&b, "mkdir -p ");
-        rs_shell_word(&b, dir);
-        rs_buf_addf(&b, " && echo %s | base64 -d > ", data);
-        rs_shell_word(&b, target);
-        late(g, b.data);
-        rs_buf_free(&b);
+        {
+            struct rs_buf after;
+
+            rs_buf_init(&b);
+            rs_buf_init(&after);
+            rs_buf_addstr(&b, "mkdir -p ");
+            rs_shell_word(&b, dir);
+            rs_buf_addstr(&b, " && ");
+            rs_buf_addstr(&after, "> ");
+            rs_shell_word(&after, target);
+            late_b64(g, b.data, data, after.data);
+            rs_buf_free(&after);
+            rs_buf_free(&b);
+        }
         free(dir);
         free(target);
     }
@@ -1404,14 +1447,8 @@ static void late_packages(struct gen *g)
          * index before it lands -- or tar, if the kit had no restate. */
         if (!g->o->from && g->o->trust_keyring)
         {
-            struct rs_buf k;
-
-            rs_buf_init(&k);
-            rs_buf_addf(&k, "echo %s | base64 -d > %s", g->o->trust_keyring,
-                        RS_AUTO_TRUSTED_KEYRING);
             late_comment(g, "The keys the image must be signed with, for restore to check.");
-            late(g, k.data);
-            rs_buf_free(&k);
+            late_b64(g, "", g->o->trust_keyring, "> " RS_AUTO_TRUSTED_KEYRING);
         } else if (!g->o->from && g->o->trust && strcmp(g->o->trust, "--allow-unverified") == 0)
         {
             late_comment(g, "Not checked for whom it was signed by: autoinstall was given no "
@@ -1478,13 +1515,10 @@ static void extras(struct gen *g)
 /* `name`, `b64` decoded into a file of its own under RS_AUTO_FROM_DIR. */
 static void late_secret(struct gen *g, const char *name, const char *b64, bool gunzip)
 {
-    struct rs_buf cmd;
+    char *after = rs_xasprintf("%s> " RS_AUTO_FROM_DIR "/%s", gunzip ? "| gzip -dc " : "", name);
 
-    rs_buf_init(&cmd);
-    rs_buf_addf(&cmd, "umask 077 && echo %s | base64 -d %s> " RS_AUTO_FROM_DIR "/%s", b64,
-                gunzip ? "| gzip -dc " : "", name);
-    late(g, cmd.data);
-    rs_buf_free(&cmd);
+    late_b64(g, "umask 077 && ", b64, after);
+    free(after);
 }
 
 /*
@@ -1516,10 +1550,7 @@ static void late_fetch(struct gen *g)
     rs_buf_init(&cmd);
     if (g->o->trust_keyring)
     {
-        rs_buf_addf(&cmd, "umask 077 && echo %s | base64 -d > %s", g->o->trust_keyring,
-                    RS_AUTO_TRUSTED_KEYRING);
-        late(g, cmd.data);
-        rs_buf_reset(&cmd);
+        late_b64(g, "umask 077 && ", g->o->trust_keyring, "> " RS_AUTO_TRUSTED_KEYRING);
     } else
     {
         late_comment(g, "Not checked for whom it was signed by: autoinstall was given no "
@@ -1689,16 +1720,19 @@ static void same_clusters(const struct gen *g)
 static void copies_file(struct gen *g, const struct rs_buf *config)
 {
     const struct rs_clones *c = g->o->clones;
-    const char             *body = config->data;
+    const char             *body = config->data ? config->data : "";
     struct rs_buf           script;
+    struct rs_buf           part;
+    bool                    first = true;
     size_t                  i;
 
     rs_buf_init(&script);
+    rs_buf_init(&part);
     rs_buf_addf(g->out,
                 "#\n"
                 "# One file for %zu copies of the machine, from %s. The installer finds which\n"
                 "# copy the machine it is on is, by a MAC address or disk serial, and installs\n"
-                "# that one: the configuration in the early-command below, with the copy's\n"
+                "# that one: the configuration in the early-commands below, with the copy's\n"
                 "# host name and network. A machine that is none of them stops the install\n"
                 "# before anything is written. The CHANGE-ME values are in that\n"
                 "# configuration.\n"
@@ -1726,6 +1760,7 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
                   "# for it, which the installer reads again once this has run.\n"
                   "set -u\n"
                   "conf=${RESTATE_AUTOINSTALL:-/autoinstall.yaml}\n"
+                  "work=${RESTATE_COPIES:-" RS_AUTO_COPIES_DIR "}\n"
                   "sys=${RESTATE_SYS:-/sys}\n"
                   "macs=$(cat \"$sys\"/class/net/*/address 2>/dev/null | tr 'ABCDEF' 'abcdef')\n"
                   "serials=$(lsblk -dno SERIAL 2>/dev/null)\n"
@@ -1753,7 +1788,6 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
                   "  exit 1\n"
                   "fi\n"
                   "echo \"restate: installing the copy $name\"\n"
-                  "work=$(mktemp -d) || exit 1\n"
                   "case $name in\n");
     for (i = 0; i < c->count; i++)
     {
@@ -1766,25 +1800,8 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
                     c->items[i].name, net.data);
         rs_buf_free(&net);
     }
-    rs_buf_addstr(&script, "esac\ncat > \"$work/config\" <<'RESTATE-CONFIG'\n");
-    /* The configuration as the installer reads it, without "autoinstall:"
-     * above it: each line two less indented. */
-    if (body && rs_starts_with(body, "autoinstall:\n"))
-    {
-        body += strlen("autoinstall:\n");
-    }
-    while (body && *body)
-    {
-        size_t len = strcspn(body, "\n");
-        size_t skip = (len >= 2 && body[0] == ' ' && body[1] == ' ') ? 2 : 0;
-
-        rs_buf_add(&script, body + skip, len - skip);
-        rs_buf_addc(&script, '\n');
-        body += len;
-        body += *body == '\n' ? 1 : 0;
-    }
     rs_buf_addstr(&script,
-                  "RESTATE-CONFIG\n"
+                  "esac\n"
                   "awk -v name=\"$name\" -v net=\"$work/network\" '\n"
                   "  $0 == \"" NETWORK_HERE "\" { while ((getline line < net) > 0) "
                   "print line; next }\n"
@@ -1792,8 +1809,48 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
                   "\"$work/out\" &&\n"
                   "  cp \"$work/out\" \"$conf\" || exit 1\n"
                   "rm -rf \"$work\"\n");
-    rs_buf_addstr(g->out, "autoinstall:\n  version: 1\n  early-commands:\n    - |\n");
+    /*
+     * The configuration first, as the installer reads it, without
+     * "autoinstall:" above it -- each line two less indented -- into
+     * $work/config: in parts, whole lines each, an early-command each, since
+     * no command is to be longer than RS_AUTO_ARG_MAX (autoinstall.h). The
+     * early-commands run one after another, in one installer, so each finds
+     * what the one before it wrote; the last picks the copy.
+     */
+    rs_buf_addstr(g->out, "autoinstall:\n  version: 1\n  early-commands:\n");
+    if (rs_starts_with(body, "autoinstall:\n"))
+    {
+        body += strlen("autoinstall:\n");
+    }
+    while (*body)
+    {
+        rs_buf_reset(&part);
+        rs_buf_addstr(&part, "# restate: the installer's configuration for the copy, in parts.\n"
+                             "work=${RESTATE_COPIES:-" RS_AUTO_COPIES_DIR "}\n");
+        if (first)
+        {
+            rs_buf_addstr(&part, "rm -rf \"$work\" && (umask 077 && mkdir -p \"$work\") || "
+                                 "exit 1\n");
+            first = false;
+        }
+        rs_buf_addstr(&part, "cat >> \"$work/config\" <<'RESTATE-CONFIG' || exit 1\n");
+        do
+        {
+            size_t len = strcspn(body, "\n");
+            size_t skip = (len >= 2 && body[0] == ' ' && body[1] == ' ') ? 2 : 0;
+
+            rs_buf_add(&part, body + skip, len - skip);
+            rs_buf_addc(&part, '\n');
+            body += len;
+            body += *body == '\n' ? 1 : 0;
+        } while (*body && part.len + strcspn(body, "\n") < RS_AUTO_PART);
+        rs_buf_addstr(&part, "RESTATE-CONFIG\n");
+        rs_buf_addstr(g->out, "    - |\n");
+        indented(g->out, part.data, 6);
+    }
+    rs_buf_addstr(g->out, "    - |\n");
     indented(g->out, script.data, 6);
+    rs_buf_free(&part);
     rs_buf_free(&script);
 }
 

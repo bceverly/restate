@@ -101,6 +101,22 @@ struct rs_auto_opts {
     const struct rs_auto_from  *from;
 };
 
+/*
+ * The longest command the file gives the installer, in bytes. The installer
+ * runs each early- and late-command as one argument of an exec (systemd-cat
+ * ... sh -c COMMAND), and Linux takes no argument longer than 128 KiB
+ * (MAX_ARG_STRLEN): anything bigger -- the restate --image-from carries, the
+ * configuration of the copies -- is given in parts of RS_AUTO_PART, well
+ * under it, each appending to a file that the next command reads whole.
+ */
+#define RS_AUTO_ARG_MAX ((size_t)128 * 1024)
+#define RS_AUTO_PART    ((size_t)48 * 1024)
+
+/* Where base64 too long for one command is put together, root's alone; and
+ * where the configuration of the copies is. */
+#define RS_AUTO_B64_FILE   "/run/restate-installer.b64"
+#define RS_AUTO_COPIES_DIR "/run/restate-copies"
+
 /* What the configuration of the copies says where the copy's own name goes,
  * until the installer knows which copy it is installing. */
 #define RS_AUTO_COPY "RESTATE-COPY"

@@ -1550,30 +1550,89 @@ static void firmware_cases(void)
 }
 
 #ifndef _WIN32
-/* The early-command of a file for copies, as the installer gives it to sh:
- * the literal block, less its indentation. */
-static char *early_script(const char *s)
+/* The early-commands of a file for copies, as the installer gives them to
+ * sh one after another: each literal block, less its indentation, in turn.
+ * The longest of them, in bytes, into `longest` if it is not NULL. */
+static char *early_scripts(const char *s, size_t *longest)
 {
-    const char   *p = s ? strstr(s, "  early-commands:\n    - |\n") : NULL;
+    const char   *p = s ? strstr(s, "  early-commands:\n") : NULL;
     struct rs_buf b;
 
     rs_buf_init(&b);
     rs_buf_add(&b, "", 0);
-    for (p = p ? p + strlen("  early-commands:\n    - |\n") : ""; *p;)
+    if (longest)
     {
-        size_t len = strcspn(p, "\n");
+        *longest = 0;
+    }
+    for (p = p ? p + strlen("  early-commands:\n") : ""; strncmp(p, "    - |\n", 8) == 0;)
+    {
+        size_t at = b.len;
 
-        if (len > 0 && strncmp(p, "      ", 6) != 0)
+        p += 8;
+        while (*p)
         {
-            break;
+            size_t len = strcspn(p, "\n");
+
+            if (len > 0 && strncmp(p, "      ", 6) != 0)
+            {
+                break;
+            }
+            if (len >= 6)
+            {
+                rs_buf_add(&b, p + 6, len - 6);
+            }
+            rs_buf_addc(&b, '\n');
+            p += len;
+            p += *p == '\n' ? 1 : 0;
         }
-        if (len >= 6)
+        if (longest && b.len - at > *longest)
         {
-            rs_buf_add(&b, p + 6, len - 6);
+            *longest = b.len - at;
         }
-        rs_buf_addc(&b, '\n');
+    }
+    return rs_buf_detach(&b);
+}
+
+static char *early_script(const char *s)
+{
+    return early_scripts(s, NULL);
+}
+
+/* The longest line of `s`: no command the file gives the installer is
+ * longer than the line it is on, but the copies' early-commands, which are
+ * measured whole by early_scripts. */
+static size_t longest_line(const char *s)
+{
+    size_t most = 0;
+
+    while (s && *s)
+    {
+        size_t len = strcspn(s, "\n");
+
+        most = len > most ? len : most;
+        s += len;
+        s += *s == '\n' ? 1 : 0;
+    }
+    return most;
+}
+
+/* The base64 the late-commands of `s` put together in RS_AUTO_B64_FILE, in
+ * the order they do: each "printf %s PART >[>] RS_AUTO_B64_FILE". */
+static char *b64_parts(const char *s)
+{
+    struct rs_buf b;
+    const char   *p = s;
+
+    rs_buf_init(&b);
+    rs_buf_add(&b, "", 0);
+    while (p && (p = strstr(p, "printf %s ")) != NULL)
+    {
+        size_t len;
+
+        p += strlen("printf %s ");
+        len = strcspn(p, " ");
+        rs_buf_add(&b, p, len);
         p += len;
-        p += *p == '\n' ? 1 : 0;
     }
     return rs_buf_detach(&b);
 }
@@ -1601,8 +1660,8 @@ static char *pick(const char *dir, const char *script, const char *mac, const ch
     rs_test_write(dir, "pick.sh", script, 0644);
     (void)unlink(conf);
     cmd = rs_xasprintf("cd '%s' && PATH='%s/bin':/usr/bin:/bin RESTATE_SYS='%s/sys' "
-                       "RESTATE_AUTOINSTALL='%s' sh pick.sh > out 2>&1",
-                       dir, dir, dir, conf);
+                       "RESTATE_AUTOINSTALL='%s' RESTATE_COPIES='%s/copies' sh pick.sh > out 2>&1",
+                       dir, dir, dir, conf, dir);
     st = system(cmd);
     *code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     free(cmd);
@@ -1734,6 +1793,72 @@ static void clones_cases(void)
         rs_buf_free(&said);
     }
     free(script);
+
+    TEST_CASE("autoinstall: no command longer than Linux takes, with a real restate in the file");
+    {
+        struct rs_auto_from f;
+        struct rs_buf       big;
+        char               *parts;
+        size_t              longest = 0;
+        size_t              n;
+
+        /* About as big as restate's own, gzipped and in base64; each part
+         * different, so that one out of order is seen. */
+        rs_buf_init(&big);
+        for (n = 0; n < 700000; n++)
+        {
+            rs_buf_addc(&big, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                              [(n / 3 + n * 7) % 64]);
+        }
+        rs_buf_add(&big, "", 0);
+        memset(&f, 0, sizeof(f));
+        f.ref = "https://backup.example.com:8443/v1/rb01::20261120T030000Z";
+        f.restate = big.data;
+        f.token = "VE9LRU4K";
+        o.from = &f;
+        o.image_at = NULL;
+        rs_buf_reset(&text);
+        CHECK(rs_autoinstall(&m, &o, &text, &err));
+        s = text.data;
+        script = early_scripts(s, &longest);
+        CHECK(longest > 0 && longest < RS_AUTO_ARG_MAX);
+        CHECK(longest_line(s) < RS_AUTO_ARG_MAX);
+        /* Several early-commands: the configuration in parts, then the pick. */
+        {
+            const char *e = strstr(s, "  early-commands:\n");
+            size_t      blocks = 0;
+
+            while (e && (e = strstr(e + 1, "\n    - |\n")) != NULL)
+            {
+                blocks++;
+            }
+            CHECK(blocks > 2);
+        }
+        conf = pick(dir, script, "52:54:00:00:00:01\n", "OTHER\n", &code);
+        CHECK_INT(code, 0);
+        CHECK_CONTAINS(conf, "\nidentity:\n  hostname: \"web1\"\n");
+        CHECK(longest_line(conf) < RS_AUTO_ARG_MAX);
+        /* The restate, put together whole and in order, decoded once. */
+        parts = b64_parts(conf);
+        CHECK(strcmp(parts, big.data) == 0);
+        CHECK_CONTAINS(conf, "umask 077 && base64 -d < " RS_AUTO_B64_FILE " | gzip -dc > "
+                             "/run/restate-installer/restate");
+        CHECK_CONTAINS(conf, "rm -f " RS_AUTO_B64_FILE);
+        free(parts);
+        free(conf);
+        free(script);
+        /* And the same of the one machine's file, which has no early-commands. */
+        o.clones = NULL;
+        rs_buf_reset(&text);
+        CHECK(rs_autoinstall(&m, &o, &text, &err));
+        CHECK(longest_line(text.data) < RS_AUTO_ARG_MAX);
+        parts = b64_parts(text.data);
+        CHECK(strcmp(parts, big.data) == 0);
+        free(parts);
+        o.clones = &c;
+        o.from = NULL;
+        rs_buf_free(&big);
+    }
 
     TEST_CASE("autoinstall: copies with no image to restore from, on a desktop");
     rs_jval_free(&m);
