@@ -23,7 +23,8 @@ fi
 pkgutil --only-files --files "$ID" | while IFS= read -r f; do
   rm -f "/$f"
 done
-for d in usr/local/libexec/restate/hooks usr/local/libexec/restate \
+for d in usr/local/libexec/restate/hooks/lib usr/local/libexec/restate/hooks \
+  usr/local/libexec/restate \
   private/etc/restate/jobs.d private/etc/restate/proxy.d private/etc/restate; do
   rmdir "/$d" 2> /dev/null || true
 done
