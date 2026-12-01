@@ -59,10 +59,13 @@ for p in restate restate-proxy; do
     esac
   done
   # Nothing of Homebrew's, or anyone's, to load: macOS's own libraries.
-  if otool -L "$PREFIX/sbin/$p" | tail -n +2 |
-    grep -v -E '^[[:space:]]+/(usr/lib|System/Library)/' | grep -q .; then
-    die "$p loads a library macOS does not have"
-  fi
+  # Each processor's half by itself: otool -L of a universal file heads each
+  # half's list with a line of its own, "FILE (architecture A):".
+  for a in $archs; do
+    other="$(otool -arch "$a" -L "$PREFIX/sbin/$p" | tail -n +2 |
+      grep -v -E '^[[:space:]]+/(usr/lib|System/Library)/' || true)"
+    [ -z "$other" ] || die "$p ($a) loads a library macOS does not have: $other"
+  done
 done
 held="${WANT_ARCHS:-$(uname -m)}"
 ok "each holds $held and loads only macOS's libraries"

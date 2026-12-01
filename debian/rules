@@ -48,6 +48,13 @@ override_dh_auto_install:
 	$(MAKE) install-proxy-tree DESTDIR=$(CURDIR)/debian/restate-proxy prefix=/usr \
 	        VERSION=$(RESTATE_VERSION)
 
+# dh_fixperms makes everything in usr/libexec executable; hooks/lib is
+# sourced by the hooks, never run, and lintian holds a file with -x that is
+# not a program against it.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0644 debian/restate/usr/libexec/restate/hooks/lib/*
+
 # Safe here: `make clean` in this project removes build output and nothing
 # else.
 # The units, from the same templates `make install` uses, where this release

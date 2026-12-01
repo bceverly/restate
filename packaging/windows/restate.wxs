@@ -51,7 +51,7 @@
             <!-- By SID, as SDDL: the names of SYSTEM and Administrators are
                  the language Windows is in. Nothing inherited. -->
             <CreateFolder>
-              <util:PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+              <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
             </CreateFolder>
           </Component>
         </Directory>
