@@ -53,10 +53,10 @@ jobs:
       # scripts/lint.sh skips any tool it cannot find, so they all go in.
       - name: Install the analyzers
         run: |
-          sudo apt-get update -qq
+          sudo apt-get -o Acquire::Retries=5 update -qq
           # libssl-dev for restate-proxy alone: restate links nothing but
           # libc, and its build never looks for OpenSSL.
-          sudo apt-get install -y -qq --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential libssl-dev cppcheck clang-tidy shellcheck
           ACTIONLINT_VERSION=1.7.7
           curl -sSfL \
@@ -95,8 +95,8 @@ jobs:
 
       - name: Install the compiler
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential libssl-dev ${{ matrix.cc }}
 
       - name: make build
@@ -128,13 +128,13 @@ jobs:
       - name: Install what the README says a developer needs
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
+          apt-get -o Acquire::Retries=5 update -qq
           # The base image is "minimized": dpkg deletes manpages as packages
           # unpack, and /usr/bin/man is replaced by a stub that prints a notice
           # and exits 0 -- so `man -w restate` would pass without looking.
           # Both are undone, so the manpage check below checks something.
           rm -f /etc/dpkg/dpkg.cfg.d/excludes
-          apt-get install -y -qq --no-install-recommends \
+          apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential git ca-certificates man-db libssl-dev openssl
           if dpkg-divert --list /usr/bin/man | grep -q man.REAL; then
             rm -f /usr/bin/man
@@ -201,8 +201,8 @@ jobs:
       # For restate-proxy alone, as in every job that builds it.
       - name: Install OpenSSL's headers
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libssl-dev
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends libssl-dev
 
       - name: make build
         run: make build WERROR=-Werror
@@ -236,8 +236,8 @@ jobs:
       # container of it runs with nothing of QEMU's inside.
       - name: QEMU for the other processors
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q qemu-user-static > /dev/null
+          sudo apt-get -o Acquire::Retries=5 update -q
+          sudo apt-get -o Acquire::Retries=5 install -y -q qemu-user-static > /dev/null
 
       - name: Build and test in a ${{ matrix.arch }} container
         run: |
@@ -245,8 +245,8 @@ jobs:
             docker.io/library/ubuntu:24.04 sh -c '
             set -e
             test "$(uname -m)" = "$ARCH"
-            apt-get update -q
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+            apt-get -o Acquire::Retries=5 update -q
+            DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -q \
               gcc make libssl-dev openssl gnupg gzip diffutils ca-certificates > /dev/null
             make build WERROR=-Werror
             make test-unit test-cli
@@ -375,8 +375,8 @@ jobs:
 
       - name: Install OpenZFS
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends build-essential zfsutils-linux
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential zfsutils-linux
           sudo modprobe zfs
 
       - name: make build
@@ -399,12 +399,12 @@ jobs:
       # modules, which are not installed until asked for.
       - name: Install the filesystems' tools and Samba
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential exfatprogs dosfstools samba cifs-utils gnupg
           for m in exfat vfat cifs; do
             sudo modprobe "$m" 2> /dev/null ||
-              { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe "$m"; }
+              { sudo apt-get -o Acquire::Retries=5 install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe "$m"; }
           done
 
       - name: make build
@@ -806,8 +806,8 @@ jobs:
 
       - name: Install valgrind
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends build-essential libssl-dev valgrind
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential libssl-dev valgrind
 
       - name: make test-memory
         run: make test-memory
@@ -835,8 +835,8 @@ jobs:
 
       - name: Install gcovr
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends build-essential libssl-dev gcovr
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential libssl-dev gcovr
 
       # Both suites against one instrumented build: the unit tests never reach
       # main.c, and the end-to-end tests are what cover it.

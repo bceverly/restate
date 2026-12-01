@@ -1720,7 +1720,9 @@ static void same_clusters(const struct gen *g)
 static void copies_file(struct gen *g, const struct rs_buf *config)
 {
     const struct rs_clones *c = g->o->clones;
-    const char             *body = config->data ? config->data : "";
+    const char             *body = config->data;
+    size_t                  total = body ? config->len : 0;
+    size_t                  at = 0;
     struct rs_buf           script;
     struct rs_buf           part;
     bool                    first = true;
@@ -1818,11 +1820,11 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
      * what the one before it wrote; the last picks the copy.
      */
     rs_buf_addstr(g->out, "autoinstall:\n  version: 1\n  early-commands:\n");
-    if (rs_starts_with(body, "autoinstall:\n"))
+    if (total > 0 && rs_starts_with(body, "autoinstall:\n"))
     {
-        body += strlen("autoinstall:\n");
+        at = strlen("autoinstall:\n");
     }
-    while (*body)
+    while (at < total)
     {
         rs_buf_reset(&part);
         rs_buf_addstr(&part, "# restate: the installer's configuration for the copy, in parts.\n"
@@ -1836,14 +1838,15 @@ static void copies_file(struct gen *g, const struct rs_buf *config)
         rs_buf_addstr(&part, "cat >> \"$work/config\" <<'RESTATE-CONFIG' || exit 1\n");
         do
         {
-            size_t len = strcspn(body, "\n");
-            size_t skip = (len >= 2 && body[0] == ' ' && body[1] == ' ') ? 2 : 0;
+            const char *line = body + at;
+            const char *nl = memchr(line, '\n', total - at);
+            size_t      len = nl ? (size_t)(nl - line) : total - at;
+            size_t      skip = (len >= 2 && line[0] == ' ' && line[1] == ' ') ? 2 : 0;
 
-            rs_buf_add(&part, body + skip, len - skip);
+            rs_buf_add(&part, line + skip, len - skip);
             rs_buf_addc(&part, '\n');
-            body += len;
-            body += *body == '\n' ? 1 : 0;
-        } while (*body && part.len + strcspn(body, "\n") < RS_AUTO_PART);
+            at += len + (nl ? 1 : 0);
+        } while (at < total && part.len + strcspn(body + at, "\n") < RS_AUTO_PART);
         rs_buf_addstr(&part, "RESTATE-CONFIG\n");
         rs_buf_addstr(g->out, "    - |\n");
         indented(g->out, part.data, 6);

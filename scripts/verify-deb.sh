@@ -26,14 +26,14 @@ export DEBIAN_FRONTEND=noninteractive
 # small, while still recording them: the package's manpage would be listed and
 # missing. This checks the package, not the image's space-saving.
 rm -f /etc/dpkg/dpkg.cfg.d/excludes
-apt-get update -qq
+apt-get -o Acquire::Retries=5 update -qq
 # man-db, so the manpage can be looked up as a user would. Nothing restate
 # itself needs: the install below has to bring that.
-apt-get install -y -qq --no-install-recommends man-db
+apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends man-db
 
 # apt, not dpkg -i: dpkg does not resolve dependencies, and apt is what
 # installing from the PPA does.
-apt-get install -y -qq "$DIR"/restate_*.deb
+apt-get -o Acquire::Retries=5 install -y -qq "$DIR"/restate_*.deb
 dpkg-query -W -f='${Status}\n' restate | grep -qx 'install ok installed'
 # What it put on disk, printed whatever happens, so a failure below can be
 # read from this log alone.
@@ -68,8 +68,8 @@ restate packages > /dev/null
 # runs (verify-proxy.sh), which serves with a certificate openssl makes and
 # captures through it with curl, and removed. Not started by the package:
 # nothing to serve until a site has a certificate and a grant.
-apt-get install -y -qq --no-install-recommends openssl curl ca-certificates
-apt-get install -y -qq "$DIR"/restate-proxy_*.deb
+apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends openssl curl ca-certificates
+apt-get -o Acquire::Retries=5 install -y -qq "$DIR"/restate-proxy_*.deb
 dpkg-query -W -f='${Status}\n' restate-proxy | grep -qx 'install ok installed'
 dpkg -L restate-proxy
 test -f /usr/share/doc/restate-proxy/copyright

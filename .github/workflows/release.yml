@@ -796,8 +796,8 @@ jobs:
           docker run --rm -v "$PWD:/w" -w "/w/restate-$V" "debian:$DEBIAN" sh -c '
             set -eu
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y -qq --no-install-recommends \
+            apt-get -o Acquire::Retries=5 update -qq
+            apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
               build-essential debhelper devscripts fakeroot lintian libssl-dev > /dev/null
             bash scripts/build-deb.sh
             lintian --fail-on error,warning ../restate_*.deb ../restate-proxy_*.deb'
@@ -1114,8 +1114,8 @@ jobs:
 
       - name: Install the tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends apt-utils gnupg
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends apt-utils gnupg
 
       # What Pages serves now, to add to: the branch holds one commit, the
       # site as it is, so cloning it costs only what is published. No branch
@@ -1230,10 +1230,10 @@ jobs:
 
       - name: Install the packaging tools
         run: |
-          sudo apt-get update -qq
+          sudo apt-get -o Acquire::Retries=5 update -qq
           # libssl-dev for restate-proxy, the source package's second
           # binary package, which Launchpad builds beside restate.
-          sudo apt-get install -y -qq --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential debhelper devscripts dput lintian fakeroot libssl-dev
 
       # A package whose version is not its tag's cannot be fixed once it is
@@ -1374,8 +1374,8 @@ jobs:
 
       - name: Install dput
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends dput
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends dput
 
       # The public key only: nothing is signed here, and the private half has
       # no business on this runner.
@@ -1563,8 +1563,8 @@ jobs:
 
       - name: Install osc
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends osc
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends osc
 
       - name: Configure the credentials
         env:

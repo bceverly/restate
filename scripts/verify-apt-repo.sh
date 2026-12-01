@@ -36,8 +36,8 @@ EOF
 
 # A repository whose signature does not check is only a warning to apt-get
 # update, which then goes on without it; Error-Mode=any makes it a failure.
-apt-get -o APT::Update::Error-Mode=any update
-apt-get install -y -qq restate restate-proxy
+apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update
+apt-get -o Acquire::Retries=5 install -y -qq restate restate-proxy
 
 # The package's version is the release's for this codename, as
 # scripts/build-deb.sh writes it: 3.2.1.9~trixie1.
