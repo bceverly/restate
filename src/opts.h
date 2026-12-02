@@ -53,6 +53,7 @@ enum {
     OPT_IMAGE_FSTAB,
     OPT_OFFLINE,
     OPT_AS,
+    OPT_KEEP_NETWORK,
     OPT_CLONES,
     OPT_FIRST_BOOT,
     OPT_IMAGE_FROM,
@@ -147,6 +148,7 @@ struct rs_options {
     bool            offline;        /* restore --packages: no network */
     const char     *image_at;       /* --image-at */
     const char     *as;             /* restore --as: the copy's host name */
+    bool            keep_network;   /* restore: the machine's own network */
     const char     *clones;         /* autoinstall --clones: the CSV of copies */
     const char    **first_boot;     /* autoinstall --first-boot: run at the first boot */
     size_t          nfirst_boot;

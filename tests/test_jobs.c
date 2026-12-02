@@ -173,6 +173,7 @@ static void other_jobs(void)
     CHECK(parse(&job, "command = restore\nsnapshot = /r::20261020T030000Z\n"
                       "restore_root = /var/tmp/restore\ninclude = /home/bob\ninclude = /etc\n"
                       "exclude = /etc/fstab\ndry_run = true\ncheck_first = yes\n"
+                      "keep_network = yes\n"
                       "trusted_key = /k.asc\nallow_unverified = false\nrules = /x.rules\n",
                 &why));
     free(why);
@@ -182,6 +183,7 @@ static void other_jobs(void)
     CHECK_INT(job.opts.nincludes, 2);
     CHECK_INT(job.opts.nexcludes, 1);
     CHECK(job.opts.dry_run && job.opts.check_first && !job.opts.allow_unverified);
+    CHECK(job.opts.keep_network);
     CHECK(!job.opts.plan_only);
     rs_job_free(&job);
     /* A plan is a dry run; "plan = no" is no plan, and no dry run of itself. */

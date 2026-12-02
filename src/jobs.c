@@ -125,6 +125,7 @@ enum key_id {
     KEY_EXCLUDE,
     KEY_DRY_RUN,
     KEY_CHECK_FIRST,
+    KEY_KEEP_NETWORK,
     KEY_PLAN,
     KEY_TMPDIR,
     KEY_SYSLOG,
@@ -209,6 +210,7 @@ static const struct key {
     [KEY_EXCLUDE] = { "exclude", K_PATTERN, true, J_RESTORE },
     [KEY_DRY_RUN] = { "dry_run", K_BOOL, false, J_RESTORE | J_PRUNE | J_REPACK },
     [KEY_CHECK_FIRST] = { "check_first", K_BOOL, false, J_RESTORE },
+    [KEY_KEEP_NETWORK] = { "keep_network", K_BOOL, false, J_RESTORE },
     [KEY_PLAN] = { "plan", K_BOOL, false, J_RESTORE },
     [KEY_TMPDIR] = { "tmpdir", K_PATH, false, J_CAPTURE },
     [KEY_SYSLOG] = { "syslog", K_BOOL, false,
@@ -757,6 +759,9 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
     case KEY_CHECK_FIRST:
         o->check_first = b;
         break;
+    case KEY_KEEP_NETWORK:
+        o->keep_network = b;
+        break;
     case KEY_PLAN:
         /* A plan is a dry run; "plan = false" leaves dry_run as it was. */
         o->plan_only = b;
@@ -1237,7 +1242,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->fetch_sources || o->ndebs || o->nexcludes || o->dry_run || o->check_first ||
                 o->plan_only ||
                 o->packages || o->numeric_owner || o->image_fstab || o->offline || o->image_at ||
-                o->as || o->clones || o->nfirst_boot || o->image_from || o->image_token_file ||
+                o->as || o->keep_network ||
+                o->clones || o->nfirst_boot || o->image_from || o->image_token_file ||
                 o->image_ca_file || o->nimage_pins || o->image_decrypt_with || o->read_all ||
                 o->metadata_only ||
                 o->record ||

@@ -922,6 +922,30 @@ expect 0 "restore --as --dry-run" -- \
 contains "$OUT" "would set the host name in /etc/hostname" "a dry run says what --as would do"
 check "and does not" test "$(cat icopy/etc/hostname)" = web2
 
+# restore --keep-network: the machine's own network, not the image's.
+mkdir -p ntree/etc/netplan ntree/etc/NetworkManager/system-connections ntree/etc/systemd/network \
+  ntree/etc/sysconfig/network-scripts ntree/home/u
+echo image > ntree/etc/netplan/50-cloud-init.yaml
+echo image > ntree/etc/NetworkManager/system-connections/wired.nmconnection
+echo image > ntree/etc/systemd/network/10-eth.network
+echo image > ntree/etc/network-not
+echo image > ntree/etc/sysconfig/network-scripts/ifcfg-eth0
+echo doc > ntree/home/u/doc
+expect 0 "capture a machine's network" -- "$BIN" capture -r ntree --os=linux -o nimg.tar
+mkdir -p nown/etc/netplan
+echo own > nown/etc/netplan/01-own.yaml
+expect 0 "restore --as --keep-network" -- \
+  "$BIN" restore --allow-unverified --as web4 --keep-network --root nown nimg.tar
+check "keeps the machine's own netplan" test "$(cat nown/etc/netplan/01-own.yaml)" = own
+check "and leaves out the image's" test ! -e nown/etc/netplan/50-cloud-init.yaml
+check "and its NetworkManager connections" \
+  test ! -e nown/etc/NetworkManager/system-connections/wired.nmconnection
+check "and systemd-networkd's" test ! -e nown/etc/systemd/network/10-eth.network
+check "and network-scripts" test ! -e nown/etc/sysconfig/network-scripts/ifcfg-eth0
+check "but not what only begins like them" test -f nown/etc/network-not
+check "and puts the rest back" test -f nown/home/u/doc
+contains "$ERR" "which --keep-network keeps the machine's own of" "and says what it left out"
+
 # A symlink where a directory should be is replaced, not followed.
 mkdir -p rtrap elsewhere
 ln -s "$WORK/elsewhere" rtrap/etc

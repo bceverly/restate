@@ -472,6 +472,9 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
             }
             o->as = optarg;
             break;
+        case OPT_KEEP_NETWORK:
+            o->keep_network = true;
+            break;
         case OPT_CLONES:
             o->clones = optarg;
             break;

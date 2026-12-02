@@ -1582,11 +1582,20 @@ static void            close_repo(struct rs_repo *r);
  * again -- a restore reads its index, then its accounts, then (with
  * --check-first) every file twice -- has one session, lists it once and
  * fetches each of its files once. Kept as a read, which can do all a look
- * can: the first open that would look reads instead.
+ * can: the first open that would look reads instead -- unless
+ * rs_repo_keep_remote_look() says the run reads nothing but indexes
+ * (restore --plan), when it is kept as a look, which a once grant allows
+ * without spending its one read.
  */
 static bool            keep_remote;
+static bool            keep_look;
 static struct rs_repo *kept_repo;
 static unsigned        kept_refs;
+
+void rs_repo_keep_remote_look(bool on)
+{
+    keep_look = on;
+}
 
 void rs_repo_keep_remote(bool on)
 {
@@ -1620,7 +1629,7 @@ struct rs_repo *rs_repo_open(const char *dir, enum rs_repo_lock lock, bool *busy
         /* Another is kept: this one is only opened. */
         return open_repo(dir, lock, busy, err);
     }
-    r = open_repo(dir, RS_REPO_READ, busy, err);
+    r = open_repo(dir, keep_look ? RS_REPO_LOOK : RS_REPO_READ, busy, err);
     if (r)
     {
         kept_repo = r;

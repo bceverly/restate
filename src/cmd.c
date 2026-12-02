@@ -5514,6 +5514,26 @@ static void restore_result(const struct rs_options *o, const struct rs_restore_s
     memset(hooks, 0, sizeof(*hooks));
 }
 
+/* What restore --keep-network leaves out of the image, so that the machine's
+ * own stays: each system's network configuration, as files. On Linux,
+ * netplan, NetworkManager's connections, systemd-networkd's, ifupdown's
+ * (Debian, Alpine), and /etc/sysconfig's (Red Hat's network-scripts, SUSE's
+ * network); on macOS, SystemConfiguration's interfaces and network
+ * services. Each is excluded whatever the image's system: a path a system
+ * does not have is not in its image. */
+static const char *const network_paths[] = {
+    "/etc/netplan",
+    "/etc/NetworkManager/system-connections",
+    "/etc/systemd/network",
+    "/etc/network/interfaces",
+    "/etc/network/interfaces.d",
+    "/etc/sysconfig/network-scripts",
+    "/etc/sysconfig/network",
+    "/Library/Preferences/SystemConfiguration/preferences.plist",
+    "/Library/Preferences/SystemConfiguration/NetworkInterfaces.plist",
+};
+#define NETWORK_PATHS (sizeof(network_paths) / sizeof(network_paths[0]))
+
 static int restore_cmd(const struct rs_options *o)
 {
     struct rs_jval          plan;
@@ -5531,6 +5551,7 @@ static int restore_cmd(const struct rs_options *o)
     int                     renewed = RESTATE_EXIT_OK;
     const char            **excludes = NULL;
     const char             *left_out = "--exclude";
+    char                    left_text[256];
     bool                   *leave = NULL;
     bool                    keep_fstab;
     bool                    hooks_failed = false;
@@ -5644,11 +5665,11 @@ static int restore_cmd(const struct rs_options *o)
     ro.dry_run = o->dry_run;
     ro.index_only = o->plan_only;
     ro.kit = false;
-    if (o->packages || keep_fstab)
+    if (o->packages || keep_fstab || o->keep_network)
     {
         size_t n = o->nexcludes;
 
-        excludes = rs_xcalloc(o->nexcludes + 3, sizeof(*excludes));
+        excludes = rs_xcalloc(o->nexcludes + 3 + NETWORK_PATHS, sizeof(*excludes));
         if (o->nexcludes > 0)
         {
             memcpy(excludes, o->excludes, o->nexcludes * sizeof(*excludes));
@@ -5668,6 +5689,20 @@ static int restore_cmd(const struct rs_options *o)
             left_out = o->packages ? "--exclude, apt's record of what was installed by hand, "
                                      "which --packages set, and the image's fstab and crypttab"
                                    : "--exclude, and the image's fstab and crypttab";
+        }
+        if (o->keep_network)
+        {
+            size_t i;
+
+            for (i = 0; i < NETWORK_PATHS; i++)
+            {
+                excludes[n++] = network_paths[i];
+            }
+            (void)snprintf(left_text, sizeof(left_text), "%s%s the image's network configuration, "
+                           "which --keep-network keeps the machine's own of",
+                           strcmp(left_out, "--exclude") == 0 ? "--exclude, and" : left_out,
+                           strcmp(left_out, "--exclude") == 0 ? "" : ", and");
+            left_out = left_text;
         }
         ro.exclude = excludes;
         ro.nexclude = n;
@@ -5821,9 +5856,13 @@ int rs_cmd_restore(const struct rs_options *o)
 {
     int status;
 
+    /* --plan reads only indexes: a look, which leaves a once grant its one
+     * read, for the restore the plan is for. */
+    rs_repo_keep_remote_look(o->plan_only);
     rs_repo_keep_remote(true);
     status = restore_cmd(o);
     rs_repo_keep_remote(false);
+    rs_repo_keep_remote_look(false);
     return status;
 }
 

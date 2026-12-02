@@ -560,6 +560,12 @@ Options:
                           what it has is the image's own, a new one is made or
                           the old removed for its service to make anew; NAME
                           becomes the host name (see COPIES)
+      --keep-network      restore: keep the machine's own network
+                          configuration, leaving out the image's: netplan,
+                          NetworkManager's connections, systemd-networkd's,
+                          ifupdown's and /etc/sysconfig's on Linux, and
+                          SystemConfiguration's preferences on macOS -- for a
+                          copy (--as) on another machine or network
       --numeric-owner     restore: owners by the numbers the index records, and
                           the image's own account files, rather than by name
                           through the image's accounts merged with the system's

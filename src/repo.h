@@ -152,6 +152,9 @@ void            rs_repo_close(struct rs_repo *r);
  * it: one session, its files fetched once, for a run that opens it again and
  * again (restore). Turned off, one no one has open is closed. */
 void            rs_repo_keep_remote(bool on);
+/* While on, the repository kept is kept as a look, not a read: for a run
+ * that reads only indexes (restore --plan). Set before the first open. */
+void            rs_repo_keep_remote_look(bool on);
 const char     *rs_repo_dir(const struct rs_repo *r);
 bool            rs_repo_encrypted(const struct rs_repo *r);
 /* This machine's cache of an encrypted repository: its directory, NULL for a

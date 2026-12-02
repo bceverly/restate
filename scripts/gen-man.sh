@@ -2742,7 +2742,7 @@ restore: as
 .BR \-\-as ,
 a copy with an identity of its own.
 .TP
-.BR include ", " exclude " (repeatable), " check_first ", " plan ", " allow_unverified
+.BR include ", " exclude " (repeatable), " check_first ", " plan ", " keep_network ", " allow_unverified
 restore;
 .B plan
 is a dry run as well.

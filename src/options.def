@@ -177,6 +177,11 @@ RS_OPT(OPT_AS, "as",                  required_argument, "NAME",
        "the rules class as identity) is left out, the machine's own is kept where it has "
        "one, and where what it has is the image's own, a new one is made or the old removed "
        "for its service to make anew; NAME becomes the host name (see COPIES)")
+RS_OPT(OPT_KEEP_NETWORK, "keep-network", no_argument,     NULL,
+       "restore: keep the machine's own network configuration, leaving out the image's: "
+       "netplan, NetworkManager's connections, systemd-networkd's, ifupdown's and "
+       "/etc/sysconfig's on Linux, and SystemConfiguration's preferences on macOS -- for a "
+       "copy (--as) on another machine or network")
 RS_OPT(OPT_NUMERIC_OWNER, "numeric-owner", no_argument,     NULL,
        "restore: owners by the numbers the index records, and the image's own account "
        "files, rather than by name through the image's accounts merged with the system's")

@@ -1066,6 +1066,13 @@ EOF
     fi
     ask -X POST -H "$RB" "/v1/rb01/sessions/$RS/end"
     if [ ! -e staging/.spent ] || [ -z "$(ls staging/.spent)" ]; then ok; else fail "looking spends nothing"; fi
+    # A plan first reads only the index: a look, and the restore it is for
+    # still to come.
+    rm -rf rout7 && mkdir rout7
+    expect 0 "a restore --plan with it" -- \
+      "${RUN[@]}" restore --plan --allow-unverified --root rout7 "${RON[@]}" "$RURL::$SNAP3"
+    contains "$OUT" "etc/big.bin" "says what it would put back"
+    if [ ! -e staging/.spent ] || [ -z "$(ls staging/.spent)" ]; then ok; else fail "a plan spends nothing"; fi
     rm -rf rout7 && mkdir rout7
     expect 0 "the rebuild's restore" -- \
       "${RUN[@]}" restore -q --allow-unverified --root rout7 "${RON[@]}" "$RURL::$SNAP3"
