@@ -405,15 +405,23 @@ jobs:
   # --deps), then installed with dnf or zypper in a fresh one, used and
   # removed (scripts/verify-rpm.sh). COPR and the openSUSE Build Service
   # build their own from the same spec, below, once these have installed.
+  #
+  # One that fails -- a distribution's mirror serving half a repository, as
+  # Tumbleweed's does while it publishes a snapshot -- is left out of the
+  # release rather than holding it back: the rest are published, and the
+  # release notes list only the packages there are. The openSUSE Build
+  # Service still builds from the tarball; COPR needs Fedora x86_64's source
+  # package, so it fails only if that one did.
   rpm:
     name: Build the ${{ matrix.distro }} RPM (${{ matrix.arch }})
     needs: build
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
+    continue-on-error: true
     permissions:
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         distro: [fedora, el9, el10, leap16, tumbleweed]
         arch: [x86_64, aarch64]

@@ -267,7 +267,10 @@ jobs:
   # root. Built and tested from source, then the package built from this tree
   # as the release builds it, and installed, used and removed in a fresh
   # container -- so a change that breaks a package fails here, not after a
-  # tag.
+  # tag. One distribution failing does not fail the run, and so does not hold
+  # back the release (which waits for CI): their mirrors fail on their own
+  # (Tumbleweed's index naming files it does not serve yet), and the release
+  # builds and checks each package again, leaving out any that fails there.
   distros:
     name: Tests (${{ matrix.name }})
     if: >-
@@ -275,6 +278,7 @@ jobs:
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
