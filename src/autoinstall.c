@@ -1542,8 +1542,8 @@ static void late_fetch(struct gen *g)
     late(g, "chmod 0700 " RS_AUTO_FROM_BIN "/restate");
     /* That it runs at all, said as such: not a failed export. */
     late(g, RS_AUTO_FROM_BIN "/restate --version > /dev/null || { echo 'restate: the restate in "
-            "the kit does not run from " RS_AUTO_FROM_BIN " (is /tmp mounted noexec?)' >&2; "
-            "exit 1; }");
+         "the kit does not run from " RS_AUTO_FROM_BIN " (is /tmp mounted noexec?)' >&2; "
+         "exit 1; }");
     late_secret(g, RS_AUTO_FROM_DIR, "token", f->token, false);
     if (f->ca)
     {

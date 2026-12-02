@@ -1088,7 +1088,7 @@ static void autoinstall_package_cases(void)
         exp = strstr(s, "restate export ");
         rst = strstr(s, "restore -q");
         gone = strstr(s, "rm -rf /target/var/tmp/restate-image.tar /run/restate-installer "
-                            "/tmp/restate-installer");
+                      "/tmp/restate-installer");
         CHECK(exp && gone && exp < gone);
         CHECK(!rst || (exp < rst && rst < gone));
         CHECK(strstr(s, "--image-at") == NULL || strstr(s, "image at ") == NULL);
