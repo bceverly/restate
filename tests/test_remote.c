@@ -30,6 +30,7 @@ struct fake {
     bool        silent;     /* nothing is answered, as with no proxy there */
     int         unreached;  /* the next runs that cannot connect, curl's 7 */
     int         drop_first; /* the next runs whose first request cannot */
+    bool        cut;        /* ...and is cut off in its body instead, curl's 55 */
     int         dropped;
     int         runs;       /* how many curls */
     int         requests;   /* and requests in them */
@@ -344,10 +345,22 @@ static void answer(struct fake *f, const char *url, const char *auth, const char
 }
 
 /* A curl that answers from the fake: reads the config file it was given. */
-/* A request curl could not connect for: no answer, and curl's words. */
-static void drop(struct fake *f)
+/* A request curl could not connect for: no answer, and curl's words. Or,
+ * with f->cut, one whose connection broke as its body was sent, after the
+ * proxy's 100 Continue: that alone heard. */
+static void drop(struct fake *f, const char *hdr, const char *out)
 {
     f->dropped++;
+    if (f->cut && hdr)
+    {
+        rs_test_write("/", hdr + 1, "HTTP/1.1 100 Continue\r\n\r\n", 0600);
+        if (out)
+        {
+            rs_test_write("/", out + 1, "", 0600);
+        }
+        rs_remote_transport_said("curl: (55) Send failure: Broken pipe");
+        return;
+    }
     rs_remote_transport_said("curl: (7) Failed to connect to proxy.example port 8443 after 0 ms: "
                              "Could not connect to server");
 }
@@ -399,7 +412,7 @@ static int fake_curl(const char *conf, void *ctx)
         {
             if (dropping && nth++ == 0)
             {
-                drop(f);
+                drop(f, hdr, out);
             } else
             {
                 answer(f, url, auth, range, method, data, upload, hdr, out);
@@ -444,7 +457,7 @@ static int fake_curl(const char *conf, void *ctx)
         /* The last request: nth is not counted on past it. */
         if (dropping && nth == 0)
         {
-            drop(f);
+            drop(f, hdr, out);
         } else
         {
             answer(f, url, auth, range, method, data, upload, hdr, out);
@@ -1202,7 +1215,7 @@ static void remote_writing(void)
 
 /* A whole capture through the fake: its packs, then its snapshot, under the
  * next name where the first is taken as it is committed. */
-static void remote_capturing(void)
+static void remote_capturing(bool cut)
 {
     static const char *const kit[] = { "/etc/" };
     struct fake              f;
@@ -1221,7 +1234,8 @@ static void remote_capturing(void)
     struct rs_buf            err;
     bool                     busy;
 
-    TEST_CASE("remote: capturing");
+    TEST_CASE(cut ? "remote: capturing, an upload cut off in its body"
+                  : "remote: capturing");
     rs_buf_init(&err);
     CHECK(rs_repo_init(real, false, &err));
     free((char *)f.repo);
@@ -1254,6 +1268,7 @@ static void remote_capturing(void)
          * on to the rest (a pack's commit then finds its upload missing)
          * and exits 0: the run is asked again whole. */
         f.drop_first = 1;
+        f.cut = cut;
         paused = 0;
         ok = rs_scan(&so, &ix, &stats, &err);
         CHECK(ok);
@@ -1301,5 +1316,6 @@ void test_remote(void)
     remote_keeping();
     remote_sessions();
     remote_writing();
-    remote_capturing();
+    remote_capturing(false);
+    remote_capturing(true);
 }

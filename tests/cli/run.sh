@@ -1671,10 +1671,17 @@ if usable gpg && usable gpgv && usable gpgconf; then
   else
     gk --export-secret-keys enc@example.invalid > enc.sec 2> /dev/null && chmod 600 enc.sec
     rm -rf erout && mkdir -p erout
-    expect 2 "restore --decrypt-with a key this gpg cannot use once imported" -- \
-      env XDG_CACHE_HOME="$WORK/dcache" GNUPGHOME="$WORK/nokey" \
-      "$BIN" restore -q --allow-unverified --decrypt-with enc.sec --root erout erepo
-    contains "$ERR" "once it is imported" "says so, and what to do instead"
+    # This key may decrypt all the same: the bug strikes some keys and GnuPG
+    # homes and not others. Either it is used, or it is refused, saying why.
+    if env XDG_CACHE_HOME="$WORK/dcache" GNUPGHOME="$WORK/nokey" \
+      "$BIN" restore -q --allow-unverified --decrypt-with enc.sec --root erout erepo \
+      > /dev/null 2> enc.err; then
+      check "restore --decrypt-with a key this gpg can use once imported after all" \
+        cmp rtree/etc/app/key erout/etc/app/key
+    else
+      contains "$(cat enc.err)" "once it is imported" \
+        "restore --decrypt-with a key this gpg cannot use once imported is refused, saying so"
+    fi
     echo "  (secret key file tests skipped: this gpg cannot use one it imports)"
   fi
   expect 0 "snapshots, with the secret key" -- \

@@ -887,8 +887,12 @@ static bool batch_once(struct rs_remote *rm, struct req *q, size_t n, int *code,
     {
         struct rs_buf text;
 
+        /* An interim answer alone (100 Continue, before an upload's body)
+         * is none: the connection broke before the proxy said anything of
+         * the request itself. */
         q[i].answered = slurp(q[i].hdr, 65536, &text) &&
-                        rs_remote_parse_headers(text.data, text.len, &q[i].ans);
+                        rs_remote_parse_headers(text.data, text.len, &q[i].ans) &&
+                        q[i].ans.status >= 200;
         rs_buf_free(&text);
         /* Not what a run asks of a file that may not be there, or past a
          * file's end, which are no refusal: what is left is what a failed
@@ -923,14 +927,40 @@ static bool not_reached(int code)
            strstr(curl_said.data ? curl_said.data : "", "curl: (7)");
 }
 
+/* Whether the connection broke in the middle of some request of the run:
+ * timed out (28), closed with no answer (52), or failed sending or receiving
+ * (55, 56) -- a Wi-Fi link gone quiet for longer than the proxy waits for an
+ * upload's body, say, which the proxy then gives up on. */
+static bool cut_off(int code)
+{
+    static const int codes[] = { 28, 52, 55, 56 };
+    const char      *said = curl_said.data ? curl_said.data : "";
+    size_t           i;
+
+    for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
+    {
+        char word[16];
+
+        (void)snprintf(word, sizeof(word), "curl: (%d)", codes[i]);
+        if (code == codes[i] || strstr(said, word))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The requests asked of curl in one run, over one connection; each one's
  * answer read back. A run in which curl could not reach the proxy for one
  * of them is asked again whole, after a pause, for a minute: what it asks
  * is the same asked twice (an upload is put again, a commit already made is
  * answered 200, a read is read again), and a commit refused for an upload
- * that never arrived is so asked again after it. False only if curl could
- * not be run at all. */
-static bool run_batch(struct rs_remote *rm, struct req *q, size_t n, struct rs_buf *err)
+ * that never arrived is so asked again after it. With `resend`, so is one
+ * whose connection broke in the middle of a request, which the proxy may
+ * have acted on: uploads and their commit, which are the same done twice.
+ * False only if curl could not be run at all. */
+static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool resend,
+                            struct rs_buf *err)
 {
     char   reason[sizeof(last_reason)];
     size_t try = 0;
@@ -948,9 +978,13 @@ static bool run_batch(struct rs_remote *rm, struct req *q, size_t n, struct rs_b
         }
         for (i = 0; i < n; i++)
         {
-            unanswered = unanswered || !q[i].answered;
+            /* An upload the proxy gave up on as its body stopped coming is
+             * answered 400, if curl heard that much before the connection
+             * closed: none either, where the connection broke. */
+            unanswered = unanswered || !q[i].answered ||
+                         (resend && q[i].upload && q[i].ans.status == 400 && cut_off(code));
         }
-        if (!unanswered || !not_reached(code) ||
+        if (!unanswered || !(not_reached(code) || (resend && cut_off(code))) ||
             try >= sizeof(retry_waits) / sizeof(retry_waits[0]))
         {
             return true;
@@ -969,6 +1003,13 @@ static bool run_batch(struct rs_remote *rm, struct req *q, size_t n, struct rs_b
         /* A refusal in the try given up on is none of the run's. */
         memcpy(last_reason, reason, sizeof(last_reason));
     }
+}
+
+/* As run_batch_again, not asked again for a connection broken in a request:
+ * opening a session, or anything else the proxy may already have done. */
+static bool run_batch(struct rs_remote *rm, struct req *q, size_t n, struct rs_buf *err)
+{
+    return run_batch_again(rm, q, n, false, err);
 }
 
 /* Why `q` failed, for a message about `what`: the proxy's own words, or
@@ -2093,7 +2134,7 @@ static int send_batch(struct rs_remote *rm, struct req *q, size_t n, bool taken_
 
     rs_buf_init(&err);
     rs_buf_reset(&rm->said);
-    if (!run_batch(rm, q, n, &err))
+    if (!run_batch_again(rm, q, n, true, &err))
     {
         errno = EIO;
     } else
