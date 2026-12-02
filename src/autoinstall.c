@@ -1512,10 +1512,11 @@ static void extras(struct gen *g)
     }
 }
 
-/* `name`, `b64` decoded into a file of its own under RS_AUTO_FROM_DIR. */
-static void late_secret(struct gen *g, const char *name, const char *b64, bool gunzip)
+/* `name`, `b64` decoded into a file of its own under DIR. */
+static void late_secret(struct gen *g, const char *dir, const char *name, const char *b64,
+                        bool gunzip)
 {
-    char *after = rs_xasprintf("%s> " RS_AUTO_FROM_DIR "/%s", gunzip ? "| gzip -dc " : "", name);
+    char *after = rs_xasprintf("%s> %s/%s", gunzip ? "| gzip -dc " : "", dir, name);
 
     late_b64(g, "umask 077 && ", b64, after);
     free(after);
@@ -1535,17 +1536,22 @@ static void late_fetch(struct gen *g)
 
     late_comment(g, "The snapshot, from the repository through restate-proxy, by the restate "
                     "in its own kit.");
-    late(g, "umask 077 && rm -rf " RS_AUTO_FROM_DIR " && mkdir -p " RS_AUTO_FROM_DIR);
-    late_secret(g, "restate", f->restate, true);
-    late(g, "chmod 0700 " RS_AUTO_FROM_DIR "/restate");
-    late_secret(g, "token", f->token, false);
+    late(g, "umask 077 && rm -rf " RS_AUTO_FROM_DIR " " RS_AUTO_FROM_BIN " && mkdir -p "
+            RS_AUTO_FROM_DIR " && mkdir -m 0700 " RS_AUTO_FROM_BIN);
+    late_secret(g, RS_AUTO_FROM_BIN, "restate", f->restate, true);
+    late(g, "chmod 0700 " RS_AUTO_FROM_BIN "/restate");
+    /* That it runs at all, said as such: not a failed export. */
+    late(g, RS_AUTO_FROM_BIN "/restate --version > /dev/null || { echo 'restate: the restate in "
+            "the kit does not run from " RS_AUTO_FROM_BIN " (is /tmp mounted noexec?)' >&2; "
+            "exit 1; }");
+    late_secret(g, RS_AUTO_FROM_DIR, "token", f->token, false);
     if (f->ca)
     {
-        late_secret(g, "ca.pem", f->ca, false);
+        late_secret(g, RS_AUTO_FROM_DIR, "ca.pem", f->ca, false);
     }
     if (f->key)
     {
-        late_secret(g, "key.gpg", f->key, false);
+        late_secret(g, RS_AUTO_FROM_DIR, "key.gpg", f->key, false);
     }
     rs_buf_init(&cmd);
     if (g->o->trust_keyring)
@@ -1556,7 +1562,7 @@ static void late_fetch(struct gen *g)
         late_comment(g, "Not checked for whom it was signed by: autoinstall was given no "
                         "--trusted-key.");
     }
-    rs_buf_addstr(&cmd, "mkdir -p /target/var/tmp && " RS_AUTO_FROM_DIR "/restate export ");
+    rs_buf_addstr(&cmd, "mkdir -p /target/var/tmp && " RS_AUTO_FROM_BIN "/restate export ");
     rs_shell_word(&cmd, f->ref);
     rs_buf_addstr(&cmd, " -o " RS_AUTO_FROM_IMAGE
                         " --repository-token-file " RS_AUTO_FROM_DIR "/token");
@@ -1587,7 +1593,8 @@ static void late_fetch(struct gen *g)
 static void late_fetched(struct gen *g)
 {
     late_comment(g, "The exported image, the token and the key, gone.");
-    late(g, "rm -rf " RS_AUTO_FROM_IMAGE " " RS_AUTO_FROM_DIR " " RS_AUTO_TRUSTED_KEYRING);
+    late(g, "rm -rf " RS_AUTO_FROM_IMAGE " " RS_AUTO_FROM_DIR " " RS_AUTO_FROM_BIN " "
+            RS_AUTO_TRUSTED_KEYRING);
 }
 
 /* Every late-command, under one key. */

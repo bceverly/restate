@@ -60,8 +60,11 @@ struct rs_auto_from {
 };
 
 /* Where the installer keeps what --image-from gives it, root's alone, and
- * the image it exports onto the new disk. */
+ * the image it exports onto the new disk. The kit's restate is kept apart,
+ * in /tmp: the installer may mount /run noexec (Ubuntu 26.04 does), and
+ * /target is what the export writes to. */
 #define RS_AUTO_FROM_DIR   "/run/restate-installer"
+#define RS_AUTO_FROM_BIN   "/tmp/restate-installer"
 #define RS_AUTO_FROM_IMAGE "/target/var/tmp/restate-image.tar"
 
 /* A --first-boot file, read. */

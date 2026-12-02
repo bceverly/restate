@@ -1058,14 +1058,23 @@ static void autoinstall_package_cases(void)
         from_keyring = "S0VZUklORw==";
         s = autoinst_with(&m, RS_TARGET_VM, &pk, NULL);
         CHECK_CONTAINS(s, "read the snapshot from https://backup.example.com:8443/v1/rb01::");
+        /* The binary in /tmp, which the installer runs programs from; not
+         * /run, which Ubuntu 26.04's installer mounts noexec. */
+        CHECK_CONTAINS(s, "rm -rf /run/restate-installer /tmp/restate-installer && mkdir -p "
+                          "/run/restate-installer && mkdir -m 0700 /tmp/restate-installer");
         CHECK_CONTAINS(s, "umask 077 && echo UkVTVEFURQ== | base64 -d | gzip -dc > "
-                          "/run/restate-installer/restate");
-        CHECK_CONTAINS(s, "chmod 0700 /run/restate-installer/restate");
+                          "/tmp/restate-installer/restate");
+        CHECK_CONTAINS(s, "chmod 0700 /tmp/restate-installer/restate");
+        CHECK(strstr(s, "/run/restate-installer/restate") == NULL);
+        /* Said, if it does not run, before anything is asked of it. */
+        CHECK_CONTAINS(s, "/tmp/restate-installer/restate --version > /dev/null || { echo "
+                          "'restate: the restate in the kit does not run from "
+                          "/tmp/restate-installer (is /tmp mounted noexec?)' >&2; exit 1; }");
         CHECK_CONTAINS(s, "echo VE9LRU4K | base64 -d > /run/restate-installer/token");
         CHECK_CONTAINS(s, "echo Q0EK | base64 -d > /run/restate-installer/ca.pem");
         CHECK_CONTAINS(s, "echo S0VZ | base64 -d > /run/restate-installer/key.gpg");
         CHECK_CONTAINS(s, "echo S0VZUklORw== | base64 -d > " RS_AUTO_TRUSTED_KEYRING);
-        CHECK_CONTAINS(s, "/run/restate-installer/restate export "
+        CHECK_CONTAINS(s, "/tmp/restate-installer/restate export "
                           "https://backup.example.com:8443/v1/rb01::20261120T030000Z -o "
                           "/target/var/tmp/restate-image.tar --repository-token-file "
                           "/run/restate-installer/token --repository-ca-file "
@@ -1078,7 +1087,8 @@ static void autoinstall_package_cases(void)
         /* ...which is checked as it is exported, and not again. */
         exp = strstr(s, "restate export ");
         rst = strstr(s, "restore -q");
-        gone = strstr(s, "rm -rf /target/var/tmp/restate-image.tar /run/restate-installer");
+        gone = strstr(s, "rm -rf /target/var/tmp/restate-image.tar /run/restate-installer "
+                            "/tmp/restate-installer");
         CHECK(exp && gone && exp < gone);
         CHECK(!rst || (exp < rst && rst < gone));
         CHECK(strstr(s, "--image-at") == NULL || strstr(s, "image at ") == NULL);
@@ -1842,7 +1852,7 @@ static void clones_cases(void)
         parts = b64_parts(conf);
         CHECK(strcmp(parts, big.data) == 0);
         CHECK_CONTAINS(conf, "umask 077 && base64 -d < " RS_AUTO_B64_FILE " | gzip -dc > "
-                             "/run/restate-installer/restate");
+                             "/tmp/restate-installer/restate");
         CHECK_CONTAINS(conf, "rm -f " RS_AUTO_B64_FILE);
         free(parts);
         free(conf);

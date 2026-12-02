@@ -674,7 +674,7 @@ if [ -n "$(ls ownrepo/snapshots 2> /dev/null)" ]; then
       "$BIN" autoinstall --image-from "$RB" --image-token-file rb.token --image-ca-file ca.pem \
       --image-pin-sha256 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= --image-decrypt-with rb.key \
       --target vm -o own-user-data ownrepo
-    contains "$(cat own-user-data)" "/run/restate-installer/restate export $RB::" \
+    contains "$(cat own-user-data)" "/tmp/restate-installer/restate export $RB::" \
       "the installer exports the snapshot named exactly"
     contains "$(cat own-user-data)" "--repository-ca-file /run/restate-installer/ca.pem" \
       "with the certificate"
