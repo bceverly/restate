@@ -816,6 +816,13 @@ static bool batch_once(struct rs_remote *rm, struct req *q, size_t n, int *code,
         conf(&b, "output", q[i].out);
         rs_buf_addstr(&b, "proto = \"=https\"\nproto-redir = \"=https\"\ntlsv1.2\nhttp1.1\n"
                           "silent\nshow-error\nconnect-timeout = " CONNECT_TIMEOUT "\n");
+#ifdef _WIN32
+        /* Windows' curl (Schannel) asks whether the proxy's certificate was
+         * revoked, and fails where no answer can be had: a private CA's
+         * certificates often name no CRL or OCSP server to ask. One known
+         * to be revoked is refused all the same. */
+        rs_buf_addstr(&b, "ssl-revoke-best-effort\n");
+#endif
         if (ca_file)
         {
             conf(&b, "cacert", ca_file);

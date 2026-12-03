@@ -33,6 +33,7 @@ struct fake {
     bool        cut;        /* ...and is cut off in its body instead, curl's 55 */
     int         dropped;
     int         runs;       /* how many curls */
+    int         best_effort; /* runs asking curl for revocation as far as it can */
     int         requests;   /* and requests in them */
     int         renews;
     int         ends;
@@ -383,6 +384,10 @@ static int fake_curl(const char *conf, void *ctx)
     int          nth = 0;
 
     f->runs++;
+    if (text && strstr(text, "\nssl-revoke-best-effort\n"))
+    {
+        f->best_effort++;
+    }
     if (dropping)
     {
         f->drop_first--;
@@ -1300,6 +1305,14 @@ static void remote_capturing(bool cut)
     }
     rs_repo_close(r);
     CHECK_INT(f.ends, 1);
+    /* Windows' curl is asked to check revocation only as far as it can be;
+     * every other system's checks it as it always has. */
+#ifdef _WIN32
+    CHECK_INT(f.best_effort, f.runs);
+#else
+    CHECK_INT(f.best_effort, 0);
+#endif
+    CHECK(f.runs > 0);
     rs_repo_set_cache_dir(NULL);
     rs_buf_free(&err);
     free(tree);
