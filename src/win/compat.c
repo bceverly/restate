@@ -2767,9 +2767,14 @@ int rs_win_fchflags(int fd, unsigned long flags)
     return ok ? 0 : fail();
 }
 
+/* Four times the largest read restate makes of a pipe (gzip's thread reads
+ * 64 KiB at a time): a read waiting on an empty pipe leaves room to write
+ * all the same, and pipe_room can trust write_available. */
+#define PIPE_SIZE (4U * 65536U)
+
 int rs_win_pipe(int p[2])
 {
-    if (_pipe(p, 65536, _O_BINARY | _O_NOINHERIT) != 0)
+    if (_pipe(p, PIPE_SIZE, _O_BINARY | _O_NOINHERIT) != 0)
     {
         return -1;
     }
@@ -2836,16 +2841,15 @@ static long pipe_room(HANDLE h)
     {
         return -1;
     }
-    /* Not write_available, which a reader waiting to read takes the size of
-     * its read from -- it says 0 of a pipe all but empty, with its reader
-     * blocked on it -- but what the buffer holds, taken from its size, as
-     * Cygwin reckons it. */
-    if (info.outbound_quota > 0)
-    {
-        return info.read_available < info.outbound_quota
-                   ? (long)(info.outbound_quota - info.read_available)
-                   : 0;
-    }
+    /* write_available: the buffer's size less what it holds, less the size
+     * of any read waiting on it. Never more than there is room for, so a
+     * write of it never blocks. read_available is no use here: asked of
+     * the write end it is always 0, which once made a full pipe look empty
+     * -- a write into it blocked, and with gzip blocked writing what it
+     * had made into a pipe its caller was to drain, neither moved again.
+     * A read waiting may take all of a pipe's room only if it asks for as
+     * much as the pipe holds, which is why pipes are made larger than any
+     * read restate makes of them (PIPE_SIZE). */
     return (long)info.write_available;
 }
 

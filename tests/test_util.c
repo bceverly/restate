@@ -4,14 +4,186 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include "gzip.h"
 #include "sha256.h"
 #include "test.h"
 #include "util.h"
+
+/* Bytes that do not compress: gzip's output is as large as its input. */
+static void noise(uint32_t *x, unsigned char *b, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        *x ^= *x << 13;
+        *x ^= *x >> 17;
+        *x ^= *x << 5;
+        b[i] = (unsigned char)*x;
+    }
+}
+
+/*
+ * gzip fed, and its output taken, by one loop polling both pipes, as a pack
+ * is written, with what it is given not compressing: both pipes fill. Each
+ * end waiting on the other is a matter of timing, so pipe_full_says_so is
+ * what pins down the room a pipe is said to have; this is the whole of it.
+ */
+static void gzip_by_poll(void)
+{
+    static unsigned char in[65536];
+    static unsigned char out[65536];
+    const size_t         total = (size_t)4 << 20;
+    struct rs_gzip       gz;
+    struct rs_buf        e;
+    uint32_t             x = 2463534242U;
+    size_t               made = 0;
+    size_t               fed = 0;
+    size_t               at = 0;
+    size_t               have = 0;
+    uint64_t             got = 0;
+    int                  tap[2];
+    bool                 ok;
+
+    rs_buf_init(&e);
+    CHECK(pipe(tap) == 0);
+    ok = rs_gzip_compress(tap[1], &gz, &e);
+    CHECK(ok);
+    (void)close(tap[1]);
+    if (!ok)
+    {
+        (void)close(tap[0]);
+        rs_buf_free(&e);
+        return;
+    }
+    (void)fcntl(gz.fd, F_SETFL, fcntl(gz.fd, F_GETFL) | O_NONBLOCK);
+    (void)fcntl(tap[0], F_SETFL, fcntl(tap[0], F_GETFL) | O_NONBLOCK);
+    while (ok && fed < total)
+    {
+        struct pollfd p[2] = { { gz.fd, POLLOUT, 0 }, { tap[0], POLLIN, 0 } };
+        ssize_t       n;
+
+        if (poll(p, 2, -1) < 0)
+        {
+            ok = errno == EINTR;
+            continue;
+        }
+        if (p[1].revents != 0 && (n = read(tap[0], out, sizeof(out))) > 0)
+        {
+            got += (uint64_t)n;
+        }
+        if ((p[0].revents & POLLOUT) == 0)
+        {
+            continue;
+        }
+        if (at == have)
+        {
+            have = total - made < sizeof(in) ? total - made : sizeof(in);
+            noise(&x, in, have);
+            made += have;
+            at = 0;
+        }
+        n = write(gz.fd, in + at, have - at);
+        if (n > 0)
+        {
+            at += (size_t)n;
+            fed += (size_t)n;
+        } else if (n < 0 && errno != EAGAIN && errno != EINTR)
+        {
+            ok = false;
+        }
+    }
+    (void)close(gz.fd);
+    gz.fd = -1;
+    for (;;)
+    {
+        ssize_t n = read(tap[0], out, sizeof(out));
+
+        if (n > 0)
+        {
+            got += (uint64_t)n;
+        } else if (n < 0 && (errno == EAGAIN || errno == EINTR))
+        {
+            struct pollfd p = { tap[0], POLLIN, 0 };
+
+            (void)poll(&p, 1, -1);
+        } else
+        {
+            break;
+        }
+    }
+    (void)close(tap[0]);
+    CHECK(ok);
+    CHECK(rs_gzip_finish(&gz, false, &e));
+    CHECK(fed == total);
+    CHECK(got > total);
+    rs_buf_free(&e);
+}
+
+#ifdef _WIN32
+static void read_once(void *arg)
+{
+    static char b[65536];
+
+    (void)read(*(int *)arg, b, sizeof(b));
+}
+#endif
+
+/*
+ * A pipe set O_NONBLOCK, which nobody reads, comes to say it is full --
+ * poll without POLLOUT, or write EAGAIN -- before a write blocks: on
+ * Windows its room was once reckoned from what its write end cannot see,
+ * and a capture stalled for good, writing into a full pipe. And a reader
+ * waiting does not make it look full, which would stall it the other way.
+ */
+static void pipe_full_says_so(void)
+{
+    static char buf[65536];
+    int         p[2];
+    int         i;
+    bool        full = false;
+
+    CHECK(pipe(p) == 0);
+    (void)fcntl(p[1], F_SETFL, fcntl(p[1], F_GETFL) | O_NONBLOCK);
+#ifdef _WIN32
+    {
+        pid_t         t = rs_win_thread(read_once, &p[0]);
+        struct pollfd w = { p[1], POLLOUT, 0 };
+        int           status;
+
+        CHECK(t > 0);
+        (void)poll(NULL, 0, 200); /* its read, under way */
+        CHECK(poll(&w, 1, 0) == 1 && (w.revents & POLLOUT) != 0);
+        CHECK(write(p[1], buf, 1) == 1);
+        CHECK(waitpid(t, &status, 0) == t);
+    }
+#endif
+    for (i = 0; i < 4096 && !full; i++)
+    {
+        struct pollfd w = { p[1], POLLOUT, 0 };
+
+        if (poll(&w, 1, 0) == 0 || (w.revents & POLLOUT) == 0)
+        {
+            full = true;
+        } else if (write(p[1], buf, sizeof(buf)) < 0)
+        {
+            full = errno == EAGAIN;
+            CHECK(full);
+            break;
+        }
+    }
+    CHECK(full);
+    (void)close(p[0]);
+    (void)close(p[1]);
+}
 
 static int warn_then_error(const void *arg)
 {
@@ -127,6 +299,12 @@ void test_util(void)
     CHECK_CONTAINS(err, "restate: an error is shown even when quiet: yes");
     free(out);
     free(err);
+
+    TEST_CASE("util: a pipe nobody reads says it is full before a write blocks");
+    pipe_full_says_so();
+
+    TEST_CASE("util: gzip fed and drained by poll does not stall on what will not compress");
+    gzip_by_poll();
 }
 
 void test_sha256(void)
