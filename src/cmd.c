@@ -6975,26 +6975,22 @@ static bool kit_restate(const char *ref, struct rs_buf *out)
 }
 
 /* `data` gzip-compressed, into `out`: through gzip, into a file of its own
- * that is gone as soon as it is made. */
+ * that is gone as soon as it is made (rs_tmpfile, so --tmpdir holds it). */
 static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
 {
-    const char    *tmp = getenv("TMPDIR"); /* Flawfinder: ignore -- only where a file is made */
-    char          *name = rs_xasprintf("%s/restate-kit.XXXXXX",
-                                       tmp && tmp[0] == '/' ? tmp : rs_tmp_root());
-    int            fd = mkstemp(name);
+    FILE          *fp = rs_tmpfile();
+    int            fd;
     struct rs_gzip gz;
     struct rs_buf  err;
     bool           ok;
 
-    rs_buf_init(&err);
-    if (fd < 0)
+    if (!fp)
     {
-        rs_error("%s: %s", name, strerror(errno));
-        free(name);
+        rs_error("a temporary file for the kit's restate: %s", strerror(errno));
         return false;
     }
-    (void)unlink(name);
-    free(name);
+    fd = fileno(fp);
+    rs_buf_init(&err);
     ok = rs_gzip_compress(fd, &gz, &err);
     if (ok)
     {
@@ -7021,7 +7017,7 @@ static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
     {
         rs_error("compressing the kit's restate: %s", err.data ? err.data : strerror(errno));
     }
-    (void)close(fd);
+    (void)fclose(fp);
     rs_buf_free(&err);
     return ok;
 }
