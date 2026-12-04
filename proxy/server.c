@@ -1492,16 +1492,14 @@ static void handle(int sig)
 
 /*
  * The staging directory, made if it is not there (its parent has to be) and
- * only its owner's, and emptied of what sessions before this start left:
- * its path as it really is, for the confinement's sake, or NULL -- said --
- * if it cannot be had, and then nothing can be uploaded.
+ * only its owner's: its path as it really is, for the confinement's sake,
+ * or NULL -- said -- if it cannot be had, and then nothing can be uploaded.
+ * What sessions before this start left there is staging_start's.
  */
 static char *staging_dir(const char *dir)
 {
-    struct rs_buf why;
-    struct stat   st;
-    char         *real;
-    size_t        removed;
+    struct stat st;
+    char       *real;
 
     if (mkdir(dir, 0700) != 0 && errno != EEXIST)
     {
@@ -1523,12 +1521,27 @@ static char *staging_dir(const char *dir)
         free(real);
         return NULL;
     }
-    rs_buf_init(&why);
-    removed = rs_sessions_clean_staging(real, &why);
-    say("staging dir=%s removed=%zu%s%s%s", real, removed, why.len ? " error=\"" : "",
-        why.len ? why.data : "", why.len ? "\"" : "");
-    rs_buf_free(&why);
     return real;
+}
+
+/* The sessions the proxy kept as it last stopped, taken up again, and the
+ * staging of every other one before this start removed. */
+static void staging_start(const char *staging, struct rs_sessions *s, const struct grants *gs)
+{
+    struct rs_buf why;
+    size_t        restored;
+    size_t        removed;
+
+    if (!staging)
+    {
+        return;
+    }
+    restored = rs_sessions_restore(s, gs->g, gs->n, ticks());
+    rs_buf_init(&why);
+    removed = rs_sessions_clean_staging(staging, s, &why);
+    say("staging dir=%s removed=%zu restored=%zu%s%s%s", staging, removed, restored,
+        why.len ? " error=\"" : "", why.len ? why.data : "", why.len ? "\"" : "");
+    rs_buf_free(&why);
 }
 
 int rs_proxy_run(const struct rs_proxy_options *o)
@@ -1623,6 +1636,7 @@ int rs_proxy_run(const struct rs_proxy_options *o)
     ch.pfd = pfd;
     ch.hooked = hooked;
     sessions = rs_sessions_new(o->max_sessions, o->lease, staging, log_line, NULL);
+    staging_start(staging, sessions, &gs);
     say("started version=%s tls=\"%s\" confinement=\"%s\" max_connections=%u max_sessions=%u "
         "lease=%u quota_hook=%s", RESTATE_VERSION, rs_tls_library(), rs_confine_how(), ch.max,
         o->max_sessions ? o->max_sessions : RS_PROXY_MAX_SESSIONS, rs_sessions_lease(sessions),

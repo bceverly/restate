@@ -23,6 +23,15 @@
  * packs and no snapshot -- a capture that failed or was stopped -- those
  * packs taken out of the repository again.
  *
+ * But a capture is not undone by the proxy's restart. An append session is
+ * kept in a record of its own, STAGING/.sessions/ID, written as it opens
+ * and added to as each pack is committed; the proxy stopping -- or stopped
+ * short, by a crash or the machine's -- leaves it there, its staging and
+ * packs as they are, and says it "kept". Started again, the proxy takes up
+ * each one it finds (rs_sessions_restore), the same id for the same client,
+ * its lease starting afresh: the client's run, retrying, goes on in it. One
+ * its client does not come back to expires as any idle session does.
+ *
  * Each session that ends is a line of the log, in key=value form:
  *
  *   session-end client=web01 kind=append seconds=812 bytes_in=2254857216 bytes_out=1048576
@@ -91,9 +100,17 @@ bool rs_sessions_appending(struct rs_sessions *s, const char *client, const char
  * `name`, into its repository. */
 void rs_sessions_committed(struct rs_sessions *s, const char *id, const char *name);
 
-/* The staging of every session in `staging` removed, as the proxy starts:
- * none of them is open. How many; what could not be, into `why`. */
-size_t rs_sessions_clean_staging(const char *staging, struct rs_buf *why);
+/* The append sessions the proxy kept as it last stopped, taken up again at
+ * `now` if their client's grant still gives each append in its repository
+ * (`grants`, `ngrants`): how many. Each line for the log, as ever. */
+size_t rs_sessions_restore(struct rs_sessions *s, const struct rs_grant *grants, size_t ngrants,
+                           int64_t now);
+
+/* The staging of every session in `staging` removed, as the proxy starts,
+ * but for those `keep` has (NULL: none), taken up again. How many; what
+ * could not be, into `why`. */
+size_t rs_sessions_clean_staging(const char *staging, struct rs_sessions *keep,
+                                 struct rs_buf *why);
 
 /* `client`'s session `id` renewed, or ended: 204, 404 for none, 401 for
  * another client's. */

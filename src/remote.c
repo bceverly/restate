@@ -920,8 +920,16 @@ static bool batch_once(struct rs_remote *rm, struct req *q, size_t n, int *code,
 /* How long to wait before each new try of requests curl could not connect
  * for: a minute in all, which outlasts a lease, a router's moment, or an ARP
  * entry a busy Wi-Fi link let lapse (FreeBSD then fails every connect for 20
- * seconds), and is far short of a session's lease. */
+ * seconds), and is far short of a session's lease. A capture's uploads are
+ * asked again for longer (RETRY_CAPTURE_FOR), the last wait repeated. */
 static const unsigned retry_waits[] = { 1, 2, 4, 8, 15, 30 };
+
+/* How long a capture's uploads and commits are asked again for, the last
+ * wait repeated: half an hour, which outlasts the proxy's restart -- an
+ * upgrade, the storage host's reboot -- that its session is kept through
+ * (proxy/sessions.h), rather than losing hours of a capture to minutes of
+ * the proxy's absence. */
+#define RETRY_CAPTURE_FOR 1800u
 
 /* Whether curl could not reach the proxy for some request of the run: the
  * name not resolved or no connection made (6, 7). curl goes on to the rest
@@ -959,7 +967,9 @@ static bool cut_off(int code)
 
 /* The requests asked of curl in one run, over one connection; each one's
  * answer read back. A run in which curl could not reach the proxy for one
- * of them is asked again whole, after a pause, for a minute: what it asks
+ * of them is asked again whole, after a pause, for a minute -- with
+ * `resend` in an append session, a capture's, for RETRY_CAPTURE_FOR: what
+ * it asks
  * is the same asked twice (an upload is put again, a commit already made is
  * answered 200, a read is read again), and a commit refused for an upload
  * that never arrived is so asked again after it. With `resend`, so is one
@@ -969,9 +979,11 @@ static bool cut_off(int code)
 static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool resend,
                             struct rs_buf *err)
 {
-    char   reason[sizeof(last_reason)];
-    size_t try = 0;
-    int    code = 0;
+    char     reason[sizeof(last_reason)];
+    size_t   try = 0;
+    unsigned waited = 0;
+    int      code = 0;
+    bool     capture = resend && rm->kind == RS_REMOTE_APPEND && rm->session[0];
 
     memcpy(reason, last_reason, sizeof(reason));
     for (;;)
@@ -991,21 +1003,24 @@ static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool 
             unanswered = unanswered || !q[i].answered ||
                          (resend && q[i].upload && q[i].ans.status == 400 && cut_off(code));
         }
+        size_t   nwaits = sizeof(retry_waits) / sizeof(retry_waits[0]);
+        unsigned wait = try < nwaits ? retry_waits[try] : retry_waits[nwaits - 1];
+
         if (!unanswered || !(not_reached(code) || (resend && cut_off(code))) ||
-            try >= sizeof(retry_waits) / sizeof(retry_waits[0]))
+            (capture ? waited >= RETRY_CAPTURE_FOR : try >= nwaits))
         {
             return true;
         }
         rs_warn("%s: %s; trying again in %u s", rm->url,
-                curl_said.len ? curl_said.data : "the proxy could not be reached",
-                retry_waits[try]);
+                curl_said.len ? curl_said.data : "the proxy could not be reached", wait);
         if (pause_for)
         {
-            pause_for(retry_waits[try]);
+            pause_for(wait);
         } else
         {
-            (void)sleep(retry_waits[try]);
+            (void)sleep(wait);
         }
+        waited += wait;
         try++;
         /* A refusal in the try given up on is none of the run's. */
         memcpy(last_reason, reason, sizeof(last_reason));

@@ -4,9 +4,11 @@
  */
 #include "sessions.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -34,6 +36,7 @@ struct session {
     char             **packs;       /* the packs its commits put there */
     size_t             npacks;
     char              *snapshot;    /* the snapshot one committed, or NULL */
+    bool               recorded;    /* an append session kept in STAGING/.sessions */
 };
 
 struct rs_sessions {
@@ -204,6 +207,118 @@ static char *staging_of(const struct rs_sessions *s, const struct session *e)
     return s->staging ? rs_xasprintf("%s/%s/%s", s->staging, e->client, e->id) : NULL;
 }
 
+/*
+ * An append session's record, STAGING/.sessions/ID: what a proxy started
+ * again needs to take it up where it was -- whose it is, the repository, and
+ * the packs its commits have put there, a line each as each is committed:
+ *
+ *   restate-proxy-session 1
+ *   client web01
+ *   repository /srv/restate/web01
+ *   pack 20261020T030000Z-4012-0001
+ *
+ * Written as the session opens, and removed as it ends; left where the
+ * proxy stops (or is stopped short) with the session's packs and staging.
+ */
+#define RECORD_HEADER "restate-proxy-session 1\n"
+#define RECORD_MAX    (64u << 20)
+
+static char *record_dir(const struct rs_sessions *s)
+{
+    return rs_xasprintf("%s/.sessions", s->staging);
+}
+
+static char *record_of(const struct rs_sessions *s, const char *id)
+{
+    return rs_xasprintf("%s/.sessions/%s", s->staging, id);
+}
+
+/* Says in the log that `e`'s record could not be kept: a proxy stopped
+ * while it is open ends it, as one before this did. */
+static void record_failed(const struct rs_sessions *s, const struct session *e, const char *what)
+{
+    if (s->log)
+    {
+        char *line = rs_xasprintf("session-record client=%s error=\"%s: %s\"", e->client, what,
+                                  strerror(errno));
+
+        s->log(s->log_ctx, line);
+        free(line);
+    }
+}
+
+/* Appends `text` to `path` and syncs it: false, errno set, if it could not. */
+static bool record_append(const char *path, const char *text, int flags)
+{
+    size_t len = strlen(text);
+    int    fd = open(path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC | flags, 0600);
+    bool   ok = fd >= 0 && write(fd, text, len) == (ssize_t)len && fsync(fd) == 0;
+    int    err = errno;
+
+    if (fd >= 0 && close(fd) != 0 && ok)
+    {
+        return false;
+    }
+    errno = err;
+    return ok;
+}
+
+/* `e`'s record, new: false if it could not be written. */
+static bool record_write(const struct rs_sessions *s, struct session *e)
+{
+    char *dir = record_dir(s);
+    char *path = record_of(s, e->id);
+    char *text = rs_xasprintf(RECORD_HEADER "client %s\nrepository %s\n", e->client,
+                              e->repository);
+    bool  ok = (mkdir(dir, 0700) == 0 || errno == EEXIST) &&
+               record_append(path, text, O_CREAT | O_EXCL);
+
+    if (!ok)
+    {
+        record_failed(s, e, path);
+        (void)unlink(path);
+    }
+    e->recorded = ok;
+    free(text);
+    free(path);
+    free(dir);
+    return ok;
+}
+
+/* `name`, committed in `e`, added to its record. */
+static void record_pack(const struct rs_sessions *s, struct session *e, const char *name)
+{
+    char *path;
+    char *line;
+
+    if (!e->recorded)
+    {
+        return;
+    }
+    path = record_of(s, e->id);
+    line = rs_xasprintf("pack %s\n", name);
+    if (!record_append(path, line, O_APPEND))
+    {
+        record_failed(s, e, path);
+        (void)unlink(path);
+        e->recorded = false;
+    }
+    free(line);
+    free(path);
+}
+
+static void record_remove(const struct rs_sessions *s, struct session *e)
+{
+    if (e->recorded)
+    {
+        char *path = record_of(s, e->id);
+
+        (void)unlink(path);
+        free(path);
+        e->recorded = false;
+    }
+}
+
 static void session_free(struct session *e)
 {
     rs_repo_close(e->repo);
@@ -226,6 +341,7 @@ static void end_at(struct rs_sessions *s, size_t i, int64_t now, const char *res
     struct rs_buf   why;
 
     rs_buf_init(&why);
+    record_remove(s, e);
     if (e->kind == RS_PROXY_APPEND && !e->snapshot)
     {
         size_t k;
@@ -284,6 +400,32 @@ static const char *ended_as(const struct session *e)
     return e->kind == RS_PROXY_APPEND && !e->snapshot ? "ended" : "ok";
 }
 
+/*
+ * Leaves session `i` as the proxy stops, for the proxy started again to take
+ * up (rs_sessions_restore): its record, staging and packs as they are, its
+ * locks let go. Said in the log as an end, "kept".
+ */
+static void keep_at(struct rs_sessions *s, size_t i, int64_t now)
+{
+    struct session *e = &s->s[i];
+
+    if (s->log)
+    {
+        char *line = rs_xasprintf("session-end client=%s kind=%s seconds=%" PRId64
+                                  " bytes_in=%" PRIu64 " bytes_out=%" PRIu64
+                                  " packs=%zu result=kept", e->client,
+                                  rs_proxy_kind_name(e->kind),
+                                  now > e->opened ? now - e->opened : 0, e->bytes_in,
+                                  e->bytes_out, e->npacks);
+
+        s->log(s->log_ctx, line);
+        free(line);
+    }
+    session_free(e);
+    s->s[i] = s->s[--s->n];
+    memset(&s->s[s->n], 0, sizeof(s->s[s->n]));
+}
+
 void rs_sessions_free(struct rs_sessions *s, int64_t now)
 {
     if (!s)
@@ -292,7 +434,16 @@ void rs_sessions_free(struct rs_sessions *s, int64_t now)
     }
     while (s->n > 0)
     {
-        end_at(s, s->n - 1, now, ended_as(&s->s[s->n - 1]));
+        const struct session *e = &s->s[s->n - 1];
+
+        /* A capture under way is not undone by the proxy's restart. */
+        if (e->kind == RS_PROXY_APPEND && !e->snapshot && e->recorded)
+        {
+            keep_at(s, s->n - 1, now);
+        } else
+        {
+            end_at(s, s->n - 1, now, ended_as(e));
+        }
     }
     free(s->staging);
     free(s->s);
@@ -559,6 +710,12 @@ int rs_sessions_open(struct rs_sessions *s, const struct rs_grant *g, enum rs_pr
     e->repo = repo;
     e->opened = now;
     e->idle_since = now;
+    if (kind == RS_PROXY_APPEND && s->staging)
+    {
+        /* Without it the session is had all the same, as before there
+         * were records: only a restart of the proxy ends it. */
+        (void)record_write(s, e);
+    }
     s->n++;
     memcpy(id, e->id, sizeof(e->id));
     if (s->log)
@@ -636,10 +793,13 @@ void rs_sessions_committed(struct rs_sessions *s, const char *id, const char *na
     {
         e->packs = rs_xreallocarray(e->packs, e->npacks + 1, sizeof(*e->packs));
         e->packs[e->npacks++] = rs_xstrdup(name + 6);
+        record_pack(s, e, name + 6);
     } else if (strncmp(name, "snapshots/", 10) == 0 && rs_repo_name_valid(name + 10))
     {
         free(e->snapshot);
         e->snapshot = rs_xstrdup(name + 10);
+        /* Its packs are the snapshot's now: nothing of it to take up. */
+        record_remove(s, e);
     }
 }
 
@@ -649,7 +809,8 @@ static bool is_id(const char *name)
     return strlen(name) == RS_SESSION_LEN && strspn(name, "0123456789abcdef") == RS_SESSION_LEN;
 }
 
-size_t rs_sessions_clean_staging(const char *staging, struct rs_buf *why)
+size_t rs_sessions_clean_staging(const char *staging, struct rs_sessions *keep,
+                                 struct rs_buf *why)
 {
     struct rs_store *st = rs_store_local(staging);
     size_t           n = 0;
@@ -670,8 +831,8 @@ size_t rs_sessions_clean_staging(const char *staging, struct rs_buf *why)
             char *full = rs_xasprintf("%s/%s", clients[i], ids[j]);
 
             /* Only what a session's staging is: nothing else there is
-             * this proxy's to remove. */
-            if (is_id(ids[j]))
+             * this proxy's to remove; and not a session taken up again. */
+            if (is_id(ids[j]) && !(keep && by_id(keep, ids[j])))
             {
                 if (remove_tree(st, full, 3))
                 {
@@ -691,6 +852,182 @@ size_t rs_sessions_clean_staging(const char *staging, struct rs_buf *why)
     free(clients);
     rs_store_free(st);
     return removed;
+}
+
+/* What a record says, read from `text`: false if it is not one. */
+static bool record_parse(char *text, struct session *e)
+{
+    char *line = text;
+
+    if (strncmp(text, RECORD_HEADER, strlen(RECORD_HEADER)) != 0)
+    {
+        return false;
+    }
+    line += strlen(RECORD_HEADER);
+    while (*line)
+    {
+        char *end = strchr(line, '\n');
+
+        if (!end)
+        {
+            /* A pack's line cut short as the proxy stopped: that commit
+             * was not answered, and the client makes it again. */
+            break;
+        }
+        *end = '\0';
+        if (strncmp(line, "client ", 7) == 0 && !e->client && rs_grant_client_valid(line + 7))
+        {
+            e->client = rs_xstrdup(line + 7);
+        } else if (strncmp(line, "repository ", 11) == 0 && !e->repository && line[11] == '/')
+        {
+            e->repository = rs_xstrdup(line + 11);
+        } else if (strncmp(line, "pack ", 5) == 0 && rs_repo_name_valid(line + 5))
+        {
+            e->packs = rs_xreallocarray(e->packs, e->npacks + 1, sizeof(*e->packs));
+            e->packs[e->npacks++] = rs_xstrdup(line + 5);
+        } else
+        {
+            return false;
+        }
+        line = end + 1;
+    }
+    return e->client && e->repository;
+}
+
+/*
+ * Takes up the session record `id` names, into the table's next place,
+ * which there must be: true if it is a session again. One whose client's
+ * grant no longer gives it append in that repository is ended, its packs
+ * taken out; one whose repository cannot be opened is dropped, its packs
+ * left, with why.
+ */
+static bool restore_one(struct rs_sessions *s, const struct rs_grant *grants, size_t ngrants,
+                        const char *id, int64_t now)
+{
+    struct rs_store       *st = rs_store_local(s->staging);
+    char                  *name = rs_xasprintf(".sessions/%s", id);
+    struct session        *e = &s->s[s->n];
+    struct rs_buf          text;
+    struct rs_buf          err;
+    const struct rs_grant *g;
+    bool                   busy = false;
+    bool                   ok;
+
+    memset(e, 0, sizeof(*e));
+    memcpy(e->id, id, sizeof(e->id));
+    rs_buf_init(&err);
+    ok = rs_store_read(st, name, RECORD_MAX, &text, &err) && text.data &&
+         record_parse(text.data, e);
+    rs_buf_free(&text);
+    rs_store_free(st);
+    e->recorded = true;   /* so that ending it removes it */
+    e->kind = RS_PROXY_APPEND;
+    e->opened = now;
+    e->idle_since = now;
+    if (ok)
+    {
+        e->repo = rs_repo_open(e->repository, RS_REPO_APPEND, &busy, &err);
+        ok = e->repo != NULL;
+    }
+    if (!ok)
+    {
+        if (s->log)
+        {
+            char *line = rs_xasprintf("session-end client=%s kind=append seconds=0 bytes_in=0 "
+                                      "bytes_out=0 packs=%zu result=failed error=\"%s: %s\"",
+                                      e->client ? e->client : "-", e->npacks, name,
+                                      busy ? "its repository is busy; its packs are left"
+                                      : err.len ? err.data : "not a session's record");
+
+            s->log(s->log_ctx, line);
+            free(line);
+        }
+        record_remove(s, e);
+        session_free(e);
+        memset(e, 0, sizeof(*e));
+        rs_buf_free(&err);
+        free(name);
+        return false;
+    }
+    rs_buf_free(&err);
+    free(name);
+    s->n++;
+    g = rs_grants_find(grants, ngrants, e->client);
+    if (!g || strcmp(g->repository, e->repository) != 0 ||
+        (g->operations & RS_GRANT_APPEND) == 0)
+    {
+        end_at(s, s->n - 1, now, "ended");
+        return false;
+    }
+    if (s->log)
+    {
+        char *line = rs_xasprintf("session-open client=%s kind=append restored=yes packs=%zu",
+                                  e->client, e->npacks);
+
+        s->log(s->log_ctx, line);
+        free(line);
+    }
+    return true;
+}
+
+size_t rs_sessions_restore(struct rs_sessions *s, const struct rs_grant *grants, size_t ngrants,
+                           int64_t now)
+{
+    char                *dir;
+    DIR                 *d;
+    const struct dirent *de;
+    char               **ids = NULL;
+    size_t               nids = 0;
+    size_t               restored = 0;
+    size_t               i;
+
+    if (!s->staging)
+    {
+        return 0;
+    }
+    dir = record_dir(s);
+    d = opendir(dir);
+    while (d && (de = readdir(d)) != NULL)
+    {
+        if (is_id(de->d_name))
+        {
+            ids = rs_xreallocarray(ids, nids + 1, sizeof(*ids));
+            ids[nids++] = rs_xstrdup(de->d_name);
+        }
+    }
+    if (d)
+    {
+        (void)closedir(d);
+    }
+    for (i = 0; i < nids; i++)
+    {
+        if (s->n < s->max)
+        {
+            restored += restore_one(s, grants, ngrants, ids[i], now) ? 1u : 0u;
+        } else
+        {
+            /* A table with no room left drops the rest, as one full
+             * refuses a session: their packs are left, for prune. */
+            char *path = record_of(s, ids[i]);
+
+            if (s->log)
+            {
+                char *line = rs_xasprintf("session-end client=- kind=append seconds=0 "
+                                          "bytes_in=0 bytes_out=0 packs=0 result=failed "
+                                          "error=\"%s: the proxy has no room for it; its packs "
+                                          "are left\"", path);
+
+                s->log(s->log_ctx, line);
+                free(line);
+            }
+            (void)unlink(path);
+            free(path);
+        }
+        free(ids[i]);
+    }
+    free(ids);
+    free(dir);
+    return restored;
 }
 
 int rs_sessions_renew(struct rs_sessions *s, const char *client, const char *id, int64_t now)

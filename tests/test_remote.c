@@ -1269,10 +1269,11 @@ static void remote_capturing(bool cut)
         so.store = rs_repo_store;
         so.store_ctx = w;
         so.have = rs_repo_have;
-        /* The first request of the next run cannot connect, and curl goes
-         * on to the rest (a pack's commit then finds its upload missing)
-         * and exits 0: the run is asked again whole. */
-        f.drop_first = 1;
+        /* The first request of the next runs cannot connect, and curl
+         * goes on to the rest (a pack's commit then finds its upload
+         * missing) and exits 0: the run is asked again whole -- for longer
+         * than a minute, as a capture's are, outlasting a proxy's restart. */
+        f.drop_first = 12;
         f.cut = cut;
         paused = 0;
         ok = rs_scan(&so, &ix, &stats, &err);
@@ -1297,8 +1298,8 @@ static void remote_capturing(bool cut)
         CHECK(there(real, "snapshots/20261109T010203Z-2/index.json.gz"));
         CHECK(there(real, "snapshots/20261109T010203Z-2/packs"));
         CHECK(f.commits >= 3);
-        CHECK_INT(f.dropped, 1);
-        CHECK_INT(paused, 1);
+        CHECK_INT(f.dropped, 12);
+        CHECK_INT(paused, 1 + 2 + 4 + 8 + 15 + 30 * 7);
         free(done.name);
         rs_index_free(&ix);
         rs_rules_free(&rules);

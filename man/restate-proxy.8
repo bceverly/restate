@@ -130,7 +130,10 @@ Sessions open at once (64); one past it is refused.
 .BI \-\-lease " SECONDS"
 How long a session lasts idle and unrenewed (300). restate renews its
 session while it runs, and ends it as it finishes or is killed; a session
-whose client vanished ends when its lease runs out.
+whose client vanished ends when its lease runs out. A capture's session
+outlasts the proxy's restart: its packs are kept, the proxy started again
+takes it up with its lease afresh, and restate, which asks again for half an
+hour, goes on in it.
 .TP
 .BI \-\-staging " DIR"
 Where an append session's uploads wait to be committed
@@ -342,8 +345,10 @@ The certificate chain and its key. Give the key to the proxy's user
 alone: root's, its group the proxy's, mode 0640.
 .TP
 .I /var/lib/restate-proxy/staging/
-Uploads waiting to be committed; what is there when the proxy starts is
-removed.
+Uploads waiting to be committed, and in
+.IR .sessions/ ,
+a record of each capture's session, which a proxy started again takes up;
+what no session taken up has there when the proxy starts is removed.
 .SH LOGGING
 Standard error, a line per event in
 .I key=value

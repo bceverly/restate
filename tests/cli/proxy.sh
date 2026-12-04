@@ -918,6 +918,47 @@ EOF
       fail "a capture stopped by SIGTERM has its session ended"
     fi
     expect 0 "and the repository is whole after it" -- "$RESTATE" check dst
+
+    # The proxy restarted under a capture -- upgraded, or its host rebooted:
+    # its session is kept, packs and all, taken up again as the proxy starts
+    # on the same port, and the capture, retrying, goes on to its snapshot.
+    BEFORE="$(packs_of)"
+    # Only what the proxy logs from here on: the captures before committed
+    # packs too.
+    MARK=$(($(wc -l < server.log) + 1))
+    "${RUN[@]}" capture -q -r tree4 --os=linux "${ON[@]}" -o "$URL" > restarted.out 2>&1 &
+    CPID=$!
+    for _ in $(seq 1 600); do
+      tail -n "+$MARK" server.log |
+        grep 'target=/v1/up01/sessions/[^ ]*/commit/packs/.* status=201' > /dev/null && break
+      sleep 0.1
+    done
+    stop
+    contains "$(grep 'session-end client=up01 kind=append' server.log)" "result=kept" \
+      "a capture's session is kept as the proxy stops"
+    if [ -n "$(sessions_staged)" ]; then ok; else fail "its staging is kept"; fi
+    if [ "$(packs_of)" != "$BEFORE" ]; then ok; else fail "its packs are kept"; fi
+    "$BIN" --serve --listen "127.0.0.1:$PORT" --cert cert.pem --key key.pem --grants proxy.d \
+      --staging "$WORK/staging" --lease 30 2> server.log &
+    SERVER_PID=$!
+    wait "$CPID"
+    CSTATUS=$?
+    if [ "$CSTATUS" = 0 ]; then
+      ok
+    else
+      fail "the capture goes on after the proxy's restart: exit $CSTATUS"
+      sed 's/^/        /' restarted.out | tail -5
+    fi
+    contains "$(cat server.log)" "session-open client=up01 kind=append restored=yes" \
+      "the proxy started again takes the session up"
+    contains "$(cat server.log)" "restored=1" "and says so as it starts"
+    if grep 'commit/snapshots/.* status=201' server.log > /dev/null; then
+      ok
+    else
+      fail "the capture's snapshot is committed in the session taken up"
+    fi
+    expect 0 "and the repository is whole after the restart" -- "$RESTATE" check dst
+    left "the capture across the proxy's restart"
     stop
     rm -rf tree4
 

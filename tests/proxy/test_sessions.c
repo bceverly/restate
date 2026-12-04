@@ -169,7 +169,7 @@ void test_sessions(void)
     CHECK_CONTAINS(logged.data, "kind=read seconds=1 bytes_in=0 bytes_out=0 packs=0 result=ok");
     CHECK_INT((long long)rs_sessions_lease(s), 10);
 
-    TEST_CASE("sessions: ended as the proxy stops; forgotten by a process forked from it");
+    TEST_CASE("sessions: ended as the proxy stops, a capture kept; forgotten by a fork");
     {
         struct rs_sessions *t = rs_sessions_new(0, 0, NULL, NULL, NULL);
 
@@ -178,11 +178,124 @@ void test_sessions(void)
         rs_sessions_forget(t);
         rs_sessions_forget(NULL);
     }
+    /* db01's capture, a pack committed in it before the proxy stops. */
+    rs_test_write(repo, "packs/K-1.idx", "idx", 0644);
+    rs_sessions_committed(s, a, "packs/K-1");
     rs_buf_reset(&logged);
     rs_sessions_free(s, 7000);
-    CHECK_CONTAINS(logged.data, "session-end client=db01 kind=append");
-    CHECK_CONTAINS(logged.data, "result=ended");
+    CHECK_CONTAINS(logged.data, "session-end client=db01 kind=append seconds=1000 bytes_in=0 "
+                                "bytes_out=0 packs=1 result=kept");
     rs_sessions_free(NULL, 0);
+    {
+        char *rec = rs_xasprintf("%s/.sessions/%s", staging, a);
+        char *text = rs_test_slurp(rec);
+        char *made = rs_xasprintf("%s/db01/%s", staging, a);
+        char *pack = rs_xasprintf("%s/packs/K-1.idx", repo);
+
+        char *want = rs_xasprintf("restate-proxy-session 1\nclient db01\nrepository %s\n"
+                                  "pack K-1\n", repo);
+
+        CHECK_STR(text, want);
+        CHECK(access(made, F_OK) == 0);
+        CHECK(access(pack, F_OK) == 0);
+        free(want);
+        free(text);
+
+        TEST_CASE("sessions: a capture kept as the proxy stopped, taken up as it starts again");
+        s = rs_sessions_new(4, 10, staging, keep_line, NULL);
+        rs_buf_reset(&logged);
+        CHECK_INT((long long)rs_sessions_restore(s, &other, 1, 9000), 1);
+        CHECK_CONTAINS(logged.data, "session-open client=db01 kind=append restored=yes packs=1");
+        CHECK(rs_sessions_appending(s, "db01", a));
+        /* Its lock is held again: another capture is busy. */
+        CHECK_INT(rs_sessions_open(s, &rw, RS_PROXY_APPEND, 9000, b, &why), 423);
+        {
+            struct rs_buf left;
+
+            /* Its staging is kept; what is no session's is not. */
+            rs_buf_init(&left);
+            rs_test_write(staging, "db01/0123456789abcdef0123456789abcdef", "x", 0600);
+            CHECK_INT((long long)rs_sessions_clean_staging(staging, s, &left), 1);
+            CHECK(access(made, F_OK) == 0);
+            rs_buf_free(&left);
+        }
+        /* Its lease afresh from the start, and then as any session's. */
+        CHECK_INT((long long)rs_sessions_expire(s, 9009), 0);
+        CHECK_INT(rs_sessions_find(s, "db01", a, &found), RS_PROXY_FOUND);
+        rs_sessions_committed(s, a, "packs/K-2");
+        rs_sessions_release(s, a, 0, 0, 9010);
+        /* Never taken up, its packs come out as any ended capture's do. */
+        CHECK_INT((long long)rs_sessions_expire(s, 9020), 1);
+        CHECK_CONTAINS(logged.data, "packs=2 result=expired");
+        CHECK(access(pack, F_OK) != 0);
+        CHECK(access(rec, F_OK) != 0);
+        CHECK(access(made, F_OK) != 0);
+        rs_sessions_free(s, 9021);
+
+        TEST_CASE("sessions: one not taken up: its grant changed, its record bad, no room");
+        s = rs_sessions_new(1, 10, staging, keep_line, NULL);
+        CHECK_INT(rs_sessions_open(s, &other, RS_PROXY_APPEND, 100, a, &why), 201);
+        rs_test_write(repo, "packs/K-3.idx", "idx", 0644);
+        rs_sessions_committed(s, a, "packs/K-3");
+        rs_sessions_free(s, 101);
+        /* db01 now reads only: its capture is ended, its pack taken out. */
+        s = rs_sessions_new(4, 10, staging, keep_line, NULL);
+        rs_buf_reset(&logged);
+        CHECK_INT((long long)rs_sessions_restore(s, &ro, 1, 200), 0);
+        CHECK_INT((long long)rs_sessions_restore(s, &other, 1, 200), 0);
+        CHECK_INT((long long)rs_sessions_count(s), 0);
+        free(pack);
+        pack = rs_xasprintf("%s/packs/K-3.idx", repo);
+        CHECK(access(pack, F_OK) != 0);
+        CHECK_CONTAINS(logged.data, "client=db01 kind=append seconds=0");
+        CHECK_CONTAINS(logged.data, "result=ended");
+        /* A record that is not one, and one whose repository is gone. */
+        rs_test_write(staging, ".sessions/0123456789abcdef0123456789abcdef",
+                      "restate-proxy-session 1\nclient db01\nsomething else\n", 0600);
+        rs_test_write(staging, ".sessions/1123456789abcdef0123456789abcdef",
+                      "restate-proxy-session 1\nclient db01\nrepository /nonexistent/r\n",
+                      0600);
+        rs_test_write(staging, ".sessions/not-an-id", "x", 0600);
+        rs_buf_reset(&logged);
+        CHECK_INT((long long)rs_sessions_restore(s, &other, 1, 300), 0);
+        CHECK_CONTAINS(logged.data, "not a session's record");
+        CHECK_CONTAINS(logged.data, "/nonexistent/r");
+        free(rec);
+        rec = rs_xasprintf("%s/.sessions/0123456789abcdef0123456789abcdef", staging);
+        CHECK(access(rec, F_OK) != 0);
+        rs_sessions_free(s, 301);
+        /* More kept than there is room for: the rest dropped, said. */
+        s = rs_sessions_new(2, 10, staging, keep_line, NULL);
+        CHECK_INT(rs_sessions_open(s, &other, RS_PROXY_APPEND, 100, a, &why), 201);
+        CHECK_INT(rs_sessions_open(s, &other, RS_PROXY_LOOK, 100, b, &why), 201);
+        rs_sessions_free(s, 101);
+        {
+            char *second = rs_xasprintf("restate-proxy-session 1\nclient db01\nrepository %s\n",
+                                        repo);
+
+            rs_test_write(staging, ".sessions/2123456789abcdef0123456789abcdef", second, 0600);
+            free(second);
+        }
+        s = rs_sessions_new(1, 10, staging, keep_line, NULL);
+        rs_buf_reset(&logged);
+        CHECK_INT((long long)rs_sessions_restore(s, &other, 1, 200), 1);
+        CHECK_CONTAINS(logged.data, "the proxy has no room for it");
+        rs_sessions_forget(s);
+        {
+            struct rs_buf left;
+
+            rs_buf_init(&left);
+            (void)rs_sessions_clean_staging(staging, NULL, &left);
+            rs_buf_free(&left);
+        }
+        free(rec);
+        rec = rs_xasprintf("%s/.sessions", staging);
+        rs_test_rmtree(rec);
+        free(rec);
+        free(made);
+        free(pack);
+    }
+    rs_buf_reset(&why);
 
     TEST_CASE("sessions: an append session's staging, made as it opens and gone as it ends");
     s = rs_sessions_new(4, 10, staging, keep_line, NULL);
@@ -275,13 +388,13 @@ void test_sessions(void)
         rs_test_write(deep, "index.json.gz", "x", 0600);
         rs_test_write(staging, "web01/0123456789abcdef0123456789abcdef/packs.up", "x", 0600);
         rs_buf_init(&left);
-        CHECK_INT((long long)rs_sessions_clean_staging(staging, &left), 1);
+        CHECK_INT((long long)rs_sessions_clean_staging(staging, NULL, &left), 1);
         CHECK_STR(left.data ? left.data : "", "");
         CHECK(access(deep, F_OK) != 0);
         cmd = rs_xasprintf("%s/web01/keep", staging);
         CHECK(access(cmd, F_OK) == 0);
         free(cmd);
-        CHECK_INT((long long)rs_sessions_clean_staging("/nonexistent/staging", &left), 0);
+        CHECK_INT((long long)rs_sessions_clean_staging("/nonexistent/staging", NULL, &left), 0);
         rs_buf_free(&left);
         free(deep);
     }

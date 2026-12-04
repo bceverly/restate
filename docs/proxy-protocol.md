@@ -330,8 +330,20 @@ Ending a session ends it as a run ends:
   capture that fails takes out the packs it wrote. A pack it committed that
   was there already, the same, is left: it was not this session's.
 
-The proxy removes the staging of a session it finds there from before it
-was last started, too.
+A capture is not undone by the proxy's restart, though: an upgrade, the
+storage host's reboot, or a crash. Each `append` session is kept in a
+record of its own, `STAGING/.sessions/ID`, written as it opens and added to
+as each pack is committed. The proxy stopping -- or stopped short -- leaves
+the record there, with the session's staging and its packs, and logs the
+session as `kept`. Started again, the proxy takes up each one it finds: the
+same id, for the same client, its locks taken again and its lease starting
+afresh, so the client's next request in it goes on as if nothing happened.
+restate asks a capture's uploads and commits again for half an hour when the
+proxy cannot be reached, which outlasts a restart. One whose client's grant
+no longer gives it `append` in that repository is ended instead, its packs
+taken out; one whose client does not come back expires as any idle session
+does. The proxy removes the staging of every other session it finds there
+from before it was last started.
 
 Each session that ends is one line in the proxy's log, in `key=value` form
 for a program to read:
@@ -341,8 +353,10 @@ session-end client=web01 kind=append seconds=812 bytes_in=2254857216 bytes_out=1
 ```
 
 `result` is `ok`, `ended` (ended without a commit of a snapshot, where it
-is an `append` session), `expired` or `failed`; `snapshot` is there only for
-one that committed one.
+is an `append` session), `expired`, `failed`, or `kept` (an `append`
+session left as the proxy stopped, for it to take up as it starts again,
+which it logs as `session-open ... restored=yes`); `snapshot` is there only
+for one that committed one.
 
 ## Reading
 
