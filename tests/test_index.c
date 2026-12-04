@@ -41,6 +41,12 @@ static const char *const bad_entries[][2] = {
     { ENTRY("\"/a\"", "\"file\"", "\"0644\"", ", \"sha256\": 5"), "a bad \"sha256\"" },
     { ENTRY("\"/a\"", "\"directory\"", "\"0755\"", ", \"sha256\": \"" HASH_A "\""),
       "a digest on something" },
+    { ENTRY("\"/a\"", "\"file\"", "\"0644\"",
+            ", \"sha256\": \"" HASH_A "\", \"cloud_only\": true"), "\"cloud_only\" with" },
+    { ENTRY("\"/a\"", "\"file\"", "\"0644\"", ", \"unreadable\": true, \"cloud_only\": true"),
+      "\"cloud_only\" with" },
+    { ENTRY("\"/a\"", "\"directory\"", "\"0755\"", ", \"cloud_only\": true"),
+      "a digest on something" },
     { ENTRY("\"/a\"", "\"symlink\"", "\"0777\"", ""), "a symlink without" },
     { ENTRY("\"/a\"", "\"symlink\"", "\"0777\"", ", \"target\": \"\""), "a symlink without" },
     { ENTRY("\"/a\"", "\"file\"", "\"0644\"", ", \"path_base64\": \"!!!!\""), "bad \"path\"" },
@@ -193,6 +199,39 @@ void test_index(void)
         rs_buf_reset(&err);
         CHECK(!rs_index_load(&back, "/nonexistent/ix.json", &err));
         CHECK_CONTAINS(err.data, "/nonexistent/ix.json");
+        rs_index_free(&back);
+        rs_test_rmtree(dir);
+        free(path);
+        free(dir);
+    }
+
+    TEST_CASE("index: a file only in the cloud says so, and reads back so");
+    {
+        char           *dir = rs_test_tmpdir();
+        char           *path = rs_xasprintf("%s/ix.json", dir);
+        FILE           *fp;
+        struct rs_index back;
+        struct rs_buf   json;
+
+        CHECK(parse(&ix, HEAD ENTRY("\"/Users/a/OneDrive/r.docx\"", "\"file\"", "\"0644\"",
+                                    ", \"cloud_only\": true") TAIL, &err));
+        CHECK_INT(ix.count, 1);
+        CHECK_INT(ix.count ? (int)ix.entries[0].hash_state : -1, RS_HASH_CLOUD);
+        fp = fopen(path, "w");
+        CHECK(fp != NULL);
+        if (fp)
+        {
+            CHECK(rs_index_write(&ix, fp));
+            (void)fclose(fp);
+        }
+        CHECK(rs_read_beneath(dir, "/ix.json", 1 << 20, &json));
+        CHECK_CONTAINS(json.data, "\"cloud_only\": true");
+        CHECK(strstr(json.data, "\"sha256\": \"") == NULL);
+        rs_buf_free(&json);
+        rs_index_init(&back);
+        rs_buf_reset(&err);
+        CHECK(rs_index_load(&back, path, &err));
+        CHECK_INT(back.count ? (int)back.entries[0].hash_state : -1, RS_HASH_CLOUD);
         rs_index_free(&back);
         rs_test_rmtree(dir);
         free(path);

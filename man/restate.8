@@ -3059,6 +3059,8 @@ this run's whole result or the last one's:
  "cache": null,
  "unreadable": {"count": 1, "first": [{"path": "/srv/x", "reason": "..."}]},
  "vanished": {"count": 1, "first": ["/var/lib/app/db\-journal"]},
+ "skipped_cloud_only": {"count": 0, "providers": [], "first": []},
+ "skipped_protected": {"count": 0, "first": []},
  "quiesce": [{"kind": "postgresql", "name": "16\-main",
    "paused_at": "...", "resumed_at": "...", "status": "ok", "left_out": false,
    "message": ""}],
@@ -3097,7 +3099,24 @@ it could not read: it is left out of the index and counted in
 .BR vanished ,
 the first 100 named, and leaves the run no less complete
 .RB ( \-v
-names each as it goes). Each command adds what it did:
+names each as it goes). Nor are two other kinds of path, which are none of
+the machine's to read, and leave a run no less complete. A file only in the
+cloud \- a placeholder OneDrive, iCloud Drive, Dropbox or Google Drive left in
+its folder (macOS's dataless files; Windows' recall\-on\-open and
+recall\-on\-data\-access attributes) \- is recorded but not read, since
+reading it would download it, and a folder only in the cloud is recorded and
+not entered: both are counted in
+.BR skipped_cloud_only ,
+the first 100 named, with the folders they are in, each once, as
+.BR providers .
+A restore leaves them to their provider and counts them in its
+.BR cloud_only .
+And on macOS, once restate has Full Disk Access, what the system still
+refuses it (EPERM) it refuses every program \- System Integrity Protection,
+the system's data vaults \- and a reinstall makes it again: it is counted in
+.BR skipped_protected ,
+the first 100 with why. Without Full Disk Access, such a path is unreadable,
+as it may be what Full Disk Access would let in. Each command adds what it did:
 .BR prune ,
 .BR pruned ,
 .B kept_snapshots

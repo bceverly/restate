@@ -83,7 +83,8 @@
 enum rs_hash_state {
     RS_HASH_NONE = 0,     /* not a regular file, or not hashed */
     RS_HASH_PRESENT,      /* a digest */
-    RS_HASH_UNREADABLE    /* a regular file that could not be read */
+    RS_HASH_UNREADABLE,   /* a regular file that could not be read */
+    RS_HASH_CLOUD         /* a regular file only in the cloud: not read (scan.h) */
 };
 
 /* How copying a file's content into an image went; not written to the index. */

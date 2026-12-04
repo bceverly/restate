@@ -104,6 +104,7 @@ struct rs_restore_stats {
     uint64_t refused;     /* not in the index, or not what it says */
     uint64_t failed;      /* could not be written */
     uint64_t missing;     /* the index says stored; the image does not have it */
+    uint64_t cloud_only;  /* files only in the cloud when captured: their provider's */
     uint64_t owners;      /* owners that could not be set (not root) */
     uint64_t xattrs;      /* extended attributes that could not be set */
     uint64_t flags;       /* files whose flags (chflags.h) could not be set */

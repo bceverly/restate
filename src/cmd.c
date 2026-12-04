@@ -394,6 +394,18 @@ static void scan_summary(const struct rs_options *o, const struct rs_scan_stats 
                       "before they were read, and are left out (-v names them)\n",
                       st->vanished);
     }
+    if (st->skipped_cloud_only > 0)
+    {
+        (void)fprintf(stderr, "restate: %" PRIu64 " paths are only in the cloud (OneDrive, "
+                      "iCloud Drive and the like), and are recorded but not downloaded; their "
+                      "provider puts them back (-v names them)\n", st->skipped_cloud_only);
+    }
+    if (st->skipped_protected > 0)
+    {
+        (void)fprintf(stderr, "restate: %" PRIu64 " paths macOS keeps from every program, Full "
+                      "Disk Access or not, are left out; a reinstall makes them again (-v names "
+                      "them)\n", st->skipped_protected);
+    }
     if (st->unreadable > 0)
     {
         (void)fprintf(stderr, "restate: %" PRIu64 " paths could not be read; "
@@ -1497,6 +1509,7 @@ static bool run_scan(const struct rs_options *o, const char *root, bool hash,
     {
         rs_fda_warn();
     }
+    so.eperm_protected = fda == RS_FDA_GRANTED;
     rs_pkgdb_init(&db);
     if (!o->rules_only && rs_pkgdb_load(&db, root))
     {
@@ -2559,9 +2572,10 @@ int rs_cmd_capture(const struct rs_options *o)
     }
     capture_result(o, &st, where, new_bytes, created);
     log_outcome(o, status, began, "output=%s paths=%" PRIu64 " kept=%" PRIu64 " read=%" PRIu64
-                " reused=%" PRIu64 " unreadable=%" PRIu64 " vanished=%" PRIu64,
+                " reused=%" PRIu64 " unreadable=%" PRIu64 " vanished=%" PRIu64
+                " cloud_only=%" PRIu64 " protected=%" PRIu64,
                 where ? where : o->output, st.recorded, st.stored, st.bytes_hashed, st.reused,
-                st.unreadable, st.vanished);
+                st.unreadable, st.vanished, st.skipped_cloud_only, st.skipped_protected);
     free(where);
     return status;
 }
@@ -5501,6 +5515,7 @@ static void restore_result(const struct rs_options *o, const struct rs_restore_s
     rs_jobj_u64(res, "refused", st->refused);
     rs_jobj_u64(res, "failed", st->failed);
     rs_jobj_u64(res, "missing", st->missing);
+    rs_jobj_u64(res, "cloud_only", st->cloud_only);
     rs_jobj_u64(res, "plan_count", st->planned);
     rs_jobj_u64(res, "other_arch", st->other_arch);
     rs_jobj_u64(res, "other_arch_left", st->other_arch_left);
@@ -5768,6 +5783,12 @@ static int restore_cmd(const struct rs_options *o)
         {
             (void)fprintf(stderr, "restate: left out %" PRIu64 " paths (%s)\n", st.excluded,
                           left_out);
+        }
+        if (st.cloud_only > 0)
+        {
+            (void)fprintf(stderr, "restate: %" PRIu64 " files were only in the cloud when "
+                          "captured (OneDrive, iCloud Drive and the like): their provider puts "
+                          "them back once it is signed in again\n", st.cloud_only);
         }
         if (st.owners > 0)
         {

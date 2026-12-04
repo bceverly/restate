@@ -2131,6 +2131,8 @@ into `FILE` when the run ends, replaced whole:
   "repository_bytes": 178241380352, "cache": null,
   "unreadable": {"count": 0, "first": []},
   "vanished": {"count": 1, "first": ["/var/lib/app/db-journal"]},
+  "skipped_cloud_only": {"count": 0, "providers": [], "first": []},
+  "skipped_protected": {"count": 0, "first": []},
   "quiesce": [{"kind": "postgresql", "name": "18-main", "paused_at": "2026-10-20T03:12:40Z",
                "resumed_at": "2026-10-20T03:13:02Z", "status": "ok", "left_out": false,
                "message": ""}],
@@ -2144,7 +2146,17 @@ walk could not read with why. A path the walk listed and found removed before
 it read it -- a database's rollback journal, a lock, a temporary file -- is
 left out of the index and counted in `vanished` instead: nothing that was
 there when it was read is missing, so it leaves a capture no less complete
-(exit 0, not 3), as tar and rsync treat a file that vanished. Prune, repack, protect, check, restore (its plan, in a dry run,
+(exit 0, not 3), as tar and rsync treat a file that vanished. Two other
+kinds of path leave a capture no less complete. A file only in the cloud --
+a OneDrive, iCloud Drive, Dropbox or Google Drive placeholder (macOS's
+dataless files, Windows' recall attributes) -- is recorded but not read,
+since reading it would download it, and a folder only in the cloud is
+recorded and not entered: both go in `skipped_cloud_only`, with the folders
+they are in as `providers`, and a restore leaves them to their provider
+(`restore.cloud_only`). On macOS with Full Disk Access, a path the system
+still refuses (EPERM: System Integrity Protection, its data vaults) is one
+it refuses every program, and goes in `skipped_protected`; without Full Disk
+Access it stays unreadable. Prune, repack, protect, check, restore (its plan, in a dry run,
 and `"content_read": false` for a `--plan`), copy, du, estimate and diff add
 what they did. `diff`, `verify` and `status` give the first 1000 of each kind
 of change -- added, deleted, modified -- in `diff.changes`, with

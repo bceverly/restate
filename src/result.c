@@ -36,6 +36,11 @@ static struct rs_jval unreadable;    /* the first RS_RESULT_UNREADABLE */
 static uint64_t       nunreadable;
 static struct rs_jval vanished;      /* the first RS_RESULT_VANISHED */
 static uint64_t       nvanished;
+static struct rs_jval cloud;         /* the first RS_RESULT_CLOUD_ONLY */
+static struct rs_jval providers;     /* the first RS_RESULT_PROVIDERS, each once */
+static uint64_t       ncloud;
+static struct rs_jval protected_;    /* the first RS_RESULT_PROTECTED */
+static uint64_t       nprotected;
 static struct rs_jval quiesce;
 static uint64_t       quiesce_failed;
 
@@ -72,12 +77,18 @@ void rs_result_end(void)
     rs_jval_free(&errors);
     rs_jval_free(&unreadable);
     rs_jval_free(&vanished);
+    rs_jval_free(&cloud);
+    rs_jval_free(&providers);
+    rs_jval_free(&protected_);
     rs_jval_free(&quiesce);
     memset(&root, 0, sizeof(root));
     memset(&warnings, 0, sizeof(warnings));
     memset(&errors, 0, sizeof(errors));
     memset(&unreadable, 0, sizeof(unreadable));
     memset(&vanished, 0, sizeof(vanished));
+    memset(&cloud, 0, sizeof(cloud));
+    memset(&providers, 0, sizeof(providers));
+    memset(&protected_, 0, sizeof(protected_));
     memset(&quiesce, 0, sizeof(quiesce));
     free(command);
     command = NULL;
@@ -85,6 +96,8 @@ void rs_result_end(void)
     nerrors = 0;
     nunreadable = 0;
     nvanished = 0;
+    ncloud = 0;
+    nprotected = 0;
     quiesce_failed = 0;
     collecting = false;
     if (rs_warn_hook == collect_warning)
@@ -108,6 +121,9 @@ void rs_result_begin(const char *cmd)
     rs_jval_set_array(&errors);
     rs_jval_set_array(&unreadable);
     rs_jval_set_array(&vanished);
+    rs_jval_set_array(&cloud);
+    rs_jval_set_array(&providers);
+    rs_jval_set_array(&protected_);
     rs_jval_set_array(&quiesce);
     rs_warn_hook = collect_warning;
     rs_error_hook = collect_error;
@@ -155,6 +171,57 @@ void rs_result_vanished(const char *path)
         free(p);
     }
     nvanished++;
+}
+
+void rs_result_cloud_only(const char *path, const char *provider)
+{
+    char  *p;
+    size_t i;
+
+    if (!collecting)
+    {
+        return;
+    }
+    if (ncloud < RS_RESULT_CLOUD_ONLY)
+    {
+        p = rs_utf8_lossy(path, strlen(path));
+        rs_jval_set_string(rs_jarr_add(&cloud), p);
+        free(p);
+    }
+    ncloud++;
+    p = rs_utf8_lossy(provider, strlen(provider));
+    for (i = 0; i < providers.n; i++)
+    {
+        if (strcmp(providers.items[i].s, p) == 0)
+        {
+            free(p);
+            return;
+        }
+    }
+    if (providers.n < RS_RESULT_PROVIDERS)
+    {
+        rs_jval_set_string(rs_jarr_add(&providers), p);
+    }
+    free(p);
+}
+
+void rs_result_protected(const char *path, const char *reason)
+{
+    if (!collecting)
+    {
+        return;
+    }
+    if (nprotected < RS_RESULT_PROTECTED)
+    {
+        struct rs_jval *e = rs_jarr_add(&protected_);
+        char           *p = rs_utf8_lossy(path, strlen(path));
+
+        rs_jval_set_object(e);
+        rs_jobj_str(e, "path", p);
+        rs_jobj_str(e, "reason", reason);
+        free(p);
+    }
+    nprotected++;
 }
 
 uint64_t rs_result_unreadable_count(void)
@@ -315,6 +382,18 @@ bool rs_result_write(int status, const char *path, const char *group)
     v = rs_jobj_add(v, "first");
     *v = vanished;
     memset(&vanished, 0, sizeof(vanished));
+    v = rs_jobj_add(&out, "skipped_cloud_only");
+    rs_jval_set_object(v);
+    rs_jobj_u64(v, "count", ncloud);
+    *rs_jobj_add(v, "providers") = providers;
+    memset(&providers, 0, sizeof(providers));
+    *rs_jobj_add(v, "first") = cloud;
+    memset(&cloud, 0, sizeof(cloud));
+    v = rs_jobj_add(&out, "skipped_protected");
+    rs_jval_set_object(v);
+    rs_jobj_u64(v, "count", nprotected);
+    *rs_jobj_add(v, "first") = protected_;
+    memset(&protected_, 0, sizeof(protected_));
     v = rs_jobj_add(&out, "quiesce");
     *v = quiesce;
     memset(&quiesce, 0, sizeof(quiesce));

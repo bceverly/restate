@@ -443,6 +443,13 @@ static void entry_json(struct rs_buf *b, const struct rs_entry *e)
         put_key(b, "unreadable", &first);
         rs_buf_addstr(b, "true");
     }
+    /* A restate before this one reads past it, and takes the file for one
+     * with no content: not put back, which is what a restore of it is. */
+    if (e->hash_state == RS_HASH_CLOUD)
+    {
+        put_key(b, "cloud_only", &first);
+        rs_buf_addstr(b, "true");
+    }
     if (e->type == 'l' && e->target)
     {
         put_bytes(b, "target", e->target, &first);
@@ -893,6 +900,16 @@ static bool entry_from_json(const struct rs_jval *obj, struct rs_entry *e, const
     if (v && v->type == RS_JBOOL && v->b)
     {
         e->hash_state = RS_HASH_UNREADABLE;
+    }
+    v = rs_jobject_get(obj, "cloud_only");
+    if (v && v->type == RS_JBOOL && v->b)
+    {
+        if (e->hash_state != RS_HASH_NONE)
+        {
+            *why = "\"cloud_only\" with a digest or \"unreadable\"";
+            return false;
+        }
+        e->hash_state = RS_HASH_CLOUD;
     }
     if (e->hash_state != RS_HASH_NONE && e->type != 'f')
     {

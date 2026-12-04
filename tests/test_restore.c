@@ -669,6 +669,11 @@ void test_restore(void)
         {
             e->uid = 0;
         }
+        /* Only in the cloud when it was captured: its provider's to put
+         * back, neither refused nor missing. */
+        e = add(&ix, "/home/u/remote.docx", 'f');
+        e->hash_state = RS_HASH_CLOUD;
+        e->size = 27;
         /* A device node, which only root can make. */
         e = add(&ix, "/home/u/dev", 'c');
         e->rdev = 0x0103;
@@ -680,6 +685,8 @@ void test_restore(void)
                              "not put back");
         CHECK_INT(r.st.missing, 1);
         CHECK_CONTAINS(errs, "/home/u/ghost: the index says the image holds it, and it does not");
+        CHECK_INT(r.st.cloud_only, 1);
+        CHECK(strstr(errs, "remote.docx") == NULL);
         if (geteuid() != 0)
         {
             CHECK(r.st.owners >= 1);

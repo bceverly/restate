@@ -16,6 +16,9 @@
  *    ... what the command did ...,
  *    "unreadable": {"count": 2, "first": [{"path": ..., "reason": ...}]},
  *    "vanished": {"count": 1, "first": ["/var/lib/app/db-journal"]},
+ *    "skipped_cloud_only": {"count": 3, "providers": [".../CloudStorage/OneDrive-Home"],
+ *                           "first": [".../CloudStorage/OneDrive-Home/a.docx"]},
+ *    "skipped_protected": {"count": 1, "first": [{"path": ..., "reason": ...}]},
  *    "quiesce": [{"kind": "postgresql", "name": "16-main", "paused_at": ...,
  *                 "resumed_at": ..., "status": "ok", "message": ""}],
  *    "warnings": ["..."], "warnings_count": 7,
@@ -31,7 +34,12 @@
  * so that a run that failed says why there as well as on standard error; as
  * are the paths a walk could not read, the first RS_RESULT_UNREADABLE with
  * why, and those it listed that were removed before it read them -- which
- * leave a run no less complete -- the first RS_RESULT_VANISHED.
+ * leave a run no less complete -- the first RS_RESULT_VANISHED. Two more
+ * kinds of path leave it no less complete, being none of the machine's to
+ * read: files only in the cloud, which a walk does not download (scan.h),
+ * the first RS_RESULT_CLOUD_ONLY, with the folders they are in, each once,
+ * the first RS_RESULT_PROVIDERS; and what macOS keeps from every program,
+ * Full Disk Access or not, the first RS_RESULT_PROTECTED with why.
  *
  * The file is its owner's alone, as everything restate writes is, unless a
  * group is given (--report-group): then it is that group's to read too.
@@ -50,6 +58,9 @@
 #define RS_RESULT_ERRORS     50
 #define RS_RESULT_UNREADABLE 100
 #define RS_RESULT_VANISHED   100
+#define RS_RESULT_CLOUD_ONLY 100
+#define RS_RESULT_PROVIDERS  20
+#define RS_RESULT_PROTECTED  100
 
 /* Starts collecting for `command`; the clock starts now. */
 void rs_result_begin(const char *command);
@@ -60,6 +71,10 @@ struct rs_jval *rs_result(void);
 void rs_result_unreadable(const char *path, const char *reason);
 /* A path a walk listed that was removed before it was read. */
 void rs_result_vanished(const char *path);
+/* A path only in the cloud, not read, and the folder its provider keeps. */
+void rs_result_cloud_only(const char *path, const char *provider);
+/* A path macOS keeps from every program, Full Disk Access or not, and why. */
+void rs_result_protected(const char *path, const char *reason);
 /* A hook that paused something, and how it went: the times are the
  * clock's, and `resumed` 0 if it never was; `left_out` if its paths were not
  * copied, as its pause asked, its dump being the copy (hooks.h). */

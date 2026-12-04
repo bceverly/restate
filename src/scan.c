@@ -11,6 +11,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <sys/resource.h>
+#endif
 
 #include "acl.h"
 #include "blake2b.h"
@@ -46,6 +49,44 @@
 #ifndef O_NOATIME
 #define O_NOATIME 0
 #endif
+
+/* What says a file's content is only in the cloud (scan.h): macOS's
+ * SF_DATALESS; Windows' FILE_ATTRIBUTE_RECALL_ON_OPEN and
+ * FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, which st_flags holds there
+ * (src/win/compat.h). Nothing elsewhere. */
+#if defined(_WIN32)
+#define RS_CLOUD_ONLY_FLAGS 0x00440000UL
+#elif defined(__APPLE__)
+#ifndef SF_DATALESS
+#define SF_DATALESS 0x40000000UL
+#endif
+#define RS_CLOUD_ONLY_FLAGS ((unsigned long)SF_DATALESS)
+#else
+#define RS_CLOUD_ONLY_FLAGS 0UL
+#endif
+
+static char *pretend_cloud;
+
+void rs_scan_pretend_cloud(const char *name)
+{
+    free(pretend_cloud);
+    pretend_cloud = name ? rs_xstrdup(name) : NULL;
+}
+
+/* Whether `name`, which `st` describes, is only in the cloud. */
+static bool cloud_only_stat(const struct stat *st, const char *name)
+{
+    if (pretend_cloud && strcmp(name, pretend_cloud) == 0)
+    {
+        return true;
+    }
+#if defined(_WIN32) || defined(__APPLE__)
+    return ((unsigned long)st->st_flags & RS_CLOUD_ONLY_FLAGS) != 0;
+#else
+    (void)st;
+    return false;
+#endif
+}
 
 struct walk {
     const struct rs_scan_opts *opts;
@@ -291,6 +332,15 @@ static void unreadable(struct walk *w, const char *path, int err)
         verbose_skip(w, path, "removed while the capture ran");
         return;
     }
+    if (err == EPERM && w->opts->eperm_protected)
+    {
+        /* With Full Disk Access, what macOS still refuses it refuses every
+         * program: no capture can have it, and a reinstall makes it again. */
+        w->stats->skipped_protected++;
+        rs_result_protected(path, strerror(err));
+        verbose_skip(w, path, "kept by macOS from every program");
+        return;
+    }
     w->stats->unreadable++;
     if (err == EPERM)
     {
@@ -390,6 +440,71 @@ static void verbose_skip(const struct walk *w, const char *path, const char *why
         rs_warn("skipped %s (%s)", shown.data, why);
         rs_buf_free(&shown);
     }
+}
+
+/*
+ * The folder a path only in the cloud is kept in, for the result: the
+ * provider's own under ~/Library/CloudStorage or ~/Library/Mobile Documents
+ * (macOS's File Provider and iCloud Drive), else the folder in a home
+ * directory it is in (C:/Users/NAME/OneDrive), else its parent. The
+ * caller's to free.
+ */
+char *rs_scan_cloud_provider(const char *path)
+{
+    static const char *const under[] = { "/Library/CloudStorage/",
+                                         "/Library/Mobile Documents/" };
+    const char              *end = NULL;
+    const char              *p;
+    size_t                   i;
+
+    for (i = 0; i < sizeof(under) / sizeof(under[0]) && !end; i++)
+    {
+        p = strstr(path, under[i]);
+        if (p)
+        {
+            p += strlen(under[i]);
+            end = p + strcspn(p, "/");
+        }
+    }
+    p = end ? NULL : strstr(path, "/Users/");
+    if (p)
+    {
+        p += strlen("/Users/");
+        p += strcspn(p, "/");
+        if (*p == '/' && p[1] != '\0')
+        {
+            p++;
+            end = p + strcspn(p, "/");
+            /* The file itself, straight in the home directory: none. */
+            end = *end == '/' ? end : NULL;
+        }
+    }
+    if (!end)
+    {
+        end = strrchr(path, '/');
+        if (end == path)
+        {
+            end++;
+        }
+    }
+    return rs_xstrndup(path, end ? (size_t)(end - path) : strlen(path));
+}
+
+/* A file or directory only in the cloud: recorded, not read or entered. */
+static void cloud_only(struct walk *w, const char *path)
+{
+    char *provider;
+
+    /* A counting pass says nothing: the walk after it will, once. */
+    if (w->opts->count_only)
+    {
+        return;
+    }
+    w->stats->skipped_cloud_only++;
+    provider = rs_scan_cloud_provider(path);
+    rs_result_cloud_only(path, provider);
+    free(provider);
+    verbose_skip(w, path, "only in the cloud");
 }
 
 static char *read_link_at(int dirfd, const char *name)
@@ -1152,7 +1267,7 @@ static void visit_at(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
             /* Read to compare with its package, though not hashed or kept. */
             kept = n > 0 && with_digest(f, n) != NULL;
         }
-        if (type == 'f' && (w->opts->hash || kept))
+        if (type == 'f' && (w->opts->hash || kept) && !cloud_only_stat(&st, name))
         {
             const struct rs_entry *was = unchanged(w, tree_path, &st);
 
@@ -1169,7 +1284,9 @@ static void visit_at(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
     {
         fill_entry(&e, dirfd, name, &st, type, cls);
         e.path = rs_xstrdup(tree_path);
-        if (type == 'f' || type == 'd')
+        /* Not opened when only in the cloud: Windows downloads a file
+         * marked recall-on-open for the opening. */
+        if ((type == 'f' || type == 'd') && !cloud_only_stat(&st, name))
         {
             read_xattrs(dirfd, name, &st, &e);
         }
@@ -1197,6 +1314,14 @@ static void visit_at(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
                 w->failed = true;
                 rs_entry_free(&e);
                 return;
+            }
+            if (!checked && cloud_only_stat(&st, name))
+            {
+                /* Unless the last capture had it and the store holds it
+                 * (reuse), there is nothing here to keep but what it is. */
+                cloud_only(w, tree_path);
+                e.hash_state = RS_HASH_CLOUD;
+                checked = true;
             }
             checked = checked ||
                       (package_checked(w, type, cls) && check_package(w, dirfd, name, &st, &e));
@@ -1233,6 +1358,12 @@ static void visit_at(struct walk *w, int dirfd, /* NOLINT(misc-no-recursion) */
     if (depth >= w->max_depth)
     {
         unreadable(w, tree_path, ELOOP);
+        return;
+    }
+    if (cloud_only_stat(&st, name))
+    {
+        /* Listing it would download what is in it. */
+        cloud_only(w, tree_path);
         return;
     }
     if (remote_at(w, tree_path))
@@ -1564,6 +1695,12 @@ static bool scan(const struct rs_scan_opts *opts, const char *const *kept,
     bool                         ok;
 
     memset(stats, 0, sizeof(*stats));
+#if defined(__APPLE__) && defined(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES)
+    /* Nothing the walk touches is downloaded: a file evicted to the cloud
+     * after its stat says so when it is read, instead of fetching it. */
+    (void)setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS,
+                         IOPOL_MATERIALIZE_DATALESS_FILES_OFF);
+#endif
     root = source_of(opts, "/");
     if (root)
     {

@@ -14,6 +14,17 @@
  *
  * Files are opened with O_NOATIME where the system has it, so reading a file
  * to hash or store it does not change the access time the index records.
+ *
+ * A file whose content is only in the cloud -- a placeholder that OneDrive,
+ * iCloud Drive, Dropbox or Google Drive left in its folder (macOS's
+ * SF_DATALESS; Windows' recall-on-open and recall-on-data-access
+ * attributes) -- is recorded, its metadata and all, but not read: reading
+ * it would download it, which run as a service may fill the disk, or be
+ * refused (EDEADLK) and make the capture incomplete for nothing. It is
+ * marked "cloud only" in the index and counted in skipped_cloud_only; a
+ * restore leaves it to its provider. A directory only in the cloud is
+ * recorded and not entered. On macOS the walk also tells the system not to
+ * download anything it touches, should a file be evicted while it is read.
  */
 #ifndef RESTATE_SCAN_H
 #define RESTATE_SCAN_H
@@ -139,6 +150,12 @@ struct rs_scan_opts {
      * so the rules' "baseline" comes to mean "where only packages put
      * files", and a scan no longer takes that on trust. */
     const struct rs_pkgdb *pkgdb;
+    /* macOS has given restate Full Disk Access (fda.h): what still says
+     * EPERM is kept from every program -- System Integrity Protection, the
+     * system's data vaults -- and is counted in skipped_protected, not as
+     * unreadable. Without it, EPERM may be what Full Disk Access would let
+     * in, and stays unreadable. */
+    bool                   eperm_protected;
     /*
      * Paths the walk leaves to the end, in groups: everything else first,
      * then for each group in turn around(around_ctx, i, true), the group's
@@ -178,6 +195,8 @@ struct rs_scan_stats {
     uint64_t skipped_mounts;
     uint64_t skipped_remote;  /* network filesystems and automounts (opts->remote) */
     uint64_t skipped_repositories; /* restate repositories (opts->walk_repositories) */
+    uint64_t skipped_cloud_only; /* files and directories only in the cloud: not read */
+    uint64_t skipped_protected;  /* EPERM with Full Disk Access (opts->eperm_protected) */
     uint64_t unreadable;
     uint64_t refused;         /* of those, EPERM: kept by the system, not by a mode (fda.h) */
     uint64_t vanished;        /* listed, then removed before they were read: left out */
@@ -192,6 +211,16 @@ struct rs_scan_stats {
     uint64_t paused;          /* capture --quiesce: things paused by their hooks */
     uint64_t pause_failed;    /* of those, not paused or not resumed */
 };
+
+/* The folder a path only in the cloud is kept in, as the result names it:
+ * the provider's own under ~/Library/CloudStorage or ~/Library/Mobile
+ * Documents, else the folder of a home directory it is in, else its parent.
+ * The caller's to free. */
+char *rs_scan_cloud_provider(const char *path);
+
+/* For the tests: a file or directory called `name` is taken to be only in
+ * the cloud, as well as what the system says is. NULL for none again. */
+void rs_scan_pretend_cloud(const char *name);
 
 /*
  * Returns true if the walk completed -- possibly with unreadable paths, which

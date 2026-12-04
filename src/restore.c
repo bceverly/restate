@@ -1555,6 +1555,10 @@ bool rs_restore(const char *path, const struct rs_index *ix, const struct rs_res
             if ((e->type == 'c' || e->type == 'b') && !excluded(&c, e))
             {
                 restore_special(&c, e);
+            } else if (e->type == 'f' && e->hash_state == RS_HASH_CLOUD && !excluded(&c, e))
+            {
+                /* Only in the cloud when captured: no content, kept nowhere. */
+                c.st->cloud_only++;
             } else if (!c.seen[i] && is_known(&c, e))
             {
                 /* Left out of a snapshot's stream: read whole already. */

@@ -13,7 +13,9 @@
 #endif
 #include <unistd.h>
 
+#include "json.h"
 #include "mounts.h"
+#include "restate.h"
 #include "result.h"
 #include "scan.h"
 #include "test.h"
@@ -410,6 +412,223 @@ static void test_mounts(const char *dir)
     free(path);
 }
 
+/* A store that counts each file it is handed open, and says each named
+ * "secret" was refused it as macOS refuses what it keeps from everyone. */
+struct opened {
+    unsigned files;
+    unsigned cloud; /* of those, ones only in the cloud: never */
+};
+
+static bool opened_store(void *ctx, struct rs_entry *e, int fd, const struct stat *st,
+                         struct rs_buf *err)
+{
+    struct opened *o = ctx;
+
+    (void)st;
+    (void)err;
+    if (e->type != 'f' || fd < 0)
+    {
+        return true;
+    }
+    o->files++;
+    o->cloud += strstr(e->path, "remote") != NULL;
+    e->hash_state = RS_HASH_PRESENT;
+    e->copy = RS_COPY_OK;
+    if (strstr(e->path, "secret"))
+    {
+        e->hash_state = RS_HASH_UNREADABLE;
+        e->copy = RS_COPY_READ_ERROR;
+        e->copy_errno = EPERM;
+    }
+    return true;
+}
+
+/* The result as it would be written, read back. */
+static bool result_back(const char *dir, struct rs_jval *v)
+{
+    char                 *path = rs_xasprintf("%s/result.json", dir);
+    char                 *text;
+    struct rs_json_parser jp;
+    struct rs_buf         err;
+    bool                  ok;
+
+    memset(v, 0, sizeof(*v));
+    ok = rs_result_write(RESTATE_EXIT_OK, path, NULL);
+    text = ok ? rs_test_slurp(path) : NULL;
+    rs_buf_init(&err);
+    if (text)
+    {
+        rs_json_init(&jp, text, strlen(text), &err);
+        ok = rs_json_value(&jp, v) && rs_json_at_end(&jp) && v->type == RS_JOBJECT;
+    }
+    rs_buf_free(&err);
+    (void)unlink(path);
+    free(path);
+    ok = ok && text != NULL;
+    free(text);
+    return ok;
+}
+
+static void test_cloud_and_protected(void)
+{
+    char                  *root = rs_test_tmpdir();
+    char                  *drive = rs_xasprintf("%s/Users/a/Library/CloudStorage/OneDrive-Home",
+                                                root);
+    struct rs_rules        rules;
+    struct rs_scan_opts    o;
+    struct rs_scan_stats   st;
+    struct rs_index        m;
+    struct rs_buf          err;
+    struct opened          seen;
+    struct rs_jval         v;
+    const struct rs_entry *e;
+    char                  *p;
+
+    TEST_CASE("scan: the folder a file only in the cloud is kept in");
+    p = rs_scan_cloud_provider("/Users/a/Library/CloudStorage/OneDrive-Home/x/r.docx");
+    CHECK_STR(p, "/Users/a/Library/CloudStorage/OneDrive-Home");
+    free(p);
+    p = rs_scan_cloud_provider("/Users/a/Library/Mobile Documents/com~apple~CloudDocs/n.txt");
+    CHECK_STR(p, "/Users/a/Library/Mobile Documents/com~apple~CloudDocs");
+    free(p);
+    p = rs_scan_cloud_provider("/C/Users/a/OneDrive - Home/Docs/r.docx");
+    CHECK_STR(p, "/C/Users/a/OneDrive - Home");
+    free(p);
+    p = rs_scan_cloud_provider("/Users/a/r.docx");
+    CHECK_STR(p, "/Users/a");
+    free(p);
+    p = rs_scan_cloud_provider("/srv/sync/r.docx");
+    CHECK_STR(p, "/srv/sync");
+    free(p);
+    p = rs_scan_cloud_provider("/r.docx");
+    CHECK_STR(p, "/");
+    free(p);
+
+    rs_rules_init(&rules);
+    rs_buf_init(&err);
+    {
+        static const char *const parts[] = { "Users", "Users/a", "Users/a/Library",
+                                              "Users/a/Library/CloudStorage",
+                                              "Users/a/Library/CloudStorage/OneDrive-Home" };
+        size_t                   i;
+
+        for (i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
+        {
+            p = rs_xasprintf("%s/%s", root, parts[i]);
+            CHECK(mkdir(p, 0755) == 0);
+            free(p);
+        }
+    }
+    p = rs_xasprintf("%s/Folder", drive);
+    CHECK(mkdir(p, 0755) == 0);
+    free(p);
+    rs_test_write(drive, "local.txt", "here\n", 0644);
+    rs_test_write(drive, "remote.docx", "only a placeholder's worth\n", 0644);
+    rs_test_write(drive, "Folder/inner.txt", "in a folder\n", 0644);
+    rs_test_write(root, "secret", "macOS's own\n", 0644);
+    memset(&o, 0, sizeof(o));
+    o.root = root;
+    o.rules = &rules;
+    o.hash = true;
+    o.store = opened_store;
+    o.store_ctx = &seen;
+    o.store_baseline = true;
+
+    TEST_CASE("scan: a file only in the cloud is recorded, not read, and not unreadable");
+    rs_scan_pretend_cloud("remote.docx");
+    memset(&seen, 0, sizeof(seen));
+    rs_index_init(&m);
+    rs_result_begin("capture");
+    CHECK(rs_scan(&o, &m, &st, &err));
+    CHECK_INT(seen.cloud, 0);
+    CHECK(seen.files >= 3);
+    CHECK_INT(st.skipped_cloud_only, 1);
+    CHECK_INT(st.unreadable, 1);   /* the secret: no Full Disk Access said */
+    CHECK_INT(st.refused, 1);
+    CHECK_INT(st.skipped_protected, 0);
+    e = rs_index_find(&m, "/Users/a/Library/CloudStorage/OneDrive-Home/remote.docx");
+    CHECK(e != NULL);
+    CHECK_INT(e ? (int)e->hash_state : -1, RS_HASH_CLOUD);
+    CHECK_INT(e ? e->size : 0, 27);
+    CHECK(rs_result_unreadable_count() == 1);
+    CHECK(result_back(root, &v));
+    {
+        const struct rs_jval *c = rs_jobject_get(&v, "skipped_cloud_only");
+        const struct rs_jval *pv = c ? rs_jobject_get(c, "providers") : NULL;
+        const struct rs_jval *first = c ? rs_jobject_get(c, "first") : NULL;
+        uint64_t              n = 0;
+
+        CHECK(rs_jval_u64(c ? rs_jobject_get(c, "count") : NULL, &n) && n == 1);
+        CHECK(pv && pv->n == 1);
+        CHECK_STR(pv && pv->n ? pv->items[0].s : NULL,
+                  "/Users/a/Library/CloudStorage/OneDrive-Home");
+        CHECK_STR(first && first->n ? first->items[0].s : NULL,
+                  "/Users/a/Library/CloudStorage/OneDrive-Home/remote.docx");
+    }
+    rs_jval_free(&v);
+    rs_result_end();
+    rs_index_free(&m);
+
+    TEST_CASE("scan: a counting pass leaves out what only the cloud has");
+    {
+        struct rs_scan_opts  c = o;
+        struct rs_scan_stats all;
+
+        c.count_only = true;
+        rs_scan_pretend_cloud(NULL);
+        rs_index_init(&m);
+        CHECK(rs_scan(&c, &m, &all, &err));
+        rs_index_free(&m);
+        rs_scan_pretend_cloud("remote.docx");
+        rs_index_init(&m);
+        CHECK(rs_scan(&c, &m, &st, &err));
+        rs_index_free(&m);
+        CHECK_INT(all.bytes_hashed - st.bytes_hashed, 27);
+        CHECK_INT(st.skipped_cloud_only, 0);   /* the walk after it says, once */
+    }
+
+    TEST_CASE("scan: a folder only in the cloud is recorded and not entered");
+    rs_scan_pretend_cloud("Folder");
+    rs_index_init(&m);
+    CHECK(rs_scan(&o, &m, &st, &err));
+    CHECK_INT(st.skipped_cloud_only, 1);
+    e = rs_index_find(&m, "/Users/a/Library/CloudStorage/OneDrive-Home/Folder");
+    CHECK(e != NULL && e->type == 'd');
+    CHECK(rs_index_find(&m, "/Users/a/Library/CloudStorage/OneDrive-Home/Folder/inner.txt") ==
+          NULL);
+    rs_index_free(&m);
+    rs_scan_pretend_cloud(NULL);
+
+    TEST_CASE("scan: with Full Disk Access, what macOS still refuses is protected, not unreadable");
+    o.eperm_protected = true;
+    rs_index_init(&m);
+    rs_result_begin("capture");
+    CHECK(rs_scan(&o, &m, &st, &err));
+    CHECK_INT(st.unreadable, 0);
+    CHECK_INT(st.refused, 0);
+    CHECK_INT(st.skipped_protected, 1);
+    CHECK_INT(rs_result_unreadable_count(), 0);
+    CHECK(result_back(root, &v));
+    {
+        const struct rs_jval *g = rs_jobject_get(&v, "skipped_protected");
+        const struct rs_jval *first = g ? rs_jobject_get(g, "first") : NULL;
+        uint64_t              n = 0;
+
+        CHECK(rs_jval_u64(g ? rs_jobject_get(g, "count") : NULL, &n) && n == 1);
+        CHECK_STR(first && first->n ? rs_jobject_str(&first->items[0], "path") : NULL,
+                  "/secret");
+    }
+    rs_jval_free(&v);
+    rs_result_end();
+    rs_index_free(&m);
+
+    rs_buf_free(&err);
+    rs_rules_free(&rules);
+    rs_test_rmtree(root);
+    free(drive);
+    free(root);
+}
+
 void test_scan(void)
 {
     char                  *root = rs_test_tmpdir();
@@ -422,6 +641,7 @@ void test_scan(void)
 
     test_mounts(root);
     test_vanished();
+    test_cloud_and_protected();
     build_tree(root);
     rs_buf_init(&err);
     memset(&o, 0, sizeof(o));
