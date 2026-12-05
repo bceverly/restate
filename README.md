@@ -2602,6 +2602,10 @@ Privacy & Security, Full Disk Access: to the app you run it from (Terminal,
 iTerm) or, where launchd runs it, to `restate` itself. A capture of the Mac
 it runs on checks first, warns if it hasn't been given it, and says how many
 paths macOS refused; the capture is incomplete (exit 3) until it has.
+`restate` is signed ad hoc, so each upgrade is, to macOS, a different
+program: after installing a new version, remove `restate` from Full Disk
+Access with the minus button and add it again, or its access is quietly
+lost.
 
 On Windows 10 and 11, x64 or Arm64, from the Windows Installer package
 attached to each release for each processor -- built for it, then

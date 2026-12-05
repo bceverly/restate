@@ -65,10 +65,14 @@ for p in restate restate-proxy; do
     other="$(otool -arch "$a" -L "$PREFIX/sbin/$p" | tail -n +2 |
       grep -v -E '^[[:space:]]+/(usr/lib|System/Library)/' || true)"
     [ -z "$other" ] || die "$p ($a) loads a library macOS does not have: $other"
+    # Signed, each half: a half without a signature never gets Full Disk
+    # Access (scripts/build-macos-pkg.sh).
+    codesign --verify --strict --arch "$a" "$PREFIX/sbin/$p" 2> /dev/null ||
+      die "$p ($a) is not signed: Full Disk Access could never be given to it"
   done
 done
 held="${WANT_ARCHS:-$(uname -m)}"
-ok "each holds $held and loads only macOS's libraries"
+ok "each holds $held, signed, and loads only macOS's libraries"
 
 HOOKS="$PREFIX/libexec/restate/hooks"
 bad="$(find "$PREFIX/sbin/restate" "$PREFIX/sbin/restate-proxy" "$HOOKS" \

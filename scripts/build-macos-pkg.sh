@@ -27,7 +27,12 @@
 # links nothing beyond the system's C library.
 #
 # The package is not signed: an Apple Developer ID would be one more secret
-# for the release to keep. `sudo installer -pkg FILE -target /` installs it
+# for the release to keep. The programs in it are, ad hoc, each half of each
+# universal binary: lipo keeps only the arm64 half's linker signature and
+# the x86_64 half has none, and a program not signed whole can never be
+# given Full Disk Access -- macOS records a cdhash for it that matches
+# neither half. An ad-hoc signature is new with every build, so an upgrade
+# needs its Full Disk Access entry removed and added again. `sudo installer -pkg FILE -target /` installs it
 # all the same; the release's checksums and its signed build-provenance
 # attestation vouch for it. Everything in it is root's, which is what lets
 # restate, run as root, run its own hooks. /usr/local/libexec/restate/uninstall
@@ -100,6 +105,9 @@ package() {
     # shellcheck disable=SC2086  # the paths have no spaces: mktemp's and ours
     lipo -create $slices -output "$root$PREFIX/sbin/$prog"
     chmod 0755 "$root$PREFIX/sbin/$prog"
+    # Each half signed, ad hoc, so Full Disk Access can be given to it.
+    codesign --force --sign - --identifier "$ID.$prog" "$root$PREFIX/sbin/$prog" ||
+      die "codesign failed on $prog"
     archs="$(lipo -archs "$root$PREFIX/sbin/$prog")"
   done
   case "$archs" in

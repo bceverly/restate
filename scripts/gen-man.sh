@@ -3507,6 +3507,10 @@ itself. Without it,
 .B capture \-\-from\-snapshot
 is refused before any snapshot is taken: macOS mounts one only for a program
 that has it.
+.B restate
+is signed ad hoc, so each new version is, to macOS, a different program:
+after an upgrade, remove it from Full Disk Access and add it again, or its
+access is lost.
 .PP
 An image or index is input when it is read back. The JSON and tar parsers
 are strict, bounded and fuzzed, and they reject any path that is not clean
