@@ -1,0 +1,370 @@
+Package: restate-proxy
+Architecture: amd64
+Version: 4.1.0.3~bookworm1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1156
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0), adduser
+Suggests: restate
+Filename: pool/bookworm/restate-proxy_4.1.0.3~bookworm1_amd64.deb
+Size: 464604
+MD5sum: 5ec0969b7ad6defe34a25ea176aff5b1
+SHA1: fe92c572e75ddbb178db6db7334bac4b49c377da
+SHA256: 336e50a188205255427fdfef2919b1672f55eb9e8ff30584e882aee92a0a07e2
+SHA512: 5bd3c4a44f6c3e5b1828bafb37396129075863b2c12afa9c7aef5e1c150636a53242d03b59162a2878b8e8291abe46b79ceb199dac69dafaaedd2818262bfb11
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 4.1.0.4~bookworm1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1156
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0), adduser
+Suggests: restate
+Filename: pool/bookworm/restate-proxy_4.1.0.4~bookworm1_amd64.deb
+Size: 464564
+MD5sum: 113fac2425c2cebac64dffedcf651a6f
+SHA1: c5b0f6b2e6dc586672bd91b5f44fa817ce35f3ab
+SHA256: 4b369892b81bd26fd67b5b158c0a90a094b5df803ec2c67890b8d6ed5e7eac9c
+SHA512: 377c5f660375c365aa6c981462d0451502f821f1ddc6d0dee0a865f1b57fb7e63a863148762a752db7299b51147c24143a30c2e614b15000c4965cc086b22fa3
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 4.1.0.5~bookworm1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1160
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0), adduser
+Suggests: restate
+Filename: pool/bookworm/restate-proxy_4.1.0.5~bookworm1_amd64.deb
+Size: 465868
+MD5sum: 956eb98363d0c87c697038ca9a54f121
+SHA1: 93e92a3a82794809281376711d69051bdf74d020
+SHA256: 779f8b1017a76c0b520a2d913ba39c6f84bae7738e44dc28a50049962f541eaa
+SHA512: 8df02e4d34ef34b4b8e204b0aec21ada7639c9510545d3bc5fa81a472d0ef8c56c45b05f8548e969b46df9a103cd1b8820eb881b990dbe40e653c7fe92dd8827
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 4.1.0.6~bookworm1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1161
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0), adduser
+Suggests: restate
+Filename: pool/bookworm/restate-proxy_4.1.0.6~bookworm1_amd64.deb
+Size: 468112
+MD5sum: a9be23375a5e7c237dd7e389827523dc
+SHA1: 512b5942f98cb5598cb497a3abfc9f08cde52e31
+SHA256: 61d4f657a42da5950fcc4939a76f54d9a51ef785469ead01510ecb2d9ab17719
+SHA512: bd31f54d81810556bad15c4ab00dd5d6a338227afc8a8b45edae81fdddd3ee9935d36b20ee2e4891bdd97b46626660370988f0b21cefc9e4618ed42eea880085
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 4.1.0.7~bookworm1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1161
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0), adduser
+Suggests: restate
+Filename: pool/bookworm/restate-proxy_4.1.0.7~bookworm1_amd64.deb
+Size: 467896
+MD5sum: 8e7551d8b66db38c3227d83867782240
+SHA1: 87d12032fb365a6c07f3c1da771b4a2a0b83c1f1
+SHA256: 6a6c02360f7fdf61a88cd6c83800641deed9a754e0bd9bc85941b7fe63bf5ac2
+SHA512: 4f982207430a042755115fc1b3cafd392aa24fd2bd8588db435ab6bd2f9c568ec21616bdc202df4f4774405e80c0309dc70b8d76bec1112c5b0146c5e63eadc3
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate
+Architecture: amd64
+Version: 4.1.0.3~bookworm1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1184
+Depends: libc6 (>= 2.34), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/bookworm/restate_4.1.0.3~bookworm1_amd64.deb
+Size: 493584
+MD5sum: 4bf9bd844ede4539f6417d901d7693b1
+SHA1: fb9e408eb4a8d520e6369b2268362e500dab670d
+SHA256: 2b7c06fb8a1c4bd0f94ed231f60ef1856ca478fbe7953bf1e408ed364fdaa787
+SHA512: ae73eeddde0d7f4921f9a9d5159a069bc1dabf0ca5172b8c70bb2a5575ee8e00df101061d32f10024d55018ff3d305ec755128e2fc382a9296a3f0485ff5e82f
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 4.1.0.4~bookworm1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1184
+Depends: libc6 (>= 2.34), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/bookworm/restate_4.1.0.4~bookworm1_amd64.deb
+Size: 493836
+MD5sum: 7427d7da608b61fa53df821d0ec15904
+SHA1: db28f91a360649a3b6ca634cc176bd80269e157a
+SHA256: 2e057dffa3e05c43c1c8661be5d3250036b8e585619ad6de203a99d58757519b
+SHA512: 4dc9dd05bd76def78a4e527db1065e81e35b5c31ec366a9345dd1a73aba5b7fcfd9f4b3ad8062cc4a7805fdd9a1a17543d7a256c00fd8243ce86b7eadc8ee165
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 4.1.0.5~bookworm1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1193
+Depends: libc6 (>= 2.34), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/bookworm/restate_4.1.0.5~bookworm1_amd64.deb
+Size: 495428
+MD5sum: 8323e5857dbb6b5f068623d9a9dd8424
+SHA1: 790359ffd089870bd238b0fe60016cad2a9598e4
+SHA256: fd5a16e1c9f1f1f176167446df3909f0a5e9e6e32dc6de9a390600e425fc1dc5
+SHA512: 0d6c848d9678376a68a253d498538ce3d29a41958243e40dfc48463121bced970d978fe75148775297744a79960d30a8fedbf1abb57e80702ce430df4ac95650
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 4.1.0.6~bookworm1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1193
+Depends: libc6 (>= 2.34), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/bookworm/restate_4.1.0.6~bookworm1_amd64.deb
+Size: 495480
+MD5sum: e182680db201cd35b05618530c2a158e
+SHA1: 32b44c10d07d25e365509604d34802810e5bd045
+SHA256: 3cc6c2f9be302bcdcd49cf2a85882298722b33f29c238de4ef64f56eb3b91056
+SHA512: 4d3b174c8e382bb1033cb86ac0f9f2ab134893678446f568a415a1fb9d57669d6242cc2d5a87a3e192843a279903d31936f49f53f006a06abfe8062d86409e61
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 4.1.0.7~bookworm1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 1193
+Depends: libc6 (>= 2.34), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/bookworm/restate_4.1.0.7~bookworm1_amd64.deb
+Size: 495560
+MD5sum: 765d0ac86834c623405f27c89ec9288e
+SHA1: 9a64fa019eb5959ddda1f5964263871241beae6a
+SHA256: 59ca7ba7c0c770e549705b70ff506f1deb357d3294f87a94e22817822122de6f
+SHA512: d174605501a15f0bb72eb04de827d898d506447963229aa9db568eae711622977ea7ee574922a6cd145e91fc1dc8905459ec8266b70a2327c1792e875490edd2
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
