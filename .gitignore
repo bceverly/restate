@@ -21,8 +21,10 @@ obj/
 *.la
 # A binary left in the tree by a hand-run compiler, rather than in bin/.
 /restate
+# A core dump is "core" or "core.PID", never "core.h": a pattern broader
+# than that once kept OpenSSL's include/internal/core.h out of a commit.
 core
-core.*
+core.[0-9]*
 vgcore.*
 *.core
 

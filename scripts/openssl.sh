@@ -95,8 +95,24 @@ gnu_make() {
     if command -v gmake > /dev/null 2>&1; then echo gmake; else echo make; fi
 }
 
+# The names of the files in the source tree, hashed: what .restate-source
+# records, so a tree that lost a file -- copied in part, or committed to git
+# with a file its ignore rules kept out -- is told from a whole one.
+tree_hash() {
+    list="$(mktemp "${TMPDIR:-/tmp}/restate-openssl-list.XXXXXX")"
+    (cd "$1" && find . -type f ! -name .restate-source | LC_ALL=C sort) > "$list"
+    sha256_of "$list"
+    rm -f "$list"
+}
+
 source_dir() {
-    [ -f "$SRC/.restate-source" ] && return 0
+    if [ -f "$SRC/.restate-source" ]; then
+        want="$(sed -n 's/^files //p' "$SRC/.restate-source")"
+        [ -n "$want" ] && [ "$(tree_hash "$SRC")" = "$want" ] && return 0
+        echo "  $SRC is not the whole of OpenSSL $VERSION's source (a file is missing or" \
+             "was added); it is made again" >&2
+        rm -rf "$SRC"
+    fi
     tarball=""
     for t in "$REPO_ROOT/third_party/openssl-$VERSION.tar.gz" "$CACHE/openssl-$VERSION.tar.gz"; do
         if [ -f "$t" ]; then tarball="$t"; break; fi
@@ -132,6 +148,7 @@ source_dir() {
         printf 'OpenSSL %s from %s\nsha256 %s\ntrimmed of its tests, documentation and demos by scripts/openssl.sh\n' \
             "$VERSION" "$URL" "$SHA256" > .restate-source
     )
+    printf 'files %s\n' "$(tree_hash "$work/openssl-$VERSION")" >> "$work/openssl-$VERSION/.restate-source"
     rm -rf "$SRC"
     mv "$work/openssl-$VERSION" "$SRC"
     rm -rf "$work"
