@@ -53,10 +53,23 @@ static const unsigned char magic[8] = { 'r', 's', '-', 's', 'e', 'a', 'l', 0 };
 #define SEGMENT      65536
 #define NONCE_LEN    12
 
-static const char kdf_salt[] = "restate-seal 1";
 static const char info_kek[] = "restate-seal 1 kek";
 static const char info_mac[] = "restate-seal 1 header";
 static const char info_data[] = "restate-seal 1 payload";
+
+/* OpenSSL's parameters take what they only read as non-const. */
+static void *unconst(const void *p)
+{
+    union {
+        const void *c;
+        void       *v;
+    } u;
+
+    u.c = p;
+    return u.v;
+}
+
+static char sha384_name[] = "SHA384";
 
 size_t rs_seal_header_size(size_t n)
 {
@@ -156,7 +169,8 @@ static EVP_PKEY *mlkem_from_seed(const unsigned char *seed)
     OSSL_PARAM    p[2];
     EVP_PKEY     *k = NULL;
 
-    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, (void *)seed, MLKEM_SEED);
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, unconst(seed),
+                                             MLKEM_SEED);
     p[1] = OSSL_PARAM_construct_end();
     if (!c || EVP_PKEY_keygen_init(c) <= 0 || EVP_PKEY_CTX_set_params(c, p) <= 0 ||
         EVP_PKEY_generate(c, &k) <= 0)
@@ -173,7 +187,7 @@ static EVP_PKEY *mlkem_from_public(const unsigned char *pub)
     OSSL_PARAM    p[2];
     EVP_PKEY     *k = NULL;
 
-    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, (void *)pub, MLKEM_PUB);
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, unconst(pub), MLKEM_PUB);
     p[1] = OSSL_PARAM_construct_end();
     if (!c || EVP_PKEY_fromdata_init(c) <= 0 ||
         EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p) <= 0)
@@ -189,7 +203,7 @@ static bool key_from_seed(struct key *k, struct rs_buf *err)
 {
     EVP_PKEY *m = mlkem_from_seed(k->seed);
     EVP_PKEY *x = EVP_PKEY_new_raw_private_key_ex(NULL, "X448", NULL, k->seed + MLKEM_SEED,
-                                                 X448_LEN);
+                                                  X448_LEN);
     size_t    ml = 0;
     size_t    xl = X448_LEN;
     bool      ok = m && x &&
@@ -531,10 +545,10 @@ static bool hkdf(const unsigned char *ikm, size_t ikmlen, const unsigned char *s
     OSSL_PARAM   p[5];
     bool         ok;
 
-    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char *)"SHA384", 0);
-    p[1] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, (void *)ikm, ikmlen);
-    p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, (void *)salt, saltlen);
-    p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, (void *)info, infolen);
+    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, sha384_name, 0);
+    p[1] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, unconst(ikm), ikmlen);
+    p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, unconst(salt), saltlen);
+    p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, unconst(info), infolen);
     p[4] = OSSL_PARAM_construct_end();
     ok = c && EVP_KDF_derive(c, out, outlen, p) == 1;
     EVP_KDF_CTX_free(c);
@@ -584,7 +598,7 @@ static bool hmac384(const unsigned char *key, const unsigned char *data, size_t 
     size_t       n = 0;
     bool         ok;
 
-    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char *)"SHA384", 0);
+    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, sha384_name, 0);
     p[1] = OSSL_PARAM_construct_end();
     ok = c && EVP_MAC_init(c, key, MAC_LEN, p) == 1 && EVP_MAC_update(c, data, len) == 1 &&
          EVP_MAC_final(c, out, &n, MAC_LEN) == 1 && n == MAC_LEN;
@@ -934,7 +948,7 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
     }
     if (ok && found == 0)
     {
-        char ids[RS_SEAL_MAX_RECIPIENTS][17];
+        char   ids[RS_SEAL_MAX_RECIPIENTS][17];
         size_t m = rs_seal_recipients(header, hlen, ids, RS_SEAL_MAX_RECIPIENTS, NULL);
 
         rs_buf_addstr(err, "sealed to ");
@@ -1071,7 +1085,7 @@ bool rs_seal_read(int in, int out, char **openpgp, off_t *offset, struct rs_buf 
 /* What the sealing behind the pipe does, and how it ended. */
 struct job {
     bool         seal;
-    const char **pubs;   /* copies, for a thread's sake */
+    char       **pubs;   /* copies, for a thread's sake */
     size_t       n;
     int          in;
     int          out;
@@ -1084,7 +1098,7 @@ static void run_job(struct job *j)
     struct rs_buf err;
 
     rs_buf_init(&err);
-    j->ok = j->seal ? rs_seal_write(j->pubs, j->n, j->in, j->out, &err)
+    j->ok = j->seal ? rs_seal_write((const char *const *)j->pubs, j->n, j->in, j->out, &err)
                     : rs_seal_read(j->in, j->out, NULL, NULL, &err);
     (void)snprintf(j->why, sizeof(j->why), "%s", err.data ? err.data : "");
     rs_buf_free(&err);
@@ -1100,7 +1114,7 @@ static void job_free(struct job *j)
     }
     for (i = 0; j->pubs && i < j->n; i++)
     {
-        free((char *)j->pubs[i]);
+        free(j->pubs[i]);
     }
     free(j->pubs);
     free(j);
