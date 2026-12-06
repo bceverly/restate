@@ -111,14 +111,14 @@ for source in tests/*.c "${PROXY_TESTS[@]+"${PROXY_TESTS[@]}"}"; do
 done
 
 # The program, and the unit tests with everything except main.o.
-"$CC" --coverage -o "$COV_DIR/restate" "${objects[@]}" || exit 1
+"$CC" --coverage -o "$COV_DIR/restate" "${objects[@]}" "${CRYPTO_LIBS[@]}" || exit 1
 lib_objects=()
 for object in "${objects[@]}"; do
   [ "$(basename "$object")" = "main.o" ] || lib_objects+=("$object")
 done
 "$CC" --coverage -o "$COV_DIR/unittests" "${lib_objects[@]}" \
       "${proxy_lib_objects[@]+"${proxy_lib_objects[@]}"}" "${test_objects[@]}" \
-      "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" || exit 1
+      "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" "${CRYPTO_LIBS[@]}" || exit 1
 if [ -n "$PROXY_OK" ]; then
   "$CC" --coverage -o "$COV_DIR/restate-proxy" "${lib_objects[@]}" "${proxy_lib_objects[@]}" \
         "${proxy_main_objects[@]}" "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" || exit 1

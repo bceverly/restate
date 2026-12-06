@@ -92,6 +92,14 @@ restate-lucky13.*
 *.restate.json
 /index.json
 
+# --- The pinned OpenSSL (scripts/openssl.sh) ------------------------------
+# Its build, and its source as downloaded and trimmed: a release's source
+# tarball carries the trimmed source; git has only third_party/openssl.pin.
+/.openssl/
+/third_party/openssl-*/
+/third_party/.openssl-*
+/third_party/openssl-*.tar.gz
+
 # --- BSD packages (make bsd-pkg) -------------------------------------------
 /dist/
 /pkg-stage/

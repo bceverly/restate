@@ -401,6 +401,7 @@ int main(int argc, char **argv)
 
     RUN(util);
     RUN(sha256);
+    RUN(crypto);
     RUN(glob);
     RUN(rules);
     RUN(json);

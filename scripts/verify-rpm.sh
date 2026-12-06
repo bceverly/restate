@@ -109,6 +109,8 @@ test -f /usr/lib/systemd/system/restate-job@.service
 grep -Eq '^ExecStart=/usr/s?bin/restate ' /usr/lib/systemd/system/restate-job@.service
 
 restate --version
+# The pinned OpenSSL, built in, and its ML-KEM self-test passing.
+restate --version | grep -q '^Cryptography: OpenSSL .* self-test passed$'
 restate --help > /dev/null
 mkdir -p /tmp/tree/etc /tmp/tree/home/pat
 echo 'hello' > /tmp/tree/etc/motd

@@ -13,15 +13,15 @@ pkgrel=0
 pkgdesc="Record what makes a machine different from a fresh install"
 url="https://github.com/bceverly/restate"
 arch="all"
-license="BSD-2-Clause"
+license="BSD-2-Clause AND Apache-2.0"
 # gpgv checks an image's signature, and restore refuses an image whose
 # signature it cannot check; restate runs gzip for every image. gnupg, curl
 # and pigz it uses when they are there, and says which is missing when it
 # needs one: apk has no recommendations to name them in.
 depends="gpgv gzip"
-# openssl-dev for restate-proxy alone, the one program here that links a
-# library beyond libc.
-makedepends="bash openssl-dev"
+# perl and linux-headers to build the pinned OpenSSL from its source, in
+# the tarball: restate and restate-proxy link it statically (scripts/openssl.sh).
+makedepends="bash perl linux-headers"
 subpackages="$pkgname-doc $pkgname-proxy:proxy"
 source="$pkgname-$pkgver.tar.gz"
 # The restate-proxy user, made before its package's files go in.
@@ -53,5 +53,5 @@ proxy() {
 	pkgdesc="Serve restate repositories over HTTPS, append-only"
 	depends="gzip"
 	amove usr/sbin/restate-proxy etc/restate/proxy.d etc/init.d/restate-proxy \
-		etc/conf.d/restate-proxy
+		etc/conf.d/restate-proxy usr/share/doc/restate-proxy
 }

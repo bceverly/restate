@@ -32,10 +32,12 @@ What is decided:
   transport changes
 - **HTTPS only,** and restores go through it as captures do
 - **One implementation of the format:** the proxy links restate's own
-  repository, index and hash code. TLS from OpenSSL or LibreSSL, never
-  written here, behind a small wrapper (libtls on OpenBSD, OpenSSL 3
-  elsewhere); only `restate-proxy` links it, and `restate` stays free of
-  linked libraries, reaching the proxy by running `curl`
+  repository, index and hash code. TLS from OpenSSL, never written here,
+  behind a small wrapper. At first libtls on OpenBSD and the system's
+  OpenSSL 3 elsewhere; since post-quantum key wrapping, the pinned OpenSSL
+  3.5 that `restate` links too, built statically from source on every
+  platform (third_party/openssl.pin). `restate` still reaches the proxy by
+  running `curl`
 - **Append-only by protocol:** no delete, rename or overwrite, and no DELETE
   method at all. Prune, repack, check, protect, seal and copy stay local
   jobs on the storage host, unchanged
@@ -324,6 +326,35 @@ The order, each a release of its own:
     and why not offloading, health checks or the PROXY protocol; and what
     crosses the network. The README has a section of its own for it, and
     says `curl` does where restate does not; so does SECURITY.md
+
+## Next — post-quantum key wrapping for encrypted repositories
+
+An encrypted repository's files are each an OpenPGP message whose session
+key is wrapped to an RSA key: what a future quantum computer breaks, and a
+repository kept for years off-site is exactly what is harvested now to be
+decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
+
+1. **The library** (built): the pinned OpenSSL 3.5 LTS, statically, on
+   every platform (third_party/openssl.pin, scripts/openssl.sh), which
+   restate-proxy's TLS moves to as well; `restate --version` runs an
+   ML-KEM-1024 + X448 self-test, which every package's check reads. Kept
+   current by .github/workflows/third-party.yml: a pull request for each
+   new 3.5.x, and a release of it on its own by severity.
+2. **The format, `restate keygen` and new repositories:** each file's key
+   wrapped with hybrid ML-KEM-1024 + X448 (OpenSSL's X448MLKEM1024), the
+   data in AES-256-GCM segments, no gpg; `--encrypt-to` and `--decrypt-with`
+   tell the new keys from OpenPGP ones by content; a new marker line, so an
+   older restate refuses the repository rather than misread it.
+3. **`restate rekey`:** each old file's RSA-wrapped session key unwrapped
+   and wrapped again, the OpenPGP data packet kept as it is and read with
+   `gpg --override-session-key`; resumable, `--dry-run` saying what is left.
+   Re-wrapping, never re-encrypting: a copy already taken stays breakable
+   either way.
+4. **SysManage's half:** the key format, a capability it can read, and a
+   count of files by wrapping per repository.
+
+ML-DSA signatures beside the OpenPGP ones, and restate-proxy's TLS requiring
+X25519MLKEM768, come after.
 
 ## Done — 0.1
 

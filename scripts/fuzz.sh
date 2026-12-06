@@ -141,6 +141,9 @@ fi
 # Platform feature macros in one place; see scripts/features.sh.
 read -r -a RS_FEATURES <<< "$(scripts/features.sh)"
 CPPFLAGS_ALL=(-Iinclude -Isrc "${RS_FEATURES[@]}" -DRESTATE_VERSION="\"$VERSION\"")
+# The pinned OpenSSL restate links (scripts/openssl.sh), built if it is not.
+scripts/openssl.sh build || exit 1
+read -r -a CRYPTO_LIBS <<< "$(scripts/openssl.sh --libs)"
 SAN=("-fsanitize=address,undefined" -fno-sanitize-recover=all
      -fno-omit-frame-pointer -O1 -g)
 # Every program source except main.c, globbed so a new file in src/ means the
@@ -172,7 +175,7 @@ fi
 if command -v clang > /dev/null 2>&1 && [ "${FUZZ_ENGINE:-auto}" != "builtin" ]; then
   if clang -std=c11 "${CPPFLAGS_ALL[@]}" "${SAN[@]}" -DRESTATE_LIBFUZZER \
         -fsanitize=fuzzer -o "$WORK/fuzz-libfuzzer" "${SOURCES[@]}" \
-        2> "$WORK/build-libfuzzer.log"; then
+        "${CRYPTO_LIBS[@]}" 2> "$WORK/build-libfuzzer.log"; then
     ok "built the libFuzzer target"
     mkdir -p "$WORK/findings"
     if "$WORK/fuzz-libfuzzer" "$WORK/corpus" \
@@ -207,7 +210,7 @@ fi
 # The built-in mutation loop
 # ---------------------------------------------------------------------------
 if ! "$CC" -std=c11 "${CPPFLAGS_ALL[@]}" "${SAN[@]}" -Wall -Wextra \
-      -o "$WORK/fuzz-builtin" "${SOURCES[@]}" 2> "$WORK/build-builtin.log"; then
+      -o "$WORK/fuzz-builtin" "${SOURCES[@]}" "${CRYPTO_LIBS[@]}" 2> "$WORK/build-builtin.log"; then
   bad "could not build the fuzz target"
   note "see $WORK/build-builtin.log"
   exit 1

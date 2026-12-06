@@ -3,11 +3,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 /*
- * TLS for restate-proxy, from the system's TLS library and never written
- * here: OpenSSL 3, or libtls on OpenBSD (scripts/tls.sh says which). This is
- * the whole of what the proxy asks of either, so that nothing else in it
- * names one. It is tlsconn.h, not tls.h, which is libtls's own: with
- * -Iproxy, a tls.h here would be the one <tls.h> found.
+ * TLS for restate-proxy, from OpenSSL and never written here: the version
+ * third_party/openssl.pin names, linked statically (scripts/tls.sh), as
+ * restate links its libcrypto. This is the whole of what the proxy asks of
+ * it, so that nothing else in it names OpenSSL.
  *
  * What is fixed rather than configured, as docs/proxy-protocol.md says: TLS
  * 1.2 or newer, and ALPN http/1.1 when the client offers it. A client that

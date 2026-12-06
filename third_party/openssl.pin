@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The OpenSSL restate and restate-proxy are built with, statically, on every
+# platform (scripts/openssl.sh): the one library either links beyond the
+# system's own, for ML-KEM (post-quantum key wrapping) and TLS.
+#
+# A release's source tarball carries this version's source, trimmed of its
+# tests and documentation, in third_party/openssl-VERSION/, so a builder
+# with no network (Launchpad, COPR, OBS, a BSD VM) has it. A git checkout
+# has only this file: the first build downloads the tarball and refuses it
+# unless its SHA-256 is exactly the one below.
+#
+# Kept current by .github/workflows/third-party.yml with
+# scripts/pin-update.sh, which reads the rest of this file: the newest
+# release of `line` in the GitHub repository `github`, tagged `tag`, its
+# asset `asset` -- accepted only if OpenSSL's own SHA-256 for it agrees and
+# its OpenPGP signature (ASSET.asc) is good and made by a key whose primary
+# fingerprint is a `signer`, from the certificates published at `keys`.
+# Moving to another line (3.6, 4.x) is a person's change to `line`, never
+# the workflow's.
+version 3.5.10
+sha256 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+url https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+
+line 3.5
+github openssl/openssl
+tag openssl-{version}
+asset openssl-{version}.tar.gz
+keys https://openssl-library.org/source/pubkeys.asc
+# The release signing key, and the one before it (openssl-library.org/source).
+signer B146647E45A7B33947AB226B2A2C87D161692D40
+signer BA5473A2B0587B07FB27CF2D216094DFD0CB81EF

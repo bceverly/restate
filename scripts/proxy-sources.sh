@@ -17,7 +17,13 @@
 #   PROXY_TESTS       tests/proxy/*.c
 #   PROXY_CPPFLAGS    -Iproxy and the library's own -I, as an array
 #   PROXY_LIBS        the library, as an array
-#   PROXY_NAME        OpenSSL or libtls, for messages
+#   PROXY_NAME        "OpenSSL 3.5.10", for messages
+#
+# And, for restate itself, whatever is here:
+#
+#   CRYPTO_LIBS       the pinned OpenSSL's libcrypto, as an array, built first
+#                     if it is not (scripts/openssl.sh), so every script that
+#                     sources this links against a library that is there
 #
 # Where it is not, PROXY_OK is empty and every array is too, so that
 # "${PROXY_LIB[@]+"${PROXY_LIB[@]}"}" adds nothing -- unless RS_REQUIRE_PROXY
@@ -34,6 +40,9 @@ PROXY_TESTS=()
 PROXY_CPPFLAGS=()
 PROXY_LIBS=()
 PROXY_NAME="$(scripts/tls.sh --name)"
+scripts/openssl.sh build || exit 1
+CRYPTO_LIBS=()
+read -r -a CRYPTO_LIBS <<< "$(scripts/openssl.sh --libs)"
 
 if scripts/tls.sh --check; then
   PROXY_OK=1
@@ -45,10 +54,10 @@ if scripts/tls.sh --check; then
   read -r -a PROXY_CPPFLAGS <<< "-Iproxy -DRS_WITH_PROXY $(scripts/tls.sh --cflags)"
   read -r -a PROXY_LIBS <<< "$(scripts/tls.sh --libs)"
 elif [ -n "${RS_REQUIRE_PROXY:-}" ]; then
-  printf '  \033[91m✗\033[0m restate-proxy: %s is not installed, and RS_REQUIRE_PROXY is set\n' \
+  printf '  \033[91m✗\033[0m restate-proxy: %s cannot be built here (no perl), and RS_REQUIRE_PROXY is set\n' \
          "$PROXY_NAME" >&2
   exit 1
 else
-  printf '  \033[93m-\033[0m restate-proxy passed over: %s is not installed (make install-dev)\n' \
+  printf '  \033[93m-\033[0m restate-proxy passed over: %s cannot be built here, without perl (make install-dev)\n' \
          "$PROXY_NAME"
 fi

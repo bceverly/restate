@@ -38,6 +38,9 @@ if (-not (Test-Path $Exe)) { Die "no $Exe" }
 $said = (& $Exe --version | Select-Object -First 1)
 if ($said -ne "restate $Version") { Die "restate --version says '$said', not 'restate $Version'" }
 Ok "it runs: $said"
+$crypto = (& $Exe --version | Select-String -Pattern '^Cryptography: OpenSSL .* self-test passed$')
+if (-not $crypto) { Die "restate's OpenSSL self-test did not pass: $(& $Exe --version | Select-Object -Skip 3)" }
+Ok "its OpenSSL passes its ML-KEM self-test"
 
 # The processor it is for, from its PE header: 0x8664 x64, 0xAA64 Arm64.
 $bytes = [System.IO.File]::ReadAllBytes($Exe)

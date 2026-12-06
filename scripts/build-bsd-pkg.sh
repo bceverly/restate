@@ -143,8 +143,8 @@ FreeBSD)
     printf '  "www": "%s",\n' "$WWW"
     printf '  "prefix": "%s",\n' "$PREFIX"
     printf '  "categories": ["sysutils"],\n'
-    printf '  "licenselogic": "single",\n'
-    printf '  "licenses": ["BSD2CLAUSE"],\n'
+    printf '  "licenselogic": "and",\n'
+    printf '  "licenses": ["BSD2CLAUSE", "APACHE20"],\n'
     # JSON strings: the description's quotes and backslashes escaped, its
     # lines joined with \n.
     printf '  "desc": "%s",\n' "$(sed 's/\\/\\\\/g; s/"/\\"/g' "$WORK/desc" | awk '{printf "%s\\n", $0}')"
@@ -236,7 +236,7 @@ NetBSD)
     printf 'PKGPATH=sysutils/%s\n' "$NAME"
     printf 'HOMEPAGE=%s\n' "$WWW"
     printf 'MAINTAINER=%s\n' "$MAINTAINER"
-    printf 'LICENSE=2-clause-bsd\n'
+    printf 'LICENSE=2-clause-bsd AND apache-2.0\n'
   } > "$WORK/build-info"
   # Each root's, whoever built it: restate runs only hooks root owns. Its
   # directories are removed with the last file in them, as pkg_delete does.

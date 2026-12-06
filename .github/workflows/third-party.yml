@@ -1,0 +1,245 @@
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Keep the bundled OpenSSL current, and release its security fixes.
+#
+# Daily, and by hand: the newest release of the line third_party/openssl.pin
+# follows (3.5.x, the LTS; another line is a person's change) is found,
+# downloaded and checked -- OpenSSL's signature, by a key the pin names, and
+# its SHA-256 (scripts/pin-update.sh) -- and what it fixes is read from
+# OpenSSL's own advisories (scripts/openssl-severity.sh). Then:
+#
+#   pr       main's pin behind it: a pull request, third-party/openssl-N,
+#            with the pin moved and what it fixes, for CI to run on and a
+#            person to merge.
+#   release  the last release's pin behind it, and its fixes urgent enough
+#            for the time since that release (the policy SysManage keeps
+#            too): a High or Critical fix at once; a Moderate one 7 days
+#            after the last release; anything else 30 days after. The
+#            release is cut from the LAST RELEASE TAG plus the pin bump
+#            alone -- never from main, so nothing unfinished ships -- as
+#            the next fourth-digit version, on a branch auto-release/vX
+#            pushed first, so CI, Security and CodeQL run on the commit the
+#            Release workflow's gate then waits for.
+#
+# Every CI run builds OpenSSL from its source on every platform, and CI runs
+# weekly as well (ci.yml), so the pinned build is rebuilt and tested whether
+# or not anything changed.
+#
+# What it needs configured (Settings > Secrets and variables > Actions):
+#   RESTATE_APP_ID           variable: a GitHub App's ID, the App installed on
+#                            this repository with Contents and Pull requests
+#                            read and write
+#   RESTATE_APP_PRIVATE_KEY  secret: that App's private key
+# A pull request or tag pushed with the workflow's own GITHUB_TOKEN starts no
+# other workflow -- no CI on the PR, no release on the tag -- so the App's
+# token is used; without it the run says so and stops.
+#
+# workflow_dispatch's `release` input: auto (the policy above), now (release
+# whatever the severity), or never (the pull request only).
+name: Third-party updates
+
+on:
+  schedule:
+    # Daily, 17:23 UTC: OpenSSL publishes its releases around 14:00 UTC.
+    - cron: "23 17 * * *"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "auto (by severity), now, or never"
+        required: false
+        default: auto
+        type: choice
+        options: [auto, now, never]
+
+concurrency:
+  group: third-party
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  openssl:
+    name: OpenSSL
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check the App is configured
+        env:
+          APP_ID: ${{ vars.RESTATE_APP_ID }}
+          HAS_KEY: ${{ secrets.RESTATE_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$APP_ID" ] || [ "$HAS_KEY" != true ]; then
+            echo "::error::RESTATE_APP_ID (variable) and RESTATE_APP_PRIVATE_KEY (secret) are not set; see the top of .github/workflows/third-party.yml"
+            exit 1
+          fi
+
+      - name: A token from the App
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RESTATE_APP_ID }}
+          private-key: ${{ secrets.RESTATE_APP_PRIVATE_KEY }}
+
+      # The whole history and every tag: the last release and its pin.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Commit as the App
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -eu
+          ID="$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${ID}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Find the newest OpenSSL of the pinned line
+        id: find
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          PIN=third_party/openssl.pin
+          MAIN="$(scripts/pin-update.sh current "$PIN")"
+          NEW="$(scripts/pin-update.sh newest "$PIN")"
+          [ -n "$NEW" ] || { echo "::error::no release of $(sed -n 's/^line //p' "$PIN") found"; exit 1; }
+          LAST_TAG="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          RELEASED="$(git show "$LAST_TAG:$PIN" 2> /dev/null | sed -n 's/^version //p' || true)"
+          echo "main=$MAIN new=$NEW last_tag=$LAST_TAG released=${RELEASED:-none}"
+          {
+            echo "main=$MAIN"
+            echo "new=$NEW"
+            echo "last_tag=$LAST_TAG"
+            echo "released=$RELEASED"
+          } >> "$GITHUB_OUTPUT"
+          newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+          if ! newer "$NEW" "$MAIN" && { [ -z "$RELEASED" ] || ! newer "$NEW" "$RELEASED"; }; then
+            echo "OpenSSL $NEW is pinned and released; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          SHA="$(scripts/pin-update.sh fetch "$PIN" "$NEW" "$RUNNER_TEMP/openssl-$NEW")"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "OpenSSL $NEW: signature and SHA-256 $SHA check out." >> "$GITHUB_STEP_SUMMARY"
+          newer "$NEW" "$MAIN" && echo "pr=1" >> "$GITHUB_OUTPUT"
+          if [ -n "$RELEASED" ] && newer "$NEW" "$RELEASED"; then
+            echo "release=1" >> "$GITHUB_OUTPUT"
+          fi
+          # What it fixes since main's pin, for the pull request, and since
+          # the last release's, for the release.
+          scripts/openssl-severity.sh "$MAIN" "$NEW" > "$RUNNER_TEMP/fixes-main" || true
+          if [ -n "$RELEASED" ]; then
+            scripts/openssl-severity.sh "$RELEASED" "$NEW" > "$RUNNER_TEMP/fixes-release"
+            echo "severity=$(sed -n 's/^severity //p' "$RUNNER_TEMP/fixes-release")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the pull request
+        if: steps.find.outputs.pr == '1'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NEW: ${{ steps.find.outputs.new }}
+          MAIN: ${{ steps.find.outputs.main }}
+          SHA: ${{ steps.find.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          BRANCH="third-party/openssl-$NEW"
+          SEVERITY="$(sed -n 's/^severity //p' "$RUNNER_TEMP/fixes-main")"
+          FIXES="$(grep -v '^severity ' "$RUNNER_TEMP/fixes-main" | sed 's/^/- /' || true)"
+          git switch -C "$BRANCH" origin/main
+          scripts/pin-update.sh set third_party/openssl.pin "$NEW" "$SHA"
+          git commit -q -m "Update the bundled OpenSSL to $NEW (fixes rated $SEVERITY at most)" \
+            -- third_party/openssl.pin
+          git push -q --force origin "$BRANCH"
+          {
+            echo "Moves the bundled OpenSSL from $MAIN to $NEW, the newest release of the line third_party/openssl.pin follows."
+            echo
+            echo "- Signature: good, by a key the pin names (scripts/pin-update.sh)"
+            echo "- SHA-256: \`$SHA\`, as OpenSSL publishes it"
+            echo "- Highest severity fixed: **$SEVERITY**"
+            echo
+            if [ -n "$FIXES" ]; then
+              echo "What it fixes, as OpenSSL rates it:"
+              echo
+              echo "$FIXES"
+            else
+              echo "No published OpenSSL advisory is fixed between these versions."
+            fi
+            echo
+            echo "Opened by .github/workflows/third-party.yml. Whether a release follows on its own is that workflow's policy, by severity."
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "Update the bundled OpenSSL to $NEW" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+      - name: Decide whether to release
+        id: decide
+        if: steps.find.outputs.release == '1'
+        env:
+          ASKED: ${{ github.event.inputs.release || 'auto' }}
+          SEVERITY: ${{ steps.find.outputs.severity }}
+          LAST_TAG: ${{ steps.find.outputs.last_tag }}
+        run: |
+          set -euo pipefail
+          DAYS=$(( ($(date +%s) - $(git log -1 --format=%ct "$LAST_TAG")) / 86400 ))
+          case "$SEVERITY" in
+          critical | high) WAIT=0 ;;
+          moderate) WAIT=7 ;;
+          *) WAIT=30 ;;
+          esac
+          case "$ASKED" in
+          never) GO=no ;;
+          now) GO=yes ;;
+          *) if [ "$DAYS" -ge "$WAIT" ]; then GO=yes; else GO=no; fi ;;
+          esac
+          echo "Fixes rated $SEVERITY at most; $LAST_TAG was $DAYS day(s) ago; the policy waits $WAIT; asked: $ASKED; release: $GO" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo "go=$GO" >> "$GITHUB_OUTPUT"
+
+      # As scripts/release.sh does it, from the last release tag: the pin
+      # bump, then VERSION, the binary rebuilt and the manual and the
+      # README's Usage block regenerated from it, one commit each.
+      - name: Release the pin bump on the last release
+        if: steps.decide.outputs.go == 'yes'
+        env:
+          NEW: ${{ steps.find.outputs.new }}
+          SHA: ${{ steps.find.outputs.sha256 }}
+          RELEASED: ${{ steps.find.outputs.released }}
+          SEVERITY: ${{ steps.find.outputs.severity }}
+          LAST_TAG: ${{ steps.find.outputs.last_tag }}
+        run: |
+          set -euo pipefail
+          NEXT="$(printf '%s' "${LAST_TAG#v}" | awk -F. '{ printf "%d.%d.%d.%d", $1, $2, $3, $4 + 1 }')"
+          TAG="v$NEXT"
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            echo "::error::$TAG exists already"
+            exit 1
+          fi
+          FIXES="$(grep -v '^severity ' "$RUNNER_TEMP/fixes-release" | cut -d' ' -f1 | paste -sd, - | sed 's/,/, /g' || true)"
+          git switch -c "auto-release/$TAG" "$LAST_TAG"
+          scripts/pin-update.sh set third_party/openssl.pin "$NEW" "$SHA"
+          git commit -q -m "Update the bundled OpenSSL from $RELEASED to $NEW (severity $SEVERITY${FIXES:+: $FIXES})" \
+            -- third_party/openssl.pin
+          echo "$NEXT" > VERSION
+          make --no-print-directory build > /dev/null
+          scripts/gen-man.sh ./bin/restate man/restate.8
+          scripts/gen-readme-usage.sh ./bin/restate README.md
+          grep -q "^\.TH RESTATE 8 \"[^\"]*\" \"restate $NEXT\"" man/restate.8 ||
+            { echo "::error::man/restate.8 does not name $NEXT"; exit 1; }
+          ./bin/restate --version | grep -q "OpenSSL $NEW, .* self-test passed" ||
+            { echo "::error::the rebuilt restate does not report OpenSSL $NEW passing its self-test"; exit 1; }
+          git add VERSION man/restate.8 README.md
+          git commit -q -m "Release $TAG"
+          # The branch first, so CI, Security and CodeQL run on the commit
+          # before the tag asks the Release workflow to wait for them.
+          git push -q origin "auto-release/$TAG"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push -q origin "$TAG"
+          echo "Released $TAG: $LAST_TAG and OpenSSL $NEW." >> "$GITHUB_STEP_SUMMARY"

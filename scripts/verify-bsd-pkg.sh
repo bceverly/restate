@@ -88,6 +88,9 @@ case "$got" in
   *) die "installed restate says \"$got\", not restate $VERSION" ;;
 esac
 ok "it runs: $got"
+"$PREFIX/sbin/restate" --version | grep -q '^Cryptography: OpenSSL .* self-test passed$' ||
+  die "restate's OpenSSL self-test did not pass: $("$PREFIX/sbin/restate" --version | tail -n +4)"
+ok "its OpenSSL passes its ML-KEM self-test"
 [ -f "$mandir/man8/restate.8" ] || die "no manual page at $mandir/man8/restate.8"
 ok "its manual page is at $mandir/man8/restate.8"
 # restate runs only hooks root owns that no one else may write: the package's

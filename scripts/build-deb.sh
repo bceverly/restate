@@ -53,6 +53,10 @@ info "Mode:    $MODE"
 command -v dpkg-buildpackage > /dev/null 2>&1 \
   || die "dpkg-buildpackage is not installed. Run: make install-dev"
 
+# The pinned OpenSSL's source, which both packages link and a source package
+# must carry: a Launchpad builder has no network (scripts/openssl.sh).
+scripts/openssl.sh source || die "Could not provide OpenSSL's source"
+
 # ---------------------------------------------------------------------------
 # debian/changelog, generated
 # ---------------------------------------------------------------------------

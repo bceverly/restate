@@ -1,0 +1,21 @@
+809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+windows-aarch64
+clang
+clang version 23.1.6 (https://github.com/llvm/llvm-project.git 5b10d2d74929eae78912771222c9855af97496f4)
+no-shared
+no-module
+no-dso
+no-engine
+no-legacy
+no-apps
+no-tests
+no-docs
+no-ui-console
+no-quic
+no-ssl3
+no-dtls
+no-comp
+no-zlib
+no-async
+no-autoload-config
+no-asm

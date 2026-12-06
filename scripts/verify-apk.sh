@@ -43,6 +43,8 @@ test -z "$(find /usr/sbin/restate /usr/libexec/restate \( ! -user 0 -o -perm -02
 test -d /etc/restate/jobs.d
 
 restate --version
+# The pinned OpenSSL, built in, and its ML-KEM self-test passing.
+restate --version | grep -q '^Cryptography: OpenSSL .* self-test passed$'
 restate --help > /dev/null
 mkdir -p /tmp/tree/etc /tmp/tree/home/pat
 echo 'hello' > /tmp/tree/etc/motd

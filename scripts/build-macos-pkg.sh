@@ -22,9 +22,9 @@
 #
 # `make macos-pkg` does both for this Mac alone.
 #
-# restate-proxy links OpenSSL statically -- Homebrew's openssl@3, which has
-# the archives -- so the package needs nothing of Homebrew's to run; restate
-# links nothing beyond the system's C library.
+# restate and restate-proxy link OpenSSL statically -- the pinned one, built
+# from its source (scripts/openssl.sh) -- so the package needs nothing of
+# Homebrew's to build or to run, and nothing beyond the system's C library.
 #
 # The package is not signed: an Apple Developer ID would be one more secret
 # for the release to keep. The programs in it are, ad hoc, each half of each
@@ -60,13 +60,9 @@ absolute() {
 stage() {
   dir="$(absolute "$1")"
   [ ! -e "$dir" ] || die "$dir is there already"
-  ssl="$(brew --prefix openssl@3 2> /dev/null || true)"
-  [ -f "$ssl/lib/libssl.a" ] && [ -f "$ssl/lib/libcrypto.a" ] ||
-    die "restate-proxy needs Homebrew's openssl@3 to link statically: brew install openssl@3"
   cd "$REPO_ROOT"
   info "restate and restate-proxy $VERSION for $(uname -m)"
-  make --no-print-directory build proxy VERSION="$VERSION" \
-    TLS_LIBS="$ssl/lib/libssl.a $ssl/lib/libcrypto.a" > /dev/null
+  make --no-print-directory build proxy VERSION="$VERSION" > /dev/null
   # Nothing of Homebrew's left to load: the system's libraries alone.
   for p in bin/restate bin/restate-proxy; do
     if otool -L "$p" | tail -n +2 | grep -v -E '^[[:space:]]+/(usr/lib|System/Library)/' |

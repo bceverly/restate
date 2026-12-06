@@ -34,6 +34,7 @@
         <Component Id="Program" Guid="f1f126fa-a4f3-4d00-a280-fe941d743b26">
           <File Id="RestateExe" Source="$(var.Bin)\restate.exe" KeyPath="yes" />
           <File Id="License" Source="LICENSE" Name="LICENSE.txt" />
+          <File Id="LicenseOpenSSL" Source="third_party/LICENSE.OpenSSL" Name="LICENSE.OpenSSL.txt" />
           <Environment Id="SystemPath" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no"
                        Part="last" Action="set" System="yes" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\restate" Name="InstallPath" Type="string"

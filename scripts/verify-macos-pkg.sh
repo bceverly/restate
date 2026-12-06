@@ -42,6 +42,9 @@ case "$got" in
   *) die "restate --version says $got, not $VERSION" ;;
 esac
 ok "it runs: $got"
+"$PREFIX/sbin/restate" --version | grep -q '^Cryptography: OpenSSL .* self-test passed$' ||
+  die "restate's OpenSSL self-test did not pass: $("$PREFIX/sbin/restate" --version | tail -n +4)"
+ok "its OpenSSL passes its ML-KEM self-test"
 got="$("$PREFIX/sbin/restate-proxy" --version)"
 case "$got" in
   *"$VERSION"*) ;;

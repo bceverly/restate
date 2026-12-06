@@ -246,11 +246,11 @@ for source in src/*.c; do
 done
 
 if "$CC" "${CPPFLAGS_ALL[@]}" "${SAN_FLAGS[@]}" -o "$WORK/restate-asan" src/*.c \
-     2> "$WORK/build-asan.log"; then
+     "${CRYPTO_LIBS[@]}" 2> "$WORK/build-asan.log"; then
   "$CC" "${CPPFLAGS_ALL[@]}" "${PROXY_CPPFLAGS[@]+"${PROXY_CPPFLAGS[@]}"}" "${SAN_FLAGS[@]}" \
      -o "$WORK/unittests-asan" "${LIB_SOURCES[@]}" tests/*.c \
      "${PROXY_LIB[@]+"${PROXY_LIB[@]}"}" "${PROXY_TESTS[@]+"${PROXY_TESTS[@]}"}" \
-     "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" 2>> "$WORK/build-asan.log"
+     "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" "${CRYPTO_LIBS[@]}" 2>> "$WORK/build-asan.log"
   if [ -n "$PROXY_OK" ]; then
     "$CC" "${CPPFLAGS_ALL[@]}" "${PROXY_CPPFLAGS[@]}" "${SAN_FLAGS[@]}" \
        -o "$WORK/restate-proxy-asan" "${LIB_SOURCES[@]}" proxy/*.c \
@@ -315,12 +315,12 @@ if command -v valgrind > /dev/null 2>&1; then
   # An uninstrumented build: valgrind and ASan must not be combined, and the
   # optimizer's view is the one a released binary has.
   "$CC" "${CPPFLAGS_ALL[@]}" -std=c11 -O1 -g -Wall -Wextra \
-        -o "$WORK/restate-plain" src/*.c 2> "$WORK/build-plain.log"
+        -o "$WORK/restate-plain" src/*.c "${CRYPTO_LIBS[@]}" 2> "$WORK/build-plain.log"
   "$CC" "${CPPFLAGS_ALL[@]}" "${PROXY_CPPFLAGS[@]+"${PROXY_CPPFLAGS[@]}"}" \
         -std=c11 -O1 -g -Wall -Wextra \
         -o "$WORK/unittests-plain" "${LIB_SOURCES[@]}" tests/*.c \
         "${PROXY_LIB[@]+"${PROXY_LIB[@]}"}" "${PROXY_TESTS[@]+"${PROXY_TESTS[@]}"}" \
-        "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" 2>> "$WORK/build-plain.log"
+        "${PROXY_LIBS[@]+"${PROXY_LIBS[@]}"}" "${CRYPTO_LIBS[@]}" 2>> "$WORK/build-plain.log"
 
   # --error-exitcode=42 is what valgrind returns when IT finds something; a
   # clean run passes the program's own status through. Half the corpus is

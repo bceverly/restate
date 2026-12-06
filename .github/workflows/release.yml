@@ -225,7 +225,15 @@ jobs:
           set -eu
           V="${{ steps.version.outputs.version }}"
           mkdir -p dist
-          git archive --format=tar --prefix="restate-$V/" HEAD | gzip -9n > "dist/restate-$V.tar.gz"
+          git archive --format=tar --prefix="restate-$V/" HEAD > "$RUNNER_TEMP/restate-$V.tar"
+          # And the pinned OpenSSL's source, trimmed, as third_party/
+          # openssl-VERSION/ (scripts/openssl.sh): downloaded and checked
+          # against the pin here, so every package builder -- Launchpad, COPR,
+          # OBS, the BSD VMs, none with a network -- has it in the tarball.
+          mkdir "$RUNNER_TEMP/src"
+          tar -xf "$RUNNER_TEMP/restate-$V.tar" -C "$RUNNER_TEMP/src"
+          ( cd "$RUNNER_TEMP/src/restate-$V" && scripts/openssl.sh source )
+          tar -C "$RUNNER_TEMP/src" -cf - "restate-$V" | gzip -9n > "dist/restate-$V.tar.gz"
 
       # The tarball has to build and pass its tests on its own, without the
       # git repository it came from -- which is how everyone downloading it
@@ -315,6 +323,7 @@ jobs:
           FreeBSD)
             sudo pkg install -y bash
             sudo pkg install -y gmake
+            sudo pkg install -y perl5
             ;;
           OpenBSD)
             sudo pkg_add -I bash gmake
@@ -324,7 +333,7 @@ jobs:
             echo "https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/amd64/$(uname -r)/All" \
               | sudo tee /usr/pkg/etc/pkgin/repositories.conf
             n=0
-            until sudo pkgin -y update && sudo pkgin -y install bash gmake; do
+            until sudo pkgin -y update && sudo pkgin -y install bash gmake perl; do
               n=$((n + 1))
               [ "$n" -lt 5 ] || { echo "pkgin could not install bash and gmake" >&2; exit 1; }
               sleep 15
@@ -592,7 +601,6 @@ jobs:
         run: |
           set -eu
           [ "$(uname -m)" = "$ARCH" ] || { echo "this runner is $(uname -m), not $ARCH" >&2; exit 1; }
-          brew install openssl@3
           tar -xzf "source/restate-$V.tar.gz"
           cd "restate-$V"
           scripts/build-macos-pkg.sh stage "$GITHUB_WORKSPACE/stage"
@@ -806,7 +814,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get -o Acquire::Retries=5 update -qq
             apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-              build-essential debhelper devscripts fakeroot lintian libssl-dev > /dev/null
+              build-essential debhelper devscripts fakeroot lintian perl > /dev/null
             bash scripts/build-deb.sh
             lintian --fail-on error,warning ../restate_*.deb ../restate-proxy_*.deb'
           mkdir -p packages
@@ -1239,10 +1247,10 @@ jobs:
       - name: Install the packaging tools
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          # libssl-dev for restate-proxy, the source package's second
-          # binary package, which Launchpad builds beside restate.
+          # perl for OpenSSL's Configure: the source package carries the
+          # pinned OpenSSL's source, which both binary packages link.
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential debhelper devscripts dput lintian fakeroot libssl-dev
+            build-essential debhelper devscripts dput lintian fakeroot perl
 
       # A package whose version is not its tag's cannot be fixed once it is
       # uploaded.

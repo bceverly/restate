@@ -2263,7 +2263,8 @@ is still read.
 
 **Why SHA-256 and not MD5:** an MD5 collision can be manufactured, so a planted
 file could compare equal to the one it replaced. SHA-256 costs little more, and
-is implemented here — restate links nothing but libc.
+is implemented here: a recovery tool should not need a library the broken
+machine may be missing.
 
 **Why the parts:** `diff` and `verify` read only the index, and a rebuild needs
 the kit long before the files; neither should mean decompressing a hundred
@@ -2712,8 +2713,8 @@ and before each file it sends; it answers by its exit status, and a no stops
 the capture with what it said (`quota-exceeded`). `restate-proxy(8)` and
 [docs/proxy-protocol.md](docs/proxy-protocol.md) have them in full.
 
-From source, where OpenSSL's headers are (`libssl-dev`; `make install-dev`
-installs them):
+From source (it links the same pinned OpenSSL as restate; see
+[Building](#building)):
 
 ```bash
 sudo make install-proxy                   # /usr/local/sbin/restate-proxy, its manual and /etc/restate/proxy.d
@@ -2825,6 +2826,28 @@ prove the flags did something.
 The version is the `VERSION` file. A build that is not exactly a tagged release
 reports itself as `-dev`, so a bug report says which it was.
 
+**OpenSSL.** restate and restate-proxy link one library beyond the C library:
+OpenSSL, for the post-quantum key wrapping of encrypted repositories (ML-KEM-1024
+with X448) and the proxy's TLS. Not the system's: most supported releases ship
+OpenSSL 3.0 to 3.3, without ML-KEM, and a recovery tool must not depend on a
+library the machine it restores may not have. The version
+`third_party/openssl.pin` names -- a 3.5.x, OpenSSL's long-term support line --
+is built from its source, once, into `.openssl/` (a few minutes; `make clean`
+keeps it, `make distclean` removes it) and linked statically, the same on every
+platform. Building it needs perl. From a git checkout the source is downloaded
+the first time and refused unless its SHA-256 is the pin's; a release's source
+tarball carries it already, trimmed of OpenSSL's tests and documentation, so a
+build with no network works. `restate --version` names the OpenSSL it was built
+with and says whether its ML-KEM self-test passed.
+
+A daily workflow (`.github/workflows/third-party.yml`) watches for a new 3.5.x.
+It checks OpenSSL's signature by a key the pin names, opens a pull request that
+moves the pin and lists the CVEs the release fixes, and releases the fix on its
+own, cut from the last release tag plus the pin change alone: at once for a High
+or Critical fix, seven days after the last release for a Moderate one, thirty
+for anything else. CI also runs weekly, building OpenSSL from source on every
+platform, whether or not anything changed.
+
 ## Testing
 
 ```bash
@@ -2867,7 +2890,8 @@ make lucky13         # MITRE's thirteen unforgivable vulnerability classes, one 
 `make security` checks the built binary's hardening, then runs cppcheck with
 the CERT C rules, the clang static analyzer, flawfinder, semgrep, the
 sanitizers, a fuzz run, gitleaks over the whole history, MITRE's "Lucky 13",
-and confirms the binary links nothing beyond libc. `gcc -fanalyzer` runs in
+and confirms the binary loads nothing beyond libc, with the pinned OpenSSL
+built in and passing its self-test. `gcc -fanalyzer` runs in
 `make lint`, which every push needs. CodeQL (`security-extended`) and the OpenSSF
 Scorecard run in CI.
 

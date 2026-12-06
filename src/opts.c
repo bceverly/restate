@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "arch.h"
+#include "crypto.h"
 #include "identity.h"
 #include "remote.h"
 #include "rules.h"
@@ -861,10 +862,25 @@ void rs_print_help(FILE *out)
 
 void rs_print_version(FILE *out)
 {
+    struct rs_buf err;
+    bool          ok;
+
+    /* The cryptography it was built with, tried: a build whose OpenSSL
+     * cannot do what an encrypted repository will ask of it says so here,
+     * where every package's check reads it, not at a capture. */
+    rs_buf_init(&err);
+    ok = rs_crypto_selftest(&err);
     (void)fprintf(out, "restate %s\n"
                        "%s\n"
-                       "License: BSD 2-Clause <https://opensource.org/license/bsd-2-clause>\n",
-                  RESTATE_VERSION, RESTATE_COPYRIGHT);
+                       "License: BSD 2-Clause <https://opensource.org/license/bsd-2-clause>\n"
+                       "Cryptography: %s, %s %s\n",
+                  RESTATE_VERSION, RESTATE_COPYRIGHT, rs_crypto_library(), RS_CRYPTO_KEM,
+                  ok ? "self-test passed" : "SELF-TEST FAILED");
+    if (!ok)
+    {
+        (void)fprintf(out, "  %s\n", err.data ? err.data : "");
+    }
+    rs_buf_free(&err);
 }
 
 void rs_print_usage_hint(FILE *out)

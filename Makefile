@@ -35,10 +35,16 @@ TEST_SRC    := $(wildcard tests/*.c)
 # bring their own entry point.
 LIB_SRC     := $(filter-out src/main.c,$(SRC))
 
-# restate-proxy: restate's library code and proxy/, linked with a TLS library.
-# restate itself never is -- it links the C library and nothing else, which
-# `make security` checks -- so nothing below is part of `make build`, and a
-# machine without OpenSSL's headers builds and tests restate as before.
+# The OpenSSL restate links, statically, and restate-proxy too: the version
+# third_party/openssl.pin names, built once from its source into .openssl/
+# by scripts/openssl.sh (a few minutes; `make clean` keeps it). Beyond it,
+# restate links the C library and nothing else, which `make security` checks.
+CRYPTO_DIR  := $(shell scripts/openssl.sh --dir)
+CRYPTO_LIB  := $(CRYPTO_DIR)/libcrypto.a
+CRYPTO_LIBS  = $(eval CRYPTO_LIBS := $$(shell scripts/openssl.sh --libs))$(CRYPTO_LIBS)
+
+# restate-proxy: restate's library code and proxy/, linked with that
+# OpenSSL's libssl as well. Nothing below is part of `make build`.
 PROXY          := restate-proxy
 PROXY_SRC      := $(wildcard proxy/*.c)
 PROXY_LIB_SRC  := $(filter-out proxy/main.c,$(PROXY_SRC))
@@ -51,10 +57,10 @@ TLS_LIBS     = $(eval TLS_LIBS := $$(shell scripts/tls.sh --libs))$(TLS_LIBS)
 TLS_NAME     = $(eval TLS_NAME := $$(shell scripts/tls.sh --name))$(TLS_NAME)
 PROXY_OK     = $(eval PROXY_OK := $$(shell scripts/tls.sh --check && echo yes))$(PROXY_OK)
 
-# Where the TLS library is missing, the proxy is passed over and said to be
-# -- unless RS_REQUIRE_PROXY is set, as CI sets it, where that is a failure:
-# CI installs the headers, so a skip there is a broken install.
-PROXY_MISSING = $(if $(RS_REQUIRE_PROXY),{ echo "restate-proxy: $(TLS_NAME) is not installed; RS_REQUIRE_PROXY is set" >&2; exit 1; },printf '  \033[93m-\033[0m restate-proxy passed over: %s is not installed (make install-dev)\n' '$(TLS_NAME)')
+# Where OpenSSL cannot be built (no perl), the proxy is passed over and said
+# to be -- unless RS_REQUIRE_PROXY is set, as CI sets it, where that is a
+# failure: CI installs perl, so a skip there is a broken install.
+PROXY_MISSING = $(if $(RS_REQUIRE_PROXY),{ echo "restate-proxy: $(TLS_NAME) cannot be built without perl; RS_REQUIRE_PROXY is set" >&2; exit 1; },printf '  \033[93m-\033[0m restate-proxy passed over: %s cannot be built without perl (make install-dev)\n' '$(TLS_NAME)')
 
 # -----------------------------------------------------------------------------
 # Flags
@@ -173,8 +179,8 @@ help:
 .PHONY: build
 build: $(BIN_DIR)/$(PROG) $(MAN_PAGE) ## Compile the program into ./bin, regenerating the manpage
 
-$(BIN_DIR)/$(PROG): $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRC)) | $(BIN_DIR)
-	@$(CC) $(ALL_CFLAGS) -o $@ $^ $(ALL_LDFLAGS)
+$(BIN_DIR)/$(PROG): $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRC)) $(CRYPTO_LIB) | $(BIN_DIR)
+	@$(CC) $(ALL_CFLAGS) -o $@ $(filter %.o,$^) $(ALL_LDFLAGS) $(CRYPTO_LIBS)
 	@printf '  \033[92m✓\033[0m %s (%s)\n' "$@" "$(VERSION)"
 
 # A stamp that changes only when the version string does, so a binary built
@@ -188,28 +194,33 @@ $(OBJ_DIR)/version.stamp: FORCE | $(OBJ_DIR)
 	@printf '%s' '$(VERSION)' | cmp -s - $@ 2>/dev/null \
 	  || printf '%s' '$(VERSION)' > $@
 
-$(OBJ_DIR)/%.o: src/%.c $(OBJ_DIR)/version.stamp | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.c $(OBJ_DIR)/version.stamp | $(OBJ_DIR) $(CRYPTO_LIB)
 	@$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) -MMD -MP -c $< -o $@
+
+# OpenSSL, built with the compiler restate is (scripts/openssl.sh keeps one
+# build per pin and compiler, and does nothing when it has it already).
+$(CRYPTO_LIB): third_party/openssl.pin scripts/openssl.sh
+	@CC='$(CC)' scripts/openssl.sh build
 
 $(BIN_DIR) $(OBJ_DIR) $(OBJ_DIR)/proxy $(COV_DIR):
 	@mkdir -p $@
 
 .PHONY: proxy
-proxy: $(BIN_DIR)/$(PROXY) ## Compile restate-proxy into ./bin (needs OpenSSL 3, or libtls on OpenBSD)
+proxy: $(BIN_DIR)/$(PROXY) ## Compile restate-proxy into ./bin (with the pinned OpenSSL)
 
 $(BIN_DIR)/$(PROXY): $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(LIB_SRC)) \
-                     $(patsubst proxy/%.c,$(OBJ_DIR)/proxy/%.o,$(PROXY_SRC)) | $(BIN_DIR)
-	@$(CC) $(ALL_CFLAGS) -o $@ $^ $(ALL_LDFLAGS) $(TLS_LIBS)
+                     $(patsubst proxy/%.c,$(OBJ_DIR)/proxy/%.o,$(PROXY_SRC)) $(CRYPTO_LIB) | $(BIN_DIR)
+	@$(CC) $(ALL_CFLAGS) -o $@ $(filter %.o,$^) $(ALL_LDFLAGS) $(TLS_LIBS)
 	@printf '  \033[92m✓\033[0m %s (%s, %s)\n' "$@" "$(VERSION)" "$(TLS_NAME)"
 
 # tls-check first, so that a missing library is said to be missing once, in
 # words, and not as a compiler's "No such file" for every object.
-$(OBJ_DIR)/proxy/%.o: proxy/%.c $(OBJ_DIR)/version.stamp | $(OBJ_DIR)/proxy tls-check
+$(OBJ_DIR)/proxy/%.o: proxy/%.c $(OBJ_DIR)/version.stamp | $(OBJ_DIR)/proxy tls-check $(CRYPTO_LIB)
 	@$(CC) $(ALL_CPPFLAGS) -Iproxy $(TLS_CFLAGS) $(ALL_CFLAGS) -MMD -MP -c $< -o $@
 
 .PHONY: tls-check
 tls-check:
-	@$(if $(PROXY_OK),:,{ echo "restate-proxy needs $(TLS_NAME)'s headers and library: make install-dev" >&2; exit 1; })
+	@$(if $(PROXY_OK),:,{ echo "restate-proxy needs perl to build $(TLS_NAME): make install-dev" >&2; exit 1; })
 
 # The manpage is generated from the program's own --help, so it depends on the
 # binary that prints it and the tables that binary was built from.
@@ -244,12 +255,13 @@ test-unit: $(BIN_DIR)/unittests ## Run the C unit tests (restate-proxy's too, wh
 # too, but it must not reach the linker as an input file. proxy/ and
 # tests/proxy/ are compiled in only where the TLS library is there.
 $(BIN_DIR)/unittests: $(LIB_SRC) $(TEST_SRC) $(PROXY_LIB_SRC) $(PROXY_TEST_SRC) \
-                      $(wildcard src/*.h tests/*.h proxy/*.h) $(OBJ_DIR)/version.stamp | $(BIN_DIR)
+                      $(wildcard src/*.h tests/*.h proxy/*.h) $(OBJ_DIR)/version.stamp \
+                      $(CRYPTO_LIB) | $(BIN_DIR)
 	@$(if $(PROXY_OK),:,$(PROXY_MISSING))
 	@$(CC) $(ALL_CPPFLAGS) $(ALL_TESTFLAGS) \
 	       $(if $(PROXY_OK),-DRS_WITH_PROXY -Iproxy $(TLS_CFLAGS)) -o $@ \
 	       $(LIB_SRC) $(TEST_SRC) $(if $(PROXY_OK),$(PROXY_LIB_SRC) $(PROXY_TEST_SRC)) \
-	       $(ALL_LDFLAGS) $(if $(PROXY_OK),$(TLS_LIBS))
+	       $(ALL_LDFLAGS) $(if $(PROXY_OK),$(TLS_LIBS)) $(CRYPTO_LIBS)
 
 .PHONY: test-cli
 test-cli: build ## Run the end-to-end tests against the built binaries
@@ -400,6 +412,8 @@ install-tree: build ## Install into DESTDIR, for the package build
 	@$(INSTALL) -m 0755 $(filter-out hooks/lib,$(wildcard hooks/*)) \
 	  $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/
 	@$(INSTALL) -m 0644 hooks/lib/* $(DESTDIR)$(exec_prefix)/libexec/$(PROG)/hooks/lib/
+	@$(INSTALL) -d $(DESTDIR)$(datarootdir)/doc/$(PROG)
+	@$(INSTALL) -m 0644 third_party/LICENSE.OpenSSL $(DESTDIR)$(datarootdir)/doc/$(PROG)/
 	@printf '  \033[92m✓\033[0m installed into %s\n' "$(DESTDIR)$(prefix)"
 
 # restate-proxy's staged install, as install-tree is restate's, for the
@@ -411,6 +425,8 @@ install-proxy-tree: proxy ## Install restate-proxy into DESTDIR, for the package
 	@$(INSTALL) -d -m 0755 $(DESTDIR)$(sysconfdir)/$(PROG)/proxy.d
 	@$(INSTALL) -m 0755 $(BIN_DIR)/$(PROXY) $(DESTDIR)$(sbindir)/$(PROXY)
 	@$(INSTALL) -m 0644 man/$(PROXY).8 $(DESTDIR)$(mandir)/man8/$(PROXY).8
+	@$(INSTALL) -d $(DESTDIR)$(datarootdir)/doc/$(PROXY)
+	@$(INSTALL) -m 0644 third_party/LICENSE.OpenSSL $(DESTDIR)$(datarootdir)/doc/$(PROXY)/
 	@printf '  \033[92m✓\033[0m installed %s into %s\n' "$(PROXY)" "$(DESTDIR)$(prefix)"
 
 # A BSD's binary package, built with that system's own tool from a staged
@@ -442,7 +458,7 @@ bsd-pkg: build ## Build this BSD's binary packages (restate, restate-proxy) into
 
 # macOS's installer package, for this Mac's processor alone, unsigned
 # (scripts/build-macos-pkg.sh; the release makes one universal binary of
-# arm64's and x86_64's). Needs Homebrew's openssl@3, linked statically.
+# arm64's and x86_64's), with the pinned OpenSSL linked statically.
 MACOS_STAGE := pkg-stage-macos
 .PHONY: macos-pkg
 macos-pkg: ## Build macOS's installer package for this Mac into dist/
@@ -462,15 +478,25 @@ WINDOWS_DIR   := $(BIN_DIR)/windows-$(WINDOWS_ARCH)
 WINDOWS_SRC   := $(wildcard src/win/*.c)
 WINDOWS_DEPS  := $(SRC) $(WINDOWS_SRC) $(wildcard src/*.h src/win/*.h src/win/include/*.h \
                    src/win/include/*/*.h)
-WINDOWS_FLAGS  = -std=c11 -O2 -g -D_WIN32_WINNT=0x0A00 -D_FILE_OFFSET_BITS=64 \
-                 -include src/win/compat.h -Isrc/win/include -Iinclude -Isrc \
-                 -DRESTATE_VERSION='"$(VERSION)"'
-WINDOWS_LIBS  := -static -lshell32 -ladvapi32 -lpthread
+# OpenSSL for Windows, cross-compiled once the same way (scripts/openssl.sh
+# build windows-ARCH), with WINDOWS_CC's directory on PATH for its tools.
+WINDOWS_KEY    := windows-$(WINDOWS_ARCH)
+WINDOWS_CRYPTO := $(shell scripts/openssl.sh --dir $(WINDOWS_KEY))/libcrypto.a
+WINDOWS_PATH    = $(if $(findstring /,$(WINDOWS_CC)),$(dir $(WINDOWS_CC)):)$(PATH)
+WINDOWS_FLAGS   = -std=c11 -O2 -g -D_WIN32_WINNT=0x0A00 -D_FILE_OFFSET_BITS=64 \
+                  -include src/win/compat.h -Isrc/win/include -Iinclude -Isrc \
+                  $(shell scripts/openssl.sh --cflags $(WINDOWS_KEY)) \
+                  -DRESTATE_VERSION='"$(VERSION)"'
+WINDOWS_LIBS    = -static $(shell scripts/openssl.sh --libs $(WINDOWS_KEY)) \
+                  -lshell32 -ladvapi32 -lpthread
 
 .PHONY: windows windows-tests
 windows: $(WINDOWS_DIR)/$(PROG).exe ## Cross-compile restate.exe for Windows (WINDOWS_ARCH=x86_64|aarch64)
 
-$(WINDOWS_DIR)/$(PROG).exe: $(WINDOWS_DEPS)
+$(WINDOWS_CRYPTO): third_party/openssl.pin scripts/openssl.sh
+	@PATH='$(WINDOWS_PATH)' scripts/openssl.sh build $(WINDOWS_KEY)
+
+$(WINDOWS_DIR)/$(PROG).exe: $(WINDOWS_DEPS) $(WINDOWS_CRYPTO)
 	@mkdir -p $(WINDOWS_DIR)
 	@$(WINDOWS_CC) $(WINDOWS_FLAGS) $(RS_WARNINGS) $(WERROR) -o $@ $(SRC) $(WINDOWS_SRC) \
 	  $(WINDOWS_LIBS)
@@ -478,7 +504,7 @@ $(WINDOWS_DIR)/$(PROG).exe: $(WINDOWS_DEPS)
 
 windows-tests: $(WINDOWS_DIR)/unittests.exe ## Cross-compile the unit tests for Windows
 
-$(WINDOWS_DIR)/unittests.exe: $(WINDOWS_DEPS) $(TEST_SRC) $(wildcard tests/*.h)
+$(WINDOWS_DIR)/unittests.exe: $(WINDOWS_DEPS) $(TEST_SRC) $(wildcard tests/*.h) $(WINDOWS_CRYPTO)
 	@mkdir -p $(WINDOWS_DIR)
 	@$(WINDOWS_CC) $(WINDOWS_FLAGS) $(TEST_WARNINGS) $(WERROR) -Itests -o $@ \
 	  $(filter-out src/main.c,$(SRC)) $(WINDOWS_SRC) $(TEST_SRC) $(WINDOWS_LIBS)
@@ -541,9 +567,10 @@ clean: ## Remove every intermediate file: objects, binaries, coverage, logs
 	           -o -name '*.gcov' -o -name '*.core' -o -name 'core.[0-9]*' \
 	           -o -name 'vgcore.*' \) -type f -print0 2>/dev/null \
 	  | xargs -0 rm -f 2> /dev/null || true
-	@echo "Cleaned. (The generated manpage and coverage badge are kept; both are committed.)"
+	@echo "Cleaned. (The generated manpage and coverage badge are kept; both are committed."
+	@echo "OpenSSL's build in .openssl is kept too: make distclean removes it.)"
 
 .PHONY: distclean
-distclean: clean ## clean, plus test-memory's kept failure logs and the records of what passed
-	@rm -rf .sanitize.failed .passed
+distclean: clean ## clean, plus OpenSSL's build, test-memory's failure logs and what passed
+	@rm -rf .sanitize.failed .passed .openssl
 	@echo "Distribution clean."

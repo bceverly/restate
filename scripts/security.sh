@@ -325,8 +325,16 @@ section "dependencies"
 # Said out loud rather than left as an absent section: a CVE in a dependency is
 # the most common way a small tool becomes vulnerable, and a recovery tool
 # especially must not depend on a library the broken machine may be missing.
-# The claim is checked, not asserted: anything linked beyond the C runtime
-# fails this.
+# The one dependency is OpenSSL, the version third_party/openssl.pin names,
+# linked statically: built in, so nothing is loaded, and kept current by
+# .github/workflows/third-party.yml. The claim is checked, not asserted:
+# anything loaded beyond the C runtime fails this.
+OPENSSL_PINNED="OpenSSL $(scripts/openssl.sh --version)"
+if ./bin/restate --version 2> /dev/null | grep -q "^Cryptography: $OPENSSL_PINNED, .* self-test passed"; then
+  ok "OpenSSL is the pinned $OPENSSL_PINNED, built in, and passes its self-test"
+else
+  bad "bin/restate does not report the pinned $OPENSSL_PINNED passing its self-test"
+fi
 if command -v ldd > /dev/null 2>&1 && ldd bin/restate > /dev/null 2>&1; then
   NONLIBC="$(ldd bin/restate 2>/dev/null \
              | grep -oE '/[^ ]*lib[a-z0-9_.+-]+\.so[^ ]*' \
@@ -336,7 +344,7 @@ if command -v ldd > /dev/null 2>&1 && ldd bin/restate > /dev/null 2>&1; then
     bad "the binary links something beyond the C runtime"
     printf '%s\n' "$NONLIBC" | sed 's/^/      /'
   else
-    ok "nothing is vendored, and nothing beyond libc is linked"
+    ok "nothing beyond libc is loaded"
   fi
 elif command -v otool > /dev/null 2>&1; then
   NONLIBC="$(otool -L bin/restate | tail -n +2 | grep -v 'libSystem' || true)"
@@ -344,16 +352,15 @@ elif command -v otool > /dev/null 2>&1; then
     bad "the binary links something beyond libSystem"
     printf '%s\n' "$NONLIBC" | sed 's/^/      /'
   else
-    ok "nothing is vendored, and nothing beyond libSystem is linked"
+    ok "nothing beyond libSystem is loaded"
   fi
 else
   skip "neither ldd nor otool is available to list what the binary links"
 fi
 
-# restate-proxy links one thing more, its TLS library -- OpenSSL's libssl and
-# libcrypto, or libtls -- and nothing else. What it names itself is read, not
-# what ldd lists: OpenSSL's own dependencies (zlib, zstd on some systems) are
-# the library's choice, and not something this build links.
+# restate-proxy too: OpenSSL's libssl and libcrypto, the pinned ones, are
+# linked in statically, so nothing beyond the C runtime is loaded. What it
+# names itself is read (NEEDED), not what ldd lists.
 if [ -z "$PROXY_OK" ]; then
   :
 elif [ ! -x bin/restate-proxy ]; then
@@ -361,22 +368,22 @@ elif [ ! -x bin/restate-proxy ]; then
 elif command -v readelf > /dev/null 2>&1 && readelf -d bin/restate-proxy > /dev/null 2>&1; then
   OTHER="$(readelf -d bin/restate-proxy 2>/dev/null \
            | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' \
-           | grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux[^/]*|ld-musl[^/]*|libssl|libcrypto|libtls)[.-]' \
+           | grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux[^/]*|ld-musl[^/]*)[.-]' \
            || true)"
   if [ -n "$OTHER" ]; then
-    bad "restate-proxy links something beyond the C runtime and $PROXY_NAME"
+    bad "restate-proxy loads something beyond the C runtime"
     printf '%s\n' "$OTHER" | sed 's/^/      /'
   else
-    ok "restate-proxy links the C runtime and $PROXY_NAME, nothing else"
+    ok "restate-proxy loads the C runtime alone, $PROXY_NAME built in"
   fi
 elif command -v otool > /dev/null 2>&1; then
   OTHER="$(otool -L bin/restate-proxy | tail -n +2 \
-           | grep -vE 'libSystem|/lib(ssl|crypto)\.[0-9.]*dylib' || true)"
+           | grep -vE 'libSystem' || true)"
   if [ -n "$OTHER" ]; then
-    bad "restate-proxy links something beyond libSystem and $PROXY_NAME"
+    bad "restate-proxy loads something beyond libSystem"
     printf '%s\n' "$OTHER" | sed 's/^/      /'
   else
-    ok "restate-proxy links libSystem and $PROXY_NAME, nothing else"
+    ok "restate-proxy loads libSystem alone, $PROXY_NAME built in"
   fi
 else
   skip "neither readelf nor otool is available to list what restate-proxy links"

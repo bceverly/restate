@@ -13,7 +13,7 @@ Maintainer: Bryan C. Everly <bryan@theeverlys.com>
 # libc: OpenSSL 3, which every series built for has.
 Build-Depends:
  debhelper-compat (= 13),
- libssl-dev,
+ perl,
 Standards-Version: 4.7.0
 Homepage: https://github.com/bceverly/restate
 Vcs-Git: https://github.com/bceverly/restate.git

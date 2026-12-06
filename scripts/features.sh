@@ -30,15 +30,21 @@
 # cannot stat a file over 2 GiB, and a backup tool that cannot see a large
 # file is worse than useless. The BSDs have had a 64-bit off_t all along.
 #
+# And where OpenSSL's headers are -- the pinned one restate links, built
+# by scripts/openssl.sh -- for the same seven callers: as -isystem, so they
+# are not held to this project's warnings. Only the paths: building it is
+# for whatever links it (the Makefile, scripts/proxy-sources.sh).
+#
 # sh rather than bash: the Makefile runs this for every target.
 case "$(uname -s)" in
 Darwin)
-    echo "-D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -D_DARWIN_C_SOURCE"
+    features="-D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -D_DARWIN_C_SOURCE"
     ;;
 FreeBSD | NetBSD | OpenBSD | DragonFly)
-    echo "-D_FILE_OFFSET_BITS=64"
+    features="-D_FILE_OFFSET_BITS=64"
     ;;
 *)
-    echo "-D_GNU_SOURCE -D_FILE_OFFSET_BITS=64"
+    features="-D_GNU_SOURCE -D_FILE_OFFSET_BITS=64"
     ;;
 esac
+echo "$features $("$(dirname "$0")/openssl.sh" --cflags)"

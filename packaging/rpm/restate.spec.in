@@ -16,7 +16,7 @@ Name:           restate
 Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Record what makes a machine different from a fresh install
-License:        BSD-2-Clause
+License:        BSD-2-Clause AND Apache-2.0
 URL:            https://github.com/bceverly/restate
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 
@@ -24,15 +24,13 @@ BuildRequires:  bash
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  systemd-rpm-macros
-# restate-proxy's alone: OpenSSL 3, by each family's name for it. Not
-# pkgconfig(openssl), which openSUSE's zypper may answer with LibreSSL, and
-# not libopenssl-devel, which on Leap 15.5 is still OpenSSL 1.1.
+# perl, whole, for OpenSSL's Configure: restate and restate-proxy link the
+# pinned OpenSSL, built statically from its source in the tarball
+# (scripts/openssl.sh), not the distribution's.
+BuildRequires:  perl
 %if 0%{?suse_version}
-BuildRequires:  libopenssl-3-devel
 # The restate-proxy user, from its sysusers.d file, openSUSE's way.
 BuildRequires:  sysuser-tools
-%else
-BuildRequires:  openssl-devel
 %endif
 # What the unit tests run besides restate, which a build root as bare as
 # OBS's and COPR's does not have unless asked.
@@ -171,6 +169,7 @@ exit 0
 # until someone writes one.
 %files
 %license LICENSE
+%license %{_datadir}/doc/restate/LICENSE.OpenSSL
 %doc README.md
 %{_sbindir}/restate
 %{_mandir}/man8/restate.8*
@@ -185,6 +184,7 @@ exit 0
 
 %files proxy
 %license LICENSE
+%license %{_datadir}/doc/restate-proxy/LICENSE.OpenSSL
 %{_sbindir}/restate-proxy
 %{_mandir}/man8/restate-proxy.8*
 %dir %{_sysconfdir}/restate

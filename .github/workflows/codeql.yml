@@ -11,7 +11,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [main]
+    # auto-release/* too: .github/workflows/third-party.yml pushes a release
+    # commit there, and the Release workflow's gate waits for CodeQL on it.
+    branches: [main, 'auto-release/**']
   pull_request:
     branches: [main]
   schedule:
@@ -30,6 +32,11 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The pinned OpenSSL built first, before CodeQL watches: its database is
+      # restate's code, not OpenSSL's (scripts/openssl.sh).
+      - name: Build OpenSSL
+        run: scripts/openssl.sh build
 
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

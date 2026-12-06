@@ -23,6 +23,12 @@ on:
   # Jobs are guarded so a PR from a branch here does not run everything twice.
   pull_request:
     branches: [main]
+  # Weekly as well: every run builds the bundled OpenSSL from its source on
+  # every platform, so a change in a runner, a compiler or a distribution
+  # that breaks it is found within the week, whether or not anything here
+  # changed (.github/workflows/third-party.yml keeps the version current).
+  schedule:
+    - cron: "41 6 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -54,10 +60,10 @@ jobs:
       - name: Install the analyzers
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          # libssl-dev for restate-proxy alone: restate links nothing but
-          # libc, and its build never looks for OpenSSL.
+          # perl for OpenSSL's Configure: restate and restate-proxy link the
+          # pinned OpenSSL, built from its source (scripts/openssl.sh).
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential libssl-dev cppcheck clang-tidy shellcheck
+            build-essential perl cppcheck clang-tidy shellcheck
           ACTIONLINT_VERSION=1.7.7
           curl -sSfL \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
@@ -97,7 +103,7 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential libssl-dev ${{ matrix.cc }}
+            build-essential perl ${{ matrix.cc }}
 
       - name: make build
         run: make build
@@ -135,7 +141,7 @@ jobs:
           # Both are undone, so the manpage check below checks something.
           rm -f /etc/dpkg/dpkg.cfg.d/excludes
           apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential git ca-certificates man-db libssl-dev openssl
+            build-essential git ca-certificates man-db perl openssl
           if dpkg-divert --list /usr/bin/man | grep -q man.REAL; then
             rm -f /usr/bin/man
             dpkg-divert --quiet --remove --rename /usr/bin/man
@@ -202,7 +208,7 @@ jobs:
       - name: Install OpenSSL's headers
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends libssl-dev
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends perl
 
       - name: make build
         run: make build WERROR=-Werror
@@ -247,7 +253,7 @@ jobs:
             test "$(uname -m)" = "$ARCH"
             apt-get -o Acquire::Retries=5 update -q
             DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -q \
-              gcc make libssl-dev openssl gnupg gzip diffutils ca-certificates > /dev/null
+              gcc make perl openssl gnupg gzip diffutils ca-certificates > /dev/null
             make build WERROR=-Werror
             make test-unit test-cli
             # Static, for the runner to run beside its own build.
@@ -286,32 +292,32 @@ jobs:
           # Busybox's find, awk and tar: what the tests have to get by with.
           - name: Alpine
             image: alpine:latest
-            setup: apk add -q build-base openssl-dev openssl bash gzip gnupg
+            setup: apk add -q build-base perl linux-headers openssl bash gzip gnupg
             package: sh scripts/build-apk.sh "" dist
             verify: verify-apk.sh
           - name: Fedora
             image: registry.fedoraproject.org/fedora:latest
-            setup: dnf install -y -q gcc make openssl-devel openssl diffutils findutils gawk gzip tar gnupg2
+            setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: EL 9
             image: docker.io/library/almalinux:9
-            setup: dnf install -y -q gcc make openssl-devel openssl diffutils findutils gawk gzip tar gnupg2
+            setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: EL 10
             image: docker.io/library/almalinux:10
-            setup: dnf install -y -q gcc make openssl-devel openssl diffutils findutils gawk gzip tar gnupg2
+            setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: openSUSE Leap 16
             image: registry.opensuse.org/opensuse/leap:16.0
-            setup: zypper --non-interactive -q install -y gcc make libopenssl-3-devel openssl diffutils findutils gawk gzip tar gpg2
+            setup: zypper --non-interactive -q install -y gcc make perl openssl diffutils findutils gawk gzip tar gpg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: openSUSE Tumbleweed
             image: registry.opensuse.org/opensuse/tumbleweed:latest
-            setup: zypper --non-interactive -q install -y gcc make libopenssl-3-devel openssl diffutils findutils gawk gzip tar gpg2
+            setup: zypper --non-interactive -q install -y gcc make perl openssl diffutils findutils gawk gzip tar gpg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
     steps:
@@ -467,11 +473,6 @@ jobs:
           make --version | head -1
           bash --version | head -1
 
-      # macOS has no OpenSSL headers of its own; Homebrew's, for
-      # restate-proxy alone.
-      - name: Install OpenSSL 3
-        run: brew install openssl@3
-
       - name: make build
         run: make build WERROR=-Werror
 
@@ -563,7 +564,7 @@ jobs:
       - name: Unit tests
         shell: pwsh
         env:
-          RS_TESTS: accounts,arch,baseline,blake2b,bsd,bsdsheet,chflags,clones,cmd,deflate,diff,fda,glob,index,json,md5,meta,opts,pgp,pkgdb,progress,rebuild,request,rules,sha1,sha256,snapshots,sources,util,xattr
+          RS_TESTS: accounts,arch,baseline,blake2b,bsd,bsdsheet,chflags,clones,cmd,crypto,deflate,diff,fda,glob,index,json,md5,meta,opts,pgp,pkgdb,progress,rebuild,request,rules,sha1,sha256,snapshots,sources,util,xattr
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\rs-unit" | Out-Null
           $env:TMPDIR = "$env:RUNNER_TEMP\rs-unit"
@@ -614,6 +615,7 @@ jobs:
           # cannot resolve.
           sudo pkg install -y bash
           sudo pkg install -y gmake
+          sudo pkg install -y perl5
           for t in bash gmake; do
             command -v "$t" > /dev/null 2>&1 || { echo "not installed: $t" >&2; exit 1; }
           done
@@ -772,7 +774,7 @@ jobs:
             | sudo tee /usr/pkg/etc/pkgin/repositories.conf
           n=0
           until [ "$n" -ge 5 ]; do
-            sudo pkgin -y update && sudo pkgin -y install bash gmake && break
+            sudo pkgin -y update && sudo pkgin -y install bash gmake perl && break
             n=$((n + 1))
             echo "pkgin attempt $n failed; retrying in 15s..." >&2
             sleep 15
@@ -811,7 +813,7 @@ jobs:
       - name: Install valgrind
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential libssl-dev valgrind
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential perl valgrind
 
       - name: make test-memory
         run: make test-memory
@@ -840,7 +842,7 @@ jobs:
       - name: Install gcovr
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential libssl-dev gcovr
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential perl gcovr
 
       # Both suites against one instrumented build: the unit tests never reach
       # main.c, and the end-to-end tests are what cover it.

@@ -59,7 +59,7 @@ jobs:
           set -eux
           sudo apt-get -o Acquire::Retries=5 update -qq
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential libssl-dev clang clang-tools cppcheck flawfinder \
+            build-essential perl clang clang-tools cppcheck flawfinder \
             valgrind devscripts llvm
           # Pinned, and the same version scripts/install-dev.sh installs.
           GITLEAKS_VERSION=8.21.2
@@ -109,7 +109,7 @@ jobs:
       - name: Install clang and the symbolizer
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential libssl-dev clang llvm
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential perl clang llvm
 
       - name: make fuzz
         env:
