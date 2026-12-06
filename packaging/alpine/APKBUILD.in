@@ -47,11 +47,12 @@ package() {
 }
 
 # restate-proxy, its grants' directory and its OpenRC service, added to no
-# runlevel: it needs a certificate, its key and a grant first. Its manual is
-# in restate-doc, beside restate's.
+# runlevel: it needs a certificate, its key and a grant first. Its manual and
+# its copy of OpenSSL's license are in restate-doc, beside restate's: the
+# doc split has moved usr/share/doc before this runs.
 proxy() {
 	pkgdesc="Serve restate repositories over HTTPS, append-only"
 	depends="gzip"
 	amove usr/sbin/restate-proxy etc/restate/proxy.d etc/init.d/restate-proxy \
-		etc/conf.d/restate-proxy usr/share/doc/restate-proxy
+		etc/conf.d/restate-proxy
 }

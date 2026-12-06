@@ -20,6 +20,7 @@
 #include "rules.h"
 #include "run.h"
 #include "scan.h"
+#include "seal.h"
 #include "sha256.h"
 #include "tar.h"
 #include "test.h"
@@ -307,6 +308,14 @@ static void test_pure(void)
         CHECK(rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
                                    "encrypted\n", &version, &enc, &newer));
         CHECK(version == 2 && enc);
+        /* Post-quantum sealed files in it: read here, and a line an older
+         * restate does not know -- which is what makes one refuse it as a
+         * newer restate's. Only ever after "encrypted". */
+        CHECK(rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                   "encrypted\npost-quantum\n", &version, &enc, &newer));
+        CHECK(version == 2 && enc && !newer);
+        CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                    "post-quantum\n", &version, &enc, &newer) && newer);
         /* No identity, a line a later restate knows, a later version. */
         CHECK(!rs_repo_parse_marker("restate-repository 2\n", &version, &enc, &newer) && !newer);
         CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
@@ -1301,7 +1310,8 @@ static bool all_sealed(const char *pattern)
         line[strcspn(line, "\n")] = '\0';
         fd = open(line, O_RDONLY);
         got = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
-        ok = ok && got > 0 && rs_pgp_detect(head, (size_t)got);
+        ok = ok && got > 0 && (rs_pgp_detect(head, (size_t)got) ||
+                               rs_seal_detect(head, (size_t)got));
         if (fd >= 0)
         {
             (void)close(fd);
@@ -1800,9 +1810,30 @@ static void test_adopted(const char *dir)
     rs_buf_free(&err);
 }
 
-static void test_encrypted(const char *dir)
+/* Whether the repository `repo`'s marker says it holds post-quantum sealed
+ * files. */
+static bool marked_post_quantum(const char *repo)
 {
+    char *path = rs_xasprintf("%s/" RS_REPO_MARKER, repo);
+    char *text = rs_test_slurp(path);
+    bool  yes = strstr(text, "\npost-quantum\n") != NULL;
+
+    free(text);
+    free(path);
+    return yes;
+}
+
+/*
+ * An encrypted repository, written, read, pruned and checked: with OpenPGP
+ * keys through gpg, or with `pq`, restate's own post-quantum keys (seal.h),
+ * which need no gpg -- the same, but for how a missing key is said and that
+ * the marker says so.
+ */
+static void test_encrypted(const char *top, bool pq)
+{
+    char                  *dir = rs_xasprintf("%s/%s", top, pq ? "pq" : "pgp");
     char                  *home = rs_xasprintf("%s/gnupg", dir);
+    char                  *sec = rs_xasprintf("%s/key.sec", dir);
     char                  *empty = rs_xasprintf("%s/gnupg-empty", dir);
     char                  *pub = rs_xasprintf("%s/pub.gpg", dir);
     char                  *repo = rs_xasprintf("%s/erepo", dir);
@@ -1826,25 +1857,43 @@ static void test_encrypted(const char *dir)
     struct rs_repo_keep    keep;
     struct rs_repo_pruned  pr;
     bool                   busy;
+    const char            *secs[1];
+    const char            *no_key = pq ? "no secret key was given" : "could not be decrypted";
 
-    if (!rs_program_path(RS_PROG_GPG) || !rs_test_have_gpg())
+    (void)mkdir(dir, 0700);
+    if (!pq && (!rs_program_path(RS_PROG_GPG) || !rs_test_have_gpg()))
     {
-        (void)printf("  (encrypted repository tests skipped: they need gpg)\n");
+        (void)printf("  (encrypted repository tests with OpenPGP keys skipped: they need "
+                     "gpg)\n");
         goto done;
     }
     rs_buf_init(&err);
     rs_buf_init(&seen);
     (void)mkdir(home, 0700);
     (void)mkdir(empty, 0700);
-    cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --pinentry-mode loopback --passphrase '' "
-                       "--quick-gen-key 'restate test <test@example.invalid>' "
-                       "default default never",
-                       home);
-    CHECK(quiet_system(cmd) == 0);
-    free(cmd);
-    cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --export > '%s' 2>/dev/null", home, pub);
-    CHECK(system(cmd) == 0);
-    free(cmd);
+    secs[0] = sec;
+    if (pq)
+    {
+        char *base = rs_xasprintf("%s/key", dir);
+        char  id[17];
+
+        free(pub);
+        pub = rs_xasprintf("%s/key.pub", dir);
+        CHECK(rs_seal_keygen(base, id, &err));
+        CHECK(rs_seal_use_secret_keys(secs, 1, &err));
+        free(base);
+    } else
+    {
+        cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --pinentry-mode loopback --passphrase '' "
+                           "--quick-gen-key 'restate test <test@example.invalid>' "
+                           "default default never",
+                           home);
+        CHECK(quiet_system(cmd) == 0);
+        free(cmd);
+        cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --export > '%s' 2>/dev/null", home, pub);
+        CHECK(system(cmd) == 0);
+        free(cmd);
+    }
     (void)setenv("GNUPGHOME", home, 1);
     rs_repo_set_cache_dir(cache);
     recips[0] = pub;
@@ -1869,6 +1918,7 @@ static void test_encrypted(const char *dir)
     CHECK(snap(r, tree, "2026-04-01T00:00:00.000000000Z", NULL, &st, &first));
 
     TEST_CASE("repo: everything in it encrypted, and this machine's copy of what it wrote");
+    CHECK(marked_post_quantum(repo) == pq);
     pattern = rs_xasprintf("'%s'/packs/*.idx", repo);
     CHECK(all_sealed(pattern));
     free(pattern);
@@ -2038,12 +2088,13 @@ static void test_encrypted(const char *dir)
 
     TEST_CASE("repo: captured into, and pruned, without the secret key");
     (void)setenv("GNUPGHOME", empty, 1);
+    rs_seal_forget_secret_keys();
     rs_quiet = true;
     r = rs_repo_open(repo, RS_REPO_WRITE, &busy, &err);
     rs_repo_set_recipients(r, recips, 1);
     rs_index_init(&ix);
     CHECK(!rs_repo_load_index(r, first, &ix, &err));
-    CHECK_CONTAINS(err.data ? err.data : "", "could not be decrypted");
+    CHECK_CONTAINS(err.data ? err.data : "", no_key);
     rs_buf_reset(&err);
     rs_index_free(&ix);
     rs_index_init(&ix);
@@ -2094,6 +2145,10 @@ static void test_encrypted(const char *dir)
 
     TEST_CASE("repo: with the key again, the repository's chunking key is read back");
     (void)setenv("GNUPGHOME", home, 1);
+    if (pq)
+    {
+        CHECK(rs_seal_use_secret_keys(secs, 1, &err));
+    }
     rs_test_rmtree(cache);
     r = rs_repo_open(repo, RS_REPO_WRITE, &busy, &err);
     rs_repo_set_recipients(r, recips, 1);
@@ -2188,6 +2243,8 @@ static void test_encrypted(const char *dir)
         CHECK(ingest_one(enc2, path, &got, &why));
         CHECK_INT(got.snapshots_added, 1);
         free(path);
+        /* Marked by what it took in, as the proxy's ingest marks it. */
+        CHECK(marked_post_quantum(enc2) == pq);
         r = rs_repo_open(enc2, RS_REPO_READ, &busy, &err);
         CHECK(r && rs_repo_check(r, NULL, &c, &err));
         CHECK_INT(c.packs_bad, 0);
@@ -2223,9 +2280,13 @@ out:
     rs_quiet = false;
     rs_repo_set_pack_size(0);
     rs_repo_set_cache_dir(NULL);
-    cmd = rs_xasprintf("GNUPGHOME='%s' gpgconf --kill gpg-agent", home);
-    (void)quiet_system(cmd);
-    free(cmd);
+    if (!pq)
+    {
+        cmd = rs_xasprintf("GNUPGHOME='%s' gpgconf --kill gpg-agent", home);
+        (void)quiet_system(cmd);
+        free(cmd);
+    }
+    rs_seal_forget_secret_keys();
     rs_buf_free(&err);
     rs_buf_free(&seen);
     free(key1);
@@ -2244,6 +2305,8 @@ done:
     }
     free(old_home);
     free(home);
+    free(sec);
+    free(dir);
     free(empty);
     free(pub);
     free(repo);
@@ -4124,7 +4187,8 @@ void test_repo(void)
     test_formats();
     test_storage(dir);
     test_stopped(dir);
-    test_encrypted(dir);
+    test_encrypted(dir, false);
+    test_encrypted(dir, true);
     test_ingest(dir);
     rs_test_rmtree(dir);
     free(dir);

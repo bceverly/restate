@@ -106,7 +106,10 @@ static void flip(const char *path, off_t at)
     if (fd >= 0 && pread(fd, &b, 1, at) == 1)
     {
         b ^= 0x40;
-        (void)pwrite(fd, &b, 1, at);
+        if (pwrite(fd, &b, 1, at) != 1)
+        {
+            b = 0;
+        }
     }
     if (fd >= 0)
     {
@@ -423,6 +426,21 @@ void test_seal(void)
     {
         struct rs_seal s;
         int            in = open(sealed, O_RDONLY | O_CLOEXEC);
+
+        /* Asked before anything starts: the keys held are not its. */
+        rs_buf_reset(&err);
+        CHECK(in >= 0 && !rs_seal_decrypt(in, &s, &err));
+        CHECK_CONTAINS(err.data, ida);
+        CHECK_CONTAINS(err.data, "the secret keys given (--decrypt-with) are not it");
+        (void)close(in);
+    }
+    /* Changed after the check, so that it is the child that finds it: what
+     * it says reaches rs_seal_finish. */
+    CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+    flip(sealed, (off_t)rs_seal_header_size(1) + 3);
+    {
+        struct rs_seal s;
+        int            in = open(sealed, O_RDONLY | O_CLOEXEC);
         char           chunk[64];
 
         rs_buf_reset(&err);
@@ -433,7 +451,7 @@ void test_seal(void)
         }
         rs_buf_reset(&err);
         CHECK(!rs_seal_finish(&s, false, &err));
-        CHECK_CONTAINS(err.data, "no secret key for it was given");
+        CHECK_CONTAINS(err.data, "does not authenticate");
     }
     /* A sealing to a key file that is not there fails in the child, and
      * says so when it is finished. */

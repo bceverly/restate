@@ -380,6 +380,17 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
     chmod 0644 proxy.d/.up01.tmp
     mv proxy.d/.up01.tmp proxy.d/up01.conf
     UP="Authorization: Bearer $(cat up01.token)"
+    # And a client of a repository sealed to post-quantum keys (restate
+    # keygen), which the proxy marks so as the first such file comes in.
+    "$RESTATE" keygen -q pqk
+    "$RESTATE" init -q --encrypt-to pqk.pub pqsrc
+    "$RESTATE" init -q --encrypt-to pqk.pub pqdst
+    expect 0 "the post-quantum client's token" -- "$BIN" --new-token pq01.token
+    printf 'repository = %s/pqdst\noperations = read, append\n%s\n' "$WORK" "$OUT" \
+      > proxy.d/.pq01.tmp
+    chmod 0644 proxy.d/.pq01.tmp
+    mv proxy.d/.pq01.tmp proxy.d/pq01.conf
+    PQ="Authorization: Bearer $(cat pq01.token)"
     # What a session before this start left, which the start clears; and
     # what is not a session's, which it leaves.
     mkdir -p staging/up01/0123456789abcdef0123456789abcdef/packs staging/up01/keep
@@ -435,6 +446,54 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
     expect 0 "the repository it went into is whole" -- "$RESTATE" check dst
     expect 0 "and has the snapshot" -- "$RESTATE" snapshots dst
     contains "$OUT" "$SNAP" "by its name"
+
+    # A capture sealed to a post-quantum key, sent the same way: the proxy
+    # holds no key, and gives the repository's marker its line before the
+    # first sealed file is in it, so an older restate refuses it rather than
+    # misread it.
+    expect 0 "a post-quantum capture to send" -- \
+      env XDG_CACHE_HOME="$WORK/pqcache" \
+      "$RESTATE" capture -r tree --os=linux -q --encrypt-to pqk.pub -o pqsrc
+    PQSNAP="$(basename "$(ls -d pqsrc/snapshots/* | head -n 1)")"
+    if grep -qx post-quantum pqdst/restate-repository; then
+      fail "a repository nothing sealed has gone into is not marked"
+    else
+      ok
+    fi
+    ask -H "$PQ" -d append /v1/pq01/sessions
+    is 201 "an append session for it"
+    PQCAP="$(printf '%s\n' "$OUT" | tail -n 1)"
+    for idx in pqsrc/packs/*.idx; do
+      pack="$(basename "$idx" .idx)"
+      for ext in tar.gz sum idx; do
+        ask -H "$PQ" -T "pqsrc/packs/$pack.$ext" "/v1/pq01/sessions/$PQCAP/files/packs/$pack.$ext"
+      done
+      ask -X POST -H "$PQ" "/v1/pq01/sessions/$PQCAP/commit/packs/$pack"
+      is 201 "a post-quantum sealed pack committed"
+    done
+    for f in pqsrc/chunk-key*; do
+      ask -H "$PQ" -T "$f" "/v1/pq01/sessions/$PQCAP/files/$(basename "$f")"
+      ask -X POST -H "$PQ" "/v1/pq01/sessions/$PQCAP/commit/$(basename "$f")"
+      is 201 "its chunking key committed"
+    done
+    for f in index.json.gz kit info packs; do
+      [ -f "pqsrc/snapshots/$PQSNAP/$f" ] || continue
+      ask -H "$PQ" -T "pqsrc/snapshots/$PQSNAP/$f" \
+        "/v1/pq01/sessions/$PQCAP/files/snapshots/$PQSNAP/$f"
+    done
+    ask -X POST -H "$PQ" "/v1/pq01/sessions/$PQCAP/commit/snapshots/$PQSNAP"
+    is 201 "its snapshot committed"
+    ask -X POST -H "$PQ" "/v1/pq01/sessions/$PQCAP/end"
+    is 204 "its session ended"
+    if grep -qx post-quantum pqdst/restate-repository; then
+      ok
+    else
+      fail "the proxy marks the repository as holding post-quantum sealed files"
+    fi
+    expect 0 "what went in is whole, read with the secret key" -- \
+      "$RESTATE" check --read-all --decrypt-with pqk.sec pqdst
+    expect 0 "du says how it is wrapped" -- "$RESTATE" du --json pqdst
+    contains "$OUT" '"wrapping": "post-quantum"' "all of it post-quantum"
 
     # A capture that dies before its snapshot: what it committed is taken
     # out again as its session ends, as a local capture's packs are.

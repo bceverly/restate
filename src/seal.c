@@ -1131,8 +1131,10 @@ static void job_thread(void *arg)
     (void)close(j->out);
 }
 #else
-/* Exit statuses of the child: 0 all well; otherwise its reason, written on
- * the status pipe first. */
+/* What the child did, on its status pipe: "+" all well, or "-" and why. Said
+ * there rather than in its exit status, which a tool watching the process
+ * may make its own -- valgrind's, for one, counting the memory a forked
+ * child was given as its leaks. */
 static void job_child(struct job *j, int status_fd)
 {
     long max = sysconf(_SC_OPEN_MAX);
@@ -1149,6 +1151,7 @@ static void job_child(struct job *j, int status_fd)
         }
     }
     run_job(j);
+    (void)rs_write_all(status_fd, j->ok ? "+" : "-", 1);
     if (!j->ok)
     {
         (void)rs_write_all(status_fd, j->why, strlen(j->why));
@@ -1270,25 +1273,74 @@ bool rs_seal_encrypt(const char *const *pubs, size_t n, int out_fd, struct rs_se
     return true;
 }
 
-bool rs_seal_decrypt(int in_fd, struct rs_seal *s, struct rs_buf *err)
+/* Whether one of the secret keys held is a recipient of the file `fd`,
+ * whose header is read from its start: the question asked before anything
+ * is started, so a reader without its key is told so, and nothing else. */
+static bool key_held_for(int fd, struct rs_buf *err)
 {
     unsigned char  fixed[FIXED_LEN];
-    struct job    *j;
-    int            p[2];
+    unsigned char *header;
+    size_t         n;
+    size_t         hlen;
+    size_t         i;
+    size_t         k;
+    bool           found = false;
 
-    memset(s, 0, sizeof(*s));
-    s->fd = -1;
-    /* Read from the start, whoever read it before. */
-    if (pread(in_fd, fixed, FIXED_LEN, 0) != (ssize_t)FIXED_LEN ||
-        !rs_seal_detect(fixed, FIXED_LEN))
+    if (pread(fd, fixed, FIXED_LEN, 0) != (ssize_t)FIXED_LEN || !rs_seal_detect(fixed, FIXED_LEN))
     {
         rs_buf_addstr(err, "not a sealed file");
         return false;
     }
-    if (nsecrets == 0)
+    n = fixed[sizeof(magic) + 2];
+    if (n == 0 || n > RS_SEAL_MAX_RECIPIENTS)
     {
-        rs_buf_addstr(err, "it is sealed to a post-quantum key, and no secret key was given "
-                      "(--decrypt-with NAME.sec)");
+        rs_buf_addstr(err, "a sealed file of a kind this restate does not read");
+        return false;
+    }
+    hlen = rs_seal_header_size(n);
+    header = rs_xmalloc(hlen);
+    if (pread(fd, header, hlen, 0) != (ssize_t)hlen)
+    {
+        rs_buf_addstr(err, "a sealed file cut short in its header");
+        free(header);
+        return false;
+    }
+    for (i = 0; !found && i < n; i++)
+    {
+        for (k = 0; !found && k < nsecrets; k++)
+        {
+            found = memcmp(header + FIXED_LEN + i * STANZA_LEN, secrets[k].fpr, FPR_LEN) == 0;
+        }
+    }
+    if (!found)
+    {
+        char   ids[RS_SEAL_MAX_RECIPIENTS][17];
+        size_t m = rs_seal_recipients(header, hlen, ids, RS_SEAL_MAX_RECIPIENTS, NULL);
+
+        rs_buf_addstr(err, "it is sealed to the post-quantum key");
+        rs_buf_addstr(err, m == 1 ? " " : "s ");
+        for (i = 0; i < m; i++)
+        {
+            rs_buf_addf(err, "%s%s", i > 0 ? ", " : "", ids[i]);
+        }
+        rs_buf_addstr(err, nsecrets == 0 ? ", and no secret key was given (--decrypt-with "
+                                           "NAME.sec)"
+                                         : ", and the secret keys given (--decrypt-with) are "
+                                           "not it");
+    }
+    free(header);
+    return found;
+}
+
+bool rs_seal_decrypt(int in_fd, struct rs_seal *s, struct rs_buf *err)
+{
+    struct job *j;
+    int         p[2];
+
+    memset(s, 0, sizeof(*s));
+    s->fd = -1;
+    if (!key_held_for(in_fd, err))
+    {
         return false;
     }
     if (!make_pipe(p, err))
@@ -1348,10 +1400,18 @@ bool rs_seal_finish(struct rs_seal *s, bool abandon, struct rs_buf *err)
     {
     }
 #ifdef _WIN32
+    (void)status;
     ok = r->job->ok;
     (void)snprintf(why, sizeof(why), "%s", r->job->why);
 #else
-    ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    /* As it said, not as it exited; a child killed before it said either
+     * failed. */
+    (void)status;
+    ok = why[0] == '+';
+    if (why[0] == '-' || why[0] == '+')
+    {
+        memmove(why, why + 1, strlen(why));
+    }
 #endif
     if (!ok && !abandon)
     {

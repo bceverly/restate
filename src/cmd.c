@@ -24,6 +24,7 @@
 #include "baseline.h"
 #include "buildsheet.h"
 #include "clones.h"
+#include "crypto.h"
 #include "diff.h"
 #include "fda.h"
 #include "fsflags.h"
@@ -51,6 +52,7 @@
 #include "rules.h"
 #include "run.h"
 #include "scan.h"
+#include "seal.h"
 #include "self.h"
 #include "snap.h"
 #include "sources.h"
@@ -2369,18 +2371,29 @@ static int capture_repo(const struct rs_options *o, struct rs_scan_stats *st, ch
 }
 
 /* The keys to encrypt to can be read, and gpg is there to use them. */
+/* Whether --encrypt-to's keys are restate's post-quantum ones (keygen's .pub
+ * files) rather than OpenPGP keys; recipients_usable has checked they are
+ * all of one kind. */
+static bool post_quantum_keys(const struct rs_options *o)
+{
+    return o->nrecipients > 0 && rs_seal_file_kind(o->recipients[0]) == RS_SEAL_PUBLIC;
+}
+
+/*
+ * --encrypt-to's keys, each readable, and all of one kind: restate's
+ * post-quantum keys (restate keygen), read and checked here, or OpenPGP keys,
+ * which need gpg. Never a mix: a file sealed to an RSA key as well would be
+ * no safer than RSA. A secret key given by mistake is refused, not used.
+ */
 static bool recipients_usable(const struct rs_options *o)
 {
     size_t k;
+    size_t pq = 0;
 
-    if (o->nrecipients > 0 && !rs_program_path(RS_PROG_GPG))
-    {
-        rs_error("--encrypt-to needs gpg, which is not installed (or not owned by root)");
-        return false;
-    }
     for (k = 0; k < o->nrecipients; k++)
     {
-        int fd = open(o->recipients[k], O_RDONLY | O_CLOEXEC);
+        int               fd = open(o->recipients[k], O_RDONLY | O_CLOEXEC);
+        enum rs_seal_file kind;
 
         if (fd < 0)
         {
@@ -2388,6 +2401,59 @@ static bool recipients_usable(const struct rs_options *o)
             return false;
         }
         (void)close(fd);
+        kind = rs_seal_file_kind(o->recipients[k]);
+        if (kind == RS_SEAL_SECRET)
+        {
+            rs_error("--encrypt-to %s: a secret key; give its public half, the .pub file",
+                     o->recipients[k]);
+            return false;
+        }
+        if (kind == RS_SEAL_PUBLIC)
+        {
+            struct rs_buf err;
+            char          id[17];
+
+            rs_buf_init(&err);
+            if (!rs_seal_key_id(o->recipients[k], id, &err))
+            {
+                rs_error("--encrypt-to %s", err.data);
+                rs_buf_free(&err);
+                return false;
+            }
+            rs_buf_free(&err);
+            pq++;
+        }
+    }
+    if (pq > 0 && pq < o->nrecipients)
+    {
+        rs_error("--encrypt-to: some of the keys are post-quantum keys (restate keygen) and some "
+                 "OpenPGP keys; a file is sealed to one kind, or the OpenPGP key would be the "
+                 "way in: give one kind");
+        return false;
+    }
+    if (pq > RS_SEAL_MAX_RECIPIENTS)
+    {
+        rs_error("--encrypt-to: at most %d post-quantum keys", RS_SEAL_MAX_RECIPIENTS);
+        return false;
+    }
+    if (o->nrecipients > 0 && pq == 0 && !rs_program_path(RS_PROG_GPG))
+    {
+        rs_error("--encrypt-to needs gpg, which is not installed (or not owned by root)");
+        return false;
+    }
+    return true;
+}
+
+/* Post-quantum keys seal repositories; an image is encrypted with OpenPGP's
+ * keys as it always was. False, having said so, for one to an image. */
+static bool image_keys_usable(const struct rs_options *o)
+{
+    if (post_quantum_keys(o))
+    {
+        rs_error("--encrypt-to: post-quantum keys (restate keygen) seal a repository's files; "
+                 "an image is encrypted to OpenPGP keys. Capture into a repository, or give "
+                 "an OpenPGP key");
+        return false;
     }
     return true;
 }
@@ -2519,9 +2585,9 @@ int rs_cmd_capture(const struct rs_options *o)
         rs_error("--encrypt-to: %s is a repository that is not encrypted; make an encrypted one "
                  "with restate init --encrypt-to KEYFILE DIR", o->output);
         status = RESTATE_EXIT_TROUBLE;
-    } else if (o->nrecipients > 0 && !rs_program_path(RS_PROG_GPG))
+    } else if (status == RESTATE_EXIT_OK &&
+               (!recipients_usable(o) || (!rs_repo_is(o->output) && !image_keys_usable(o))))
     {
-        rs_error("--encrypt-to needs gpg, which is not installed (or not owned by root)");
         status = RESTATE_EXIT_TROUBLE;
     }
     if (status == RESTATE_EXIT_OK && o->sign_with && !signing_possible(o->sign_with))
@@ -2611,6 +2677,47 @@ int rs_cmd_init(const struct rs_options *o)
                       "restate capture -o %s\n", o->args[0], o->args[0]);
     }
     return RESTATE_EXIT_OK;
+}
+
+/*
+ * A post-quantum key pair (seal.h): NAME.pub, to give --encrypt-to, and
+ * NAME.sec, to give --decrypt-with and to keep somewhere safe -- it is the
+ * only way back into what is sealed to it.
+ */
+int rs_cmd_keygen(const struct rs_options *o)
+{
+    struct rs_buf   err;
+    char            id[17];
+    char           *pub = rs_xasprintf("%s.pub", o->args[0]);
+    char           *sec = rs_xasprintf("%s.sec", o->args[0]);
+    int             status = RESTATE_EXIT_OK;
+
+    rs_buf_init(&err);
+    if (!rs_seal_keygen(o->args[0], id, &err))
+    {
+        rs_error("keygen: %s", err.data);
+        status = RESTATE_EXIT_TROUBLE;
+    } else
+    {
+        struct rs_jval *k = rs_jobj_add(rs_result(), "keygen");
+
+        rs_jval_set_object(k);
+        rs_jobj_str(k, "id", id);
+        rs_jobj_str(k, "kem", RS_SEAL_KEM);
+        rs_jobj_str(k, "public", pub);
+        rs_jobj_str(k, "secret", sec);
+        if (!o->quiet)
+        {
+            (void)fprintf(stderr, "restate: made the post-quantum key %s (%s): encrypt to %s "
+                          "(--encrypt-to), decrypt with %s (--decrypt-with), and keep %s "
+                          "somewhere safe -- without it, nothing sealed to this key can be "
+                          "read\n", id, RS_SEAL_KEM, pub, sec, sec);
+        }
+    }
+    rs_buf_free(&err);
+    free(pub);
+    free(sec);
+    return status;
 }
 
 OUTPUT_HELD_BEGIN
@@ -3656,13 +3763,26 @@ int rs_cmd_ingest(const struct rs_options *o)
  * for: in `doc` and, a line a key, in `text`. */
 static void du_keys(struct rs_jval *doc, struct rs_buf *text, const struct rs_repo_keys *keys)
 {
-    struct rs_jval *obj = rs_jobj_add(doc, "keys");
+    struct rs_jval *obj;
     size_t          i;
     size_t          k;
 
-    rs_jval_set_object(obj);
+    /* Everything of doc's before "keys": a member added after it would
+     * move it. */
     rs_jobj_u64(doc, "encrypted_files", keys->files);
     rs_jobj_u64(doc, "unreadable_files", keys->unreadable);
+    /* How its files are wrapped, for a program to show: all to OpenPGP keys
+     * (RSA, or whatever the keys are), all to post-quantum ones, or some of
+     * each while it moves from one to the other. */
+    rs_jobj_u64(doc, "post_quantum_files", keys->files_post_quantum);
+    rs_jobj_u64(doc, "openpgp_files", keys->files - keys->files_post_quantum);
+    rs_jobj_str(doc, "wrapping",
+                keys->files == 0                         ? "none"
+                : keys->files_post_quantum == 0          ? "openpgp"
+                : keys->files_post_quantum == keys->files ? "post-quantum"
+                                                          : "mixed");
+    obj = rs_jobj_add(doc, "keys");
+    rs_jval_set_object(obj);
     for (i = 0; i < keys->nkeys; i++)
     {
         const struct rs_repo_key_use *u = &keys->keys[i];
@@ -3680,9 +3800,16 @@ static void du_keys(struct rs_jval *doc, struct rs_buf *text, const struct rs_re
             rs_jval_set_string(rs_jarr_add(snaps), u->snapshots[k]);
         }
         rs_jobj_bool(j, "chunk_key", u->chunk_key);
+        rs_jobj_str(j, "kind", u->post_quantum ? "post-quantum" : "openpgp");
         rs_human_size(u->bytes, size, sizeof(size));
-        rs_buf_addf(text, "encrypted to %s: %zu packs %s, %zu snapshots%s\n", u->id, u->packs,
-                    size, u->nsnapshots, u->chunk_key ? ", the chunking key" : "");
+        rs_buf_addf(text, "encrypted to %s%s: %zu packs %s, %zu snapshots%s\n", u->id,
+                    u->post_quantum ? " (post-quantum)" : "", u->packs, size, u->nsnapshots,
+                    u->chunk_key ? ", the chunking key" : "");
+    }
+    if (keys->files > 0)
+    {
+        rs_buf_addf(text, "%zu of %zu encrypted files sealed to post-quantum keys\n",
+                    keys->files_post_quantum, keys->files);
     }
     if (keys->unreadable > 0)
     {
@@ -3985,6 +4112,19 @@ int rs_cmd_features(const struct rs_options *o)
         rs_jobj_bool(w, "registry_hives", true);
     }
 #endif
+    /* How a repository can be encrypted: to OpenPGP keys, through gpg where
+     * it is here; and, from 5.1, sealed to restate's own post-quantum keys
+     * (restate keygen), which needs nothing but restate. A program deciding
+     * whether to give a repository a post-quantum key asks this, of every
+     * restate and restate-proxy that writes to it. */
+    {
+        struct rs_jval *e = rs_jobj_add(&doc, "encryption");
+
+        rs_jval_set_object(e);
+        rs_jobj_bool(e, "openpgp", rs_program_path(RS_PROG_GPG) != NULL);
+        rs_jobj_str(e, "post_quantum", RS_SEAL_KEM);
+        rs_jobj_str(e, "library", rs_crypto_library());
+    }
     list = rs_jobj_add(&doc, "commands");
     rs_jval_set_array(list);
     for (i = 0; (name = rs_command_name_at(i)) != NULL; i++)
@@ -4807,13 +4947,9 @@ int rs_cmd_export(const struct rs_options *o)
         rs_error("export writes an image to a file: give one with -o FILE.tar");
         return RESTATE_EXIT_TROUBLE;
     }
-    if ((o->nrecipients > 0 && !rs_program_path(RS_PROG_GPG)) ||
+    if (!recipients_usable(o) || !image_keys_usable(o) ||
         (o->sign_with && !signing_possible(o->sign_with)))
     {
-        if (o->nrecipients > 0 && !rs_program_path(RS_PROG_GPG))
-        {
-            rs_error("--encrypt-to needs gpg, which is not installed (or not owned by root)");
-        }
         return RESTATE_EXIT_TROUBLE;
     }
     for (k = 0; k < o->nrecipients; k++)
@@ -7485,6 +7621,8 @@ static int dispatch(const struct rs_options *o)
         return rs_cmd_rules(o);
     case CMD_INIT:
         return rs_cmd_init(o);
+    case CMD_KEYGEN:
+        return rs_cmd_keygen(o);
     case CMD_SNAPSHOTS:
         return rs_cmd_snapshots(o);
     case CMD_PRUNE:
@@ -7592,13 +7730,46 @@ static bool take_secrets(const struct rs_options *o)
     }
     if (ok && o->ndecrypt_with > 0)
     {
+        /* Each to its own: restate's post-quantum secret keys (keygen's .sec
+         * files) held here, OpenPGP's imported for gpg. Both may be given,
+         * for a repository sealed both ways over its life. */
+        const char **pq = rs_xcalloc(o->ndecrypt_with, sizeof(*pq));
+        const char **pgp = rs_xcalloc(o->ndecrypt_with, sizeof(*pgp));
+        size_t       npq = 0;
+        size_t       npgp = 0;
+        size_t       k;
+
+        for (k = 0; k < o->ndecrypt_with; k++)
+        {
+            enum rs_seal_file kind = rs_seal_file_kind(o->decrypt_with[k]);
+
+            if (kind == RS_SEAL_PUBLIC)
+            {
+                rs_error("--decrypt-with %s: a public key; give its secret half, the .sec file",
+                         o->decrypt_with[k]);
+                ok = false;
+            } else if (kind == RS_SEAL_SECRET)
+            {
+                pq[npq++] = o->decrypt_with[k];
+            } else
+            {
+                pgp[npgp++] = o->decrypt_with[k];
+            }
+        }
         rs_buf_init(&err);
-        ok = rs_pgp_use_secret_key(o->decrypt_with, o->ndecrypt_with, &err);
-        if (!ok)
+        if (ok && npq > 0 && !rs_seal_use_secret_keys(pq, npq, &err))
+        {
+            rs_error("--decrypt-with %s", err.data);
+            ok = false;
+        }
+        if (ok && npgp > 0 && !rs_pgp_use_secret_key(pgp, npgp, &err))
         {
             rs_error("--decrypt-with: %s", err.data);
+            ok = false;
         }
         rs_buf_free(&err);
+        free(pq);
+        free(pgp);
     }
     return ok;
 }
@@ -7695,6 +7866,7 @@ int rs_cmd_run(const struct rs_options *given)
     }
     /* The key goes before a held signal ends restate, which would leave it. */
     rs_pgp_forget_secret_key();
+    rs_seal_forget_secret_keys();
     let_stops();
     rs_pgp_set_passphrase(NULL);
     rs_image_set_stage_dir(NULL);

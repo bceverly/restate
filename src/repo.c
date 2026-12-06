@@ -38,6 +38,7 @@
 #include "pgp.h"
 #include "progress.h"
 #include "remote.h"
+#include "seal.h"
 #include "sha256.h"
 #include "store.h"
 #include "tar.h"
@@ -70,6 +71,9 @@
 /* A pack's .idx, a snapshot's kit and its info are small; anything larger is
  * not one restate wrote. */
 #define SMALL_MAX      ((size_t)256 * 1024 * 1024)
+/* The most a chunk key's file holds: 64 hex digits, encrypted to up to 16
+ * keys -- a post-quantum header to each is 1720 bytes (seal.h). */
+#define CHUNK_KEY_MAX  ((size_t)64 * 1024)
 #define NAME_MAX_LEN   64
 /* A repository's identity, which names its cache: 16 random bytes in hex. */
 #define ID_LEN         32
@@ -386,10 +390,26 @@ static bool read_pack_list(const struct rs_store *st, const char *name, char ***
 struct zout {
     struct rs_gzip gz;
     struct rs_pgp  pg;
+    struct rs_seal seal;
     bool           gzip;
     bool           sealed;
+    bool           pq;      /* sealed with restate's own (seal.h), not gpg */
     int            fd;
 };
+
+/* Whether the keys in `recips` are restate's post-quantum ones (seal.h) --
+ * the run's are all of one kind, which the command checked -- rather than
+ * OpenPGP keys. */
+static bool pq_keys(const char *const *recips, size_t n)
+{
+    return n > 0 && rs_seal_file_kind(recips[0]) == RS_SEAL_PUBLIC;
+}
+
+/* Whether a file's first bytes are encrypted, either way. */
+static bool sealed_head(const unsigned char *head, size_t len)
+{
+    return rs_pgp_detect(head, len) || rs_seal_detect(head, len);
+}
 
 static bool zout_open(struct zout *z, int out, bool gzip, const char *const *recips, size_t n,
                       struct rs_buf *err)
@@ -398,28 +418,35 @@ static bool zout_open(struct zout *z, int out, bool gzip, const char *const *rec
 
     memset(z, 0, sizeof(*z));
     z->pg.fd = -1;
+    z->seal.fd = -1;
     z->gz.fd = -1;
     z->gzip = gzip;
     z->sealed = n > 0;
+    z->pq = pq_keys(recips, n);
     z->fd = out;
     if (z->sealed)
     {
-        ok = rs_pgp_encrypt(recips, n, out, &z->pg, err);
-        z->fd = z->pg.fd;
+        ok = z->pq ? rs_seal_encrypt(recips, n, out, &z->seal, err)
+                   : rs_pgp_encrypt(recips, n, out, &z->pg, err);
+        z->fd = z->pq ? z->seal.fd : z->pg.fd;
     }
     if (ok && gzip)
     {
         ok = rs_gzip_compress(z->fd, &z->gz, err);
         if (z->sealed)
         {
-            (void)close(z->pg.fd);
-            z->pg.fd = -1;
+            /* gzip has its own: with ours closed, the end of gzip's output
+             * is the end of what is encrypted. */
+            int *ours = z->pq ? &z->seal.fd : &z->pg.fd;
+
+            (void)close(*ours);
+            *ours = -1;
         }
         z->fd = ok ? z->gz.fd : -1;
     }
-    if (!ok && z->sealed && z->pg.pid > 0)
+    if (!ok && z->sealed && (z->pq ? z->seal.job != NULL : z->pg.pid > 0))
     {
-        (void)rs_pgp_finish(&z->pg, true, err);
+        (void)(z->pq ? rs_seal_finish(&z->seal, true, err) : rs_pgp_finish(&z->pg, true, err));
         z->sealed = false;
     }
     return ok;
@@ -434,7 +461,8 @@ static bool zout_close(struct zout *z, bool failed, struct rs_buf *err)
     {
         ok = false;
     }
-    if (z->sealed && !rs_pgp_finish(&z->pg, failed, err))
+    if (z->sealed && !(z->pq ? rs_seal_finish(&z->seal, failed, err)
+                             : rs_pgp_finish(&z->pg, failed, err)))
     {
         ok = false;
     }
@@ -448,8 +476,10 @@ static bool zout_close(struct zout *z, bool failed, struct rs_buf *err)
 struct zin {
     struct rs_gzip gz;
     struct rs_pgp  pg;
+    struct rs_seal seal;
     bool           gzip;
     bool           sealed;
+    bool           pq;
     int            fd;
 };
 
@@ -461,28 +491,32 @@ static bool zin_open(struct zin *z, int in, bool gzip, struct rs_buf *err)
 
     memset(z, 0, sizeof(*z));
     z->pg.fd = -1;
+    z->seal.fd = -1;
     z->gz.fd = -1;
     z->gzip = gzip;
-    z->sealed = got > 0 && rs_pgp_detect(head, (size_t)got);
+    z->pq = got > 0 && rs_seal_detect(head, (size_t)got);
+    z->sealed = z->pq || (got > 0 && rs_pgp_detect(head, (size_t)got));
     z->fd = in;
     if (z->sealed)
     {
-        ok = rs_pgp_decrypt(in, &z->pg, err);
-        z->fd = z->pg.fd;
+        ok = z->pq ? rs_seal_decrypt(in, &z->seal, err) : rs_pgp_decrypt(in, &z->pg, err);
+        z->fd = z->pq ? z->seal.fd : z->pg.fd;
     }
     if (ok && gzip)
     {
         ok = rs_gzip_decompress(z->fd, &z->gz, err);
         if (z->sealed)
         {
-            (void)close(z->pg.fd);
-            z->pg.fd = -1;
+            int *ours = z->pq ? &z->seal.fd : &z->pg.fd;
+
+            (void)close(*ours);
+            *ours = -1;
         }
         z->fd = ok ? z->gz.fd : -1;
     }
-    if (!ok && z->sealed && z->pg.pid > 0)
+    if (!ok && z->sealed && (z->pq ? z->seal.job != NULL : z->pg.pid > 0))
     {
-        (void)rs_pgp_finish(&z->pg, true, err);
+        (void)(z->pq ? rs_seal_finish(&z->seal, true, err) : rs_pgp_finish(&z->pg, true, err));
         z->sealed = false;
     }
     return ok;
@@ -497,11 +531,14 @@ static bool zin_close(struct zin *z, bool abandon, struct rs_buf *err)
     {
         ok = false;
     }
-    if (z->sealed && !rs_pgp_finish(&z->pg, abandon, err))
+    if (z->sealed && !(z->pq ? rs_seal_finish(&z->seal, abandon, err)
+                             : rs_pgp_finish(&z->pg, abandon, err)))
     {
         ok = false;
     }
-    if (!ok && z->sealed && !abandon)
+    /* restate's own sealing says why itself: which keys, and that none of
+     * them was given, or that the file was changed. */
+    if (!ok && z->sealed && !z->pq && !abandon)
     {
         rs_buf_addf(err, "; it could not be decrypted: the secret key for it is not in %s, or "
                     "its passphrase was not given", rs_pgp_key_place());
@@ -526,6 +563,20 @@ static bool slurp_sealed(const char *path, int fd, bool gzip, size_t max, struct
     rs_buf_add(out, "", 0);
     if (!zin_open(&z, fd, gzip, err))
     {
+        /* Encrypted all the same: a file whose key is not given fails
+         * here, before anything is started. */
+        if (sealed)
+        {
+            *sealed = z.sealed;
+        }
+        if (err->len > 0 && !rs_starts_with(err->data, path))
+        {
+            char *why = rs_xstrdup(err->data);
+
+            rs_buf_reset(err);
+            rs_buf_addf(err, "%s: %s", path, why);
+            free(why);
+        }
         return false;
     }
     if (sealed)
@@ -594,7 +645,7 @@ static bool read_sealed(const struct rs_store *st, const char *name, size_t max,
         return false;
     }
     got = pread(fd, head, sizeof(head), 0);
-    if (!decrypt && got > 0 && rs_pgp_detect(head, (size_t)got))
+    if (!decrypt && got > 0 && sealed_head(head, (size_t)got))
     {
         *sealed = true;
         rs_buf_addf(err, "%s: it is encrypted", path);
@@ -781,6 +832,7 @@ struct rs_repo {
     int                readers_fd;
     int                version;    /* of its format: 1 or 2 */
     bool               encrypted;
+    bool               post_quantum;  /* "post-quantum" in its marker */
     char               id[ID_LEN + 1];
     char              *cache;      /* this machine's cache of it, if it is encrypted */
     const char *const *recips;     /* the keys to encrypt to, given for this run */
@@ -891,10 +943,12 @@ static void random_id(char out[ID_LEN + 1])
 }
 
 /* What a version 2 marker says: "restate-repository 2", "id HEX" and, for an
- * encrypted one, "encrypted". */
-static char *marker_text(const char *id, bool encrypted)
+ * encrypted one, "encrypted" -- and "post-quantum", once anything in it is
+ * sealed with restate's own keys. */
+static char *marker_text(const char *id, bool encrypted, bool post_quantum)
 {
-    return rs_xasprintf(REPO_FORMAT_2 "id %s\n%s", id, encrypted ? "encrypted\n" : "");
+    return rs_xasprintf(REPO_FORMAT_2 "id %s\n%s%s", id, encrypted ? "encrypted\n" : "",
+                        encrypted && post_quantum ? "post-quantum\n" : "");
 }
 
 /*
@@ -943,6 +997,12 @@ static bool parse_marker(const char *text, struct rs_repo *r, bool *newer)
         } else if (len == 9 && strncmp(p, "encrypted", 9) == 0)
         {
             r->encrypted = true;
+        } else if (len == 12 && strncmp(p, "post-quantum", 12) == 0 && r->encrypted)
+        {
+            /* Some of it sealed with restate's post-quantum keys (seal.h),
+             * which a restate before 5.1 would misread: this line is what
+             * makes one refuse the repository instead. */
+            r->post_quantum = true;
         } else
         {
             return false;   /* something a later restate knows of */
@@ -1217,7 +1277,7 @@ bool rs_repo_init(const char *dir, bool encrypted, struct rs_buf *err)
         char *text;
 
         random_id(id);
-        text = marker_text(id, encrypted);
+        text = marker_text(id, encrypted, false);
         ok = rs_store_write_new(store, RS_REPO_MARKER, text, strlen(text), err);
         free(text);
         rs_store_sync_dir(store, "");
@@ -1520,7 +1580,7 @@ static bool upgrade(struct rs_repo *r, struct rs_buf *err)
     bool  ok;
 
     random_id(r->id);
-    text = marker_text(r->id, false);
+    text = marker_text(r->id, false, false);
     (void)rs_store_remove(r->st, tmp, true);
     ok = rs_store_write_new(r->st, tmp, text, strlen(text), err);
     /* Its directory append-only where protect made it so: root's prune
@@ -1538,6 +1598,53 @@ static bool upgrade(struct rs_repo *r, struct rs_buf *err)
     {
         rs_store_sync_dir(r->st, "");
         r->version = 2;
+    }
+    free(text);
+    free(tmp);
+    return ok;
+}
+
+/*
+ * The marker given its "post-quantum" line, before the first file sealed with
+ * restate's own keys is put in the repository: from then on, a restate that
+ * cannot read them refuses it as a newer restate's rather than misreading
+ * them. A repository behind restate-proxy is marked by the proxy, when it
+ * takes the first such file in (rs_repo_ingest).
+ */
+static bool mark_post_quantum(struct rs_repo *r, struct rs_buf *err)
+{
+    char *text;
+    char *tmp;
+    bool  ok;
+
+    if (r->post_quantum || rs_store_remote(r->st))
+    {
+        return true;
+    }
+    if (!r->encrypted || r->version != 2)
+    {
+        rs_buf_addf(err, "%s: only an encrypted repository holds post-quantum sealed files",
+                    r->dir);
+        return false;
+    }
+    text = marker_text(r->id, true, true);
+    tmp = rs_xasprintf(".%s.pq", RS_REPO_MARKER);
+    (void)rs_store_remove(r->st, tmp, true);
+    ok = rs_store_write_new(r->st, tmp, text, strlen(text), err);
+    if (ok && rs_store_rename(r->st, tmp, RS_REPO_MARKER, true) != 0)
+    {
+        char *final = rs_store_path(r->st, RS_REPO_MARKER);
+
+        rs_buf_addf(err, "%s: %s; it is not marked as holding post-quantum sealed files, so "
+                    "none is written", final, strerror(errno));
+        (void)rs_store_remove(r->st, tmp, true);
+        free(final);
+        ok = false;
+    }
+    if (ok)
+    {
+        rs_store_sync_dir(r->st, "");
+        r->post_quantum = true;
     }
     free(text);
     free(tmp);
@@ -2407,8 +2514,13 @@ static bool parse_index(const struct rs_buf *gz, const char *label, struct rs_in
     }
     if (ok && !slurp_fd(label, fileno(tmp), true, RS_IMAGE_INDEX_MAX, &text, err))
     {
-        rs_buf_reset(err);
-        rs_buf_addf(err, "%s: its index could not be read", label);
+        /* restate's own sealing says why it could not be opened -- which
+         * keys, and that none was given; anything else, in a word. */
+        if (!rs_seal_detect((const unsigned char *)(gz->data ? gz->data : ""), gz->len))
+        {
+            rs_buf_reset(err);
+            rs_buf_addf(err, "%s: its index could not be read", label);
+        }
         ok = false;
     }
     if (tmp)
@@ -3261,23 +3373,38 @@ static bool publish_once(const struct rs_store *st, const char *tmp, const char 
 
 /* What a file is encrypted to, from the session keys at its head: how many
  * key ids are in `ids`, and whether it is encrypted at all in `sealed`. */
-#define KEYS_HEAD 16384   /* room for a session key to each of many RSA keys */
+#define KEYS_HEAD 32768   /* room for a session key to each of many RSA keys, or a
+                           * post-quantum header to 16 keys (seal.h) */
 #define KEYS_MAX  32
 
-static size_t sealed_to(const struct rs_store *st, const char *name, char ids[][17], bool *sealed)
+static size_t sealed_to_kind(const struct rs_store *st, const char *name, char ids[][17],
+                             bool *sealed, bool *pq)
 {
     unsigned char *head = rs_xmalloc(KEYS_HEAD);
     ssize_t        got = rs_store_peek(st, name, head, KEYS_HEAD);
     size_t         n = 0;
 
     *sealed = false;
-    if (got > 0 && rs_pgp_detect(head, (size_t)got))
+    *pq = false;
+    if (got > 0 && rs_seal_detect(head, (size_t)got))
+    {
+        *sealed = true;
+        *pq = true;
+        n = rs_seal_recipients(head, (size_t)got, ids, KEYS_MAX, NULL);
+    } else if (got > 0 && rs_pgp_detect(head, (size_t)got))
     {
         *sealed = true;
         n = rs_pgp_recipients(head, (size_t)got, ids, KEYS_MAX);
     }
     free(head);
     return n;
+}
+
+static size_t sealed_to(const struct rs_store *st, const char *name, char ids[][17], bool *sealed)
+{
+    bool pq;
+
+    return sealed_to_kind(st, name, ids, sealed, &pq);
 }
 
 /* Whether files `a` and `b` are encrypted to the same keys, as sets. */
@@ -3520,6 +3647,10 @@ struct rs_repo_writer *rs_repo_writer_begin(struct rs_repo *r, struct rs_buf *er
     {
         rs_buf_addf(err, "%s: it is not encrypted, so --encrypt-to cannot be used with it; "
                     "make an encrypted repository with restate init --encrypt-to", r->dir);
+        return NULL;
+    }
+    if (pq_keys(r->recips, r->nrecips) && !mark_post_quantum(r, err))
+    {
         return NULL;
     }
     w = rs_xcalloc(1, sizeof(*w));
@@ -6213,6 +6344,15 @@ bool rs_repo_prune(struct rs_repo *r, const struct rs_repo_keep *keep, bool dry_
     bool   ok;
 
     memset(out, 0, sizeof(*out));
+    /* Marked before a pack it rewrites is sealed with post-quantum keys. */
+    if (!dry_run && r->encrypted && pq_keys(r->recips, r->nrecips) &&
+        !mark_post_quantum(r, err))
+    {
+        rs_repo_free_names(names, n);
+        free(left);
+        free(kept);
+        return false;
+    }
     rs_repo_choose(names, n, keep, kept);
     for (i = 0; i < n; i++)
     {
@@ -6969,13 +7109,18 @@ static bool *sealed_files(const struct rs_store *st, struct rs_repo_keys *out, c
     for (i = 0; i < npaths; i++)
     {
         bool   sealed;
-        size_t n = sealed_to(st, paths[i], ids, &sealed);
+        bool   pq;
+        size_t n = sealed_to_kind(st, paths[i], ids, &sealed, &pq);
 
         out->unreadable += sealed && n == 0 ? 1 : 0;
         out->files += n > 0 ? 1 : 0;
+        out->files_post_quantum += n > 0 && pq ? 1 : 0;
         for (k = 0; k < n && nat < sizeof(at) / sizeof(at[0]); k++)
         {
-            at[nat++] = (size_t)(key_use(out, ids[k]) - out->keys);
+            struct rs_repo_key_use *u = key_use(out, ids[k]);
+
+            u->post_quantum = pq;
+            at[nat++] = (size_t)(u - out->keys);
         }
     }
     hit = rs_xcalloc(out->nkeys + 1, sizeof(*hit));
@@ -8522,15 +8667,16 @@ static int sealed_file(const struct rs_store *st, const char *name)
     {
         return -1;
     }
-    return got > 0 && rs_pgp_detect(head, (size_t)got) ? 1 : 0;
+    return got > 0 && sealed_head(head, (size_t)got) ? 1 : 0;
 }
 
 /* Whether the staged file `name` is encrypted exactly when `r` is: what is
  * wrong with it into `err`, as `label` names it, if not. */
-static bool sealed_as_repo(const struct rs_repo *r, const char *name, const char *label,
+static bool sealed_as_repo(struct rs_repo *r, const char *name, const char *label,
                            struct rs_buf *err)
 {
-    int sealed = sealed_file(r->st, name);
+    int           sealed = sealed_file(r->st, name);
+    unsigned char head[16];
 
     if (sealed < 0)
     {
@@ -8542,6 +8688,12 @@ static bool sealed_as_repo(const struct rs_repo *r, const char *name, const char
         rs_buf_addf(err, "%s: %s, and %s is %s", label,
                     sealed ? "it is encrypted" : "it is not encrypted", r->dir,
                     r->encrypted ? "an encrypted repository" : "not encrypted");
+        return false;
+    }
+    /* Sealed with post-quantum keys: the marker says so before it is in. */
+    if (sealed == 1 && rs_store_peek(r->st, name, head, sizeof(head)) == (ssize_t)sizeof(head) &&
+        rs_seal_detect(head, sizeof(head)) && !mark_post_quantum(r, err))
+    {
         return false;
     }
     return true;
@@ -8560,7 +8712,7 @@ static const char *const ingest_ext[] = { "tar.gz", "sum", "seek", "idx" };
  * .sum is all there is to go by, and everything but the .sum has to be
  * encrypted.
  */
-static bool pack_staged_ok(const struct rs_repo *r, const char *name, char *const *stage,
+static bool pack_staged_ok(struct rs_repo *r, const char *name, char *const *stage,
                            struct rs_buf *err)
 {
     struct rs_buf text;
@@ -9126,11 +9278,21 @@ bool rs_repo_ingest_chunk_key(struct rs_repo *r, const char *path, const char *n
         rs_store_free(files);
         return false;
     }
-    if (st.size > 4096 || sealed_file(files, path) != 1)
+    if (st.size > CHUNK_KEY_MAX || sealed_file(files, path) != 1)
     {
         rs_buf_addf(err, "%s: not a chunk key restate wrote", name);
         rs_store_free(files);
         return false;
+    }
+    {
+        unsigned char head[16];
+
+        if (rs_store_peek(files, path, head, sizeof(head)) == (ssize_t)sizeof(head) &&
+            rs_seal_detect(head, sizeof(head)) && !mark_post_quantum(r, err))
+        {
+            rs_store_free(files);
+            return false;
+        }
     }
     /* Copied in beside where it goes, and then put there only if nothing is:
      * two captures that each made one keep the first. */

@@ -75,6 +75,9 @@ sign an image or snapshot already written, with \-\-sign\-with: so a capture run
 \fBinit\fR \fIDIR\fR
 make an empty repository at DIR: captures into it (\-o DIR) are kept as snapshots, each file's content stored once, and only what changed is read
 .TP
+\fBkeygen\fR \fINAME\fR
+make a post\-quantum key pair (ML\-KEM\-1024 with X448) for an encrypted repository: NAME.pub to encrypt to (\-\-encrypt\-to), NAME.sec, made 0600, to decrypt with (\-\-decrypt\-with); neither may be there already
+.TP
 \fBsnapshots\fR \fIREPO\fR
 list the snapshots in a repository, oldest first; REPO::NAME names one wherever an image can be named, and REPO alone its newest
 .TP
@@ -161,13 +164,13 @@ record expendable paths too: caches, logs, downloaded packages
 capture: keep the content of baseline files too, not only their digests
 .TP
 \-\-encrypt\-to=KEYFILE
-capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time
+capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time. Into a repository, KEYFILE may instead be a post\-quantum key (restate keygen's NAME.pub), which needs no gpg; the keys given are all of one kind
 .TP
 \-\-sign\-with=KEYFILE
 capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys)
 .TP
 \-\-decrypt\-with=KEYFILE
-decrypt with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), imported into a GnuPG home made for the run and removed after, rather than with this user's own; repeatable, for snapshots encrypted to different keys (see ENCRYPTION)
+decrypt with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), imported into a GnuPG home made for the run and removed after, rather than with this user's own, or with the post\-quantum secret key in KEYFILE (restate keygen's NAME.sec); repeatable, for snapshots encrypted to different keys (see ENCRYPTION)
 .TP
 \-\-trusted\-key=KEYFILE
 restore, verify, diff, status, list, export: accept an image or snapshot only if it is signed by the OpenPGP public key in KEYFILE (gpg \-\-export); autoinstall: have the restore check that; repeatable
@@ -2275,6 +2278,52 @@ snapshots it keeps stay as they are.
 .B du
 says which keys the repository's files are still encrypted to: a key it no
 longer names can be retired.
+.PP
+.B Post-quantum keys.
+The OpenPGP keys above are, in practice, RSA or elliptic-curve keys, which a
+large enough quantum computer could break; and a repository kept for years,
+off-site above all, is what would be copied now to be read then. Into a
+repository,
+.B \-\-encrypt\-to
+takes instead a key
+.B restate keygen
+.I NAME
+makes:
+.IR NAME .pub
+to encrypt to and
+.IR NAME .sec
+(mode 0600) to decrypt with, given to
+.B \-\-decrypt\-with
+as an OpenPGP key is. Each file's key is then wrapped with a hybrid of
+ML-KEM-1024 and X448, which holds while either does, and the data is in
+AES-256-GCM segments, each authenticated, the last marked as the last: a file
+changed, reordered or cut short does not decrypt. It needs no gpg; the
+cryptography is the OpenSSL restate is built with
+.RB ( restate\ \-\-version
+names it). The keys given are all of one kind: a file sealed to an RSA key as
+well would be no safer than RSA. Images are still encrypted to OpenPGP keys.
+.PP
+An encrypted repository moves to post-quantum keys as it moves to any new
+key: give the new public key alone from then on. Before the first file sealed
+that way goes in, its
+.I restate\-repository
+marker gains the line
+.IR post\-quantum ,
+which a restate before 5.1 does not know, and refuses the repository for
+rather than misread it; behind
+.BR restate\-proxy (8),
+the proxy adds it, as it takes the first such file in. Until every machine
+that writes to the repository, and the proxy, can read them, give it no
+post-quantum key.
+.B du
+says, of each key, whether it is a post-quantum one, and of the files, how
+many are sealed to such keys
+.RB ( wrapping :
+.IR openpgp ,
+.IR mixed
+or
+.I post\-quantum
+in its JSON).
 .PP
 A key given with
 .B \-\-decrypt\-with

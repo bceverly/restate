@@ -489,6 +489,16 @@ is. It is the last thing a capture commits.
   the time it was taken, and two in one second are told apart by a number
   after it, so the client tries the next name.
 
+**Post-quantum sealed files.** A pack, snapshot file or chunk key sealed
+to a post-quantum key (`restate keygen`; restate's own format, beginning
+`rs-seal`) is taken as an encrypted one is. Before the first is put in the
+repository, the proxy gives the repository's marker the line
+`post-quantum`, which only the client could not: an older restate then
+refuses the repository as a newer restate's, rather than misread what is
+sealed. The proxy holds no key, and decrypts nothing, either way. A proxy
+before 5.1 refuses such a file (`422`): it is not encrypted as it knows
+encryption.
+
 **A chunk key** is put in place only if nothing of that name is there: `201`
 if it was, `200` if something was there already, which is kept. A capture
 reads the chunk keys again afterwards, as it does on a share where two

@@ -46,3 +46,17 @@
    fun:OPENSSL_init_crypto
    ...
 }
+
+# OpenSSL's AES-GCM, comparing the tag it computed with the one given, under
+# a key derived by HKDF-SHA-384 (src/seal.c). valgrind cannot follow the
+# AVX2 assembly OpenSSL hashes with on some processors -- GitHub's runners
+# among them -- and takes what it wrote on its stack for uninitialized, so
+# that every comparison made with the key derived from it is reported. Only
+# that one comparison, inside OpenSSL, and only as a conditional jump: an
+# uninitialized value of restate's reaching it from anywhere else would still
+# be reported where restate uses it.
+{
+   openssl-gcm-tag-after-avx2-hash
+   Memcheck:Cond
+   fun:ossl_gcm_stream_final
+}

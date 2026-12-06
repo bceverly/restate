@@ -2073,6 +2073,52 @@ snapshots it keeps stay as they are.
 says which keys the repository's files are still encrypted to: a key it no
 longer names can be retired.
 .PP
+.B Post-quantum keys.
+The OpenPGP keys above are, in practice, RSA or elliptic-curve keys, which a
+large enough quantum computer could break; and a repository kept for years,
+off-site above all, is what would be copied now to be read then. Into a
+repository,
+.B \-\-encrypt\-to
+takes instead a key
+.B restate keygen
+.I NAME
+makes:
+.IR NAME .pub
+to encrypt to and
+.IR NAME .sec
+(mode 0600) to decrypt with, given to
+.B \-\-decrypt\-with
+as an OpenPGP key is. Each file's key is then wrapped with a hybrid of
+ML-KEM-1024 and X448, which holds while either does, and the data is in
+AES-256-GCM segments, each authenticated, the last marked as the last: a file
+changed, reordered or cut short does not decrypt. It needs no gpg; the
+cryptography is the OpenSSL restate is built with
+.RB ( restate\ \-\-version
+names it). The keys given are all of one kind: a file sealed to an RSA key as
+well would be no safer than RSA. Images are still encrypted to OpenPGP keys.
+.PP
+An encrypted repository moves to post-quantum keys as it moves to any new
+key: give the new public key alone from then on. Before the first file sealed
+that way goes in, its
+.I restate\-repository
+marker gains the line
+.IR post\-quantum ,
+which a restate before 5.1 does not know, and refuses the repository for
+rather than misread it; behind
+.BR restate\-proxy (8),
+the proxy adds it, as it takes the first such file in. Until every machine
+that writes to the repository, and the proxy, can read them, give it no
+post-quantum key.
+.B du
+says, of each key, whether it is a post-quantum one, and of the files, how
+many are sealed to such keys
+.RB ( wrapping :
+.IR openpgp ,
+.IR mixed
+or
+.I post\-quantum
+in its JSON).
+.PP
 A key given with
 .B \-\-decrypt\-with
 is imported into a GnuPG home of restate's own. libgcrypt 1.12.0 cannot use

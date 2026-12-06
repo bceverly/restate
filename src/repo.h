@@ -416,12 +416,14 @@ struct rs_repo_key_use {
     char   **snapshots;     /* the snapshots with a file of their own encrypted to it */
     size_t   nsnapshots;
     bool     chunk_key;     /* the chunking key is encrypted to it */
+    bool     post_quantum;  /* a key restate keygen made (seal.h), not an OpenPGP key */
 };
 
 struct rs_repo_keys {
     struct rs_repo_key_use *keys;     /* in the order they are first met */
     size_t                  nkeys;
     size_t                  files;    /* files encrypted to a key named here */
+    size_t                  files_post_quantum; /* of them, sealed to post-quantum keys */
     size_t                  unreadable; /* encrypted files whose keys could not be read */
 };
 

@@ -291,6 +291,10 @@ Commands:
   init DIR                make an empty repository at DIR: captures into it (-o
                           DIR) are kept as snapshots, each file's content
                           stored once, and only what changed is read
+  keygen NAME             make a post-quantum key pair (ML-KEM-1024 with X448)
+                          for an encrypted repository: NAME.pub to encrypt to
+                          (--encrypt-to), NAME.sec, made 0600, to decrypt with
+                          (--decrypt-with); neither may be there already
   snapshots REPO          list the snapshots in a repository, oldest first;
                           REPO::NAME names one wherever an image can be named,
                           and REPO alone its newest
@@ -399,7 +403,10 @@ Options:
                           public key in KEYFILE (gpg --export); repeatable, for
                           more than one recipient. init: make the repository an
                           encrypted one; capture and prune then need the keys
-                          again, each time
+                          again, each time. Into a repository, KEYFILE may
+                          instead be a post-quantum key (restate keygen's
+                          NAME.pub), which needs no gpg; the keys given are all
+                          of one kind
       --sign-with=KEYFILE
                           capture, sign, export: sign the image or snapshot
                           with the OpenPGP secret key in KEYFILE (gpg
@@ -408,8 +415,10 @@ Options:
                           decrypt with the OpenPGP secret key in KEYFILE (gpg
                           --export-secret-keys), imported into a GnuPG home
                           made for the run and removed after, rather than with
-                          this user's own; repeatable, for snapshots encrypted
-                          to different keys (see ENCRYPTION)
+                          this user's own, or with the post-quantum secret key
+                          in KEYFILE (restate keygen's NAME.sec); repeatable,
+                          for snapshots encrypted to different keys (see
+                          ENCRYPTION)
       --trusted-key=KEYFILE
                           restore, verify, diff, status, list, export: accept
                           an image or snapshot only if it is signed by the
@@ -1788,6 +1797,35 @@ the newest copy sealed to keys other than the ones it is given adds a copy
 sealed to its own, `chunk-key.TIME-N`, beside the others; every prune, keyless
 and `--whole-packs` included, removes all but the newest, so a retired key
 is not needed for it once a prune has run.
+
+**Post-quantum keys.** OpenPGP keys are RSA or elliptic-curve keys, which a
+large enough quantum computer could break, and a repository kept for years --
+off-site above all -- is exactly what would be copied now to be read then. So a
+repository can be sealed instead to keys restate makes itself:
+
+```console
+$ restate keygen backup-pq                     # backup-pq.pub, and backup-pq.sec (0600)
+$ sudo restate init --encrypt-to backup-pq.pub /mnt/nas/web01
+$ sudo restate capture --encrypt-to backup-pq.pub -o /mnt/nas/web01
+$ sudo restate restore --decrypt-with backup-pq.sec --trusted-key backup-signing.pub /mnt/nas/web01
+```
+
+Each file's key is wrapped with a hybrid of ML-KEM-1024 and X448 -- it holds as
+long as either does -- and the data is in AES-256-GCM segments, each
+authenticated and the last marked as the last, so a file changed, reordered or
+cut short does not decrypt. It needs no gpg: the cryptography is the OpenSSL
+restate is built with, which `restate --version` names. The keys given are all
+of one kind, since a file sealed to an RSA key as well would be no safer than
+RSA; images are still encrypted to OpenPGP keys. An existing encrypted
+repository moves over as it moves to any new key, below: give the new public key
+alone from then on. Before the first file sealed that way goes in, the
+repository's marker gains a `post-quantum` line, which a restate before 5.1 does
+not know and refuses the repository for rather than misread it -- behind
+restate-proxy, the proxy adds it as the first such file comes in -- so give a
+repository no post-quantum key until every machine writing to it, and its proxy,
+runs 5.1 or later (`restate features --json` says `encryption.post_quantum`).
+`du` says which keys are post-quantum ones and how many files are sealed to
+them (`wrapping` in its JSON: `openpgp`, `mixed` or `post-quantum`).
 
 **Changing keys.** Give the new public key alone to `--encrypt-to` from then
 on: new snapshots are encrypted to it, and the old ones stay encrypted to the

@@ -1694,6 +1694,49 @@ if usable gpg && usable gpgv && usable gpgconf; then
   GNUPGHOME="$WORK/gnupg" gpgconf --kill gpg-agent 2> /dev/null || true
 fi
 
+# A repository sealed to restate's own post-quantum keys (restate keygen):
+# ML-KEM-1024 with X448, through the OpenSSL restate is built with -- no gpg.
+expect 0 "keygen makes a post-quantum key pair" -- "$BIN" keygen pq1
+contains "$ERR" "made the post-quantum key" "says what it made"
+check "its secret half is private" test "$(file_mode pq1.sec)" = 600
+check "and both halves name the key" sh -c \
+  'test "$(sed -n "s/^id //p" pq1.pub)" = "$(sed -n "s/^id //p" pq1.sec)"'
+expect 2 "keygen will not write over a key" -- "$BIN" keygen pq1
+expect 0 "init a post-quantum repository" -- "$BIN" init -q --encrypt-to pq1.pub pqrepo
+expect 0 "capture into it" -- \
+  env XDG_CACHE_HOME="$WORK/pqcache" \
+  "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqrepo
+check "its marker says it holds post-quantum sealed files" grep -qx post-quantum pqrepo/restate-repository
+check "its packs are sealed" sh -c 'for f in pqrepo/packs/*.idx; do head -c 7 "$f" | grep -q rs-seal || exit 1; done'
+expect 2 "list without the secret key" -- "$BIN" list pqrepo /
+contains "$ERR" "no secret key was given (--decrypt-with NAME.sec)" "says which key is wanted"
+expect 0 "list with it" -- "$BIN" list --decrypt-with pq1.sec pqrepo /etc
+contains "$OUT" "hosts" "lists what is there"
+expect 0 "check --read-all with it" -- "$BIN" check --read-all --decrypt-with pq1.sec pqrepo
+contains "$ERR" "the repository is whole" "finds it whole"
+mkdir -p pqout
+expect 0 "restore with it" -- \
+  "$BIN" restore -q --allow-unverified --decrypt-with pq1.sec --root pqout pqrepo
+check "what it restored is what was captured" cmp rtree/etc/hosts pqout/etc/hosts
+expect 0 "du names each key's kind" -- "$BIN" du pqrepo
+contains "$OUT" "(post-quantum)" "says the key is a post-quantum one"
+expect 0 "du --json says how its files are wrapped" -- "$BIN" du --json pqrepo
+contains "$OUT" '"wrapping": "post-quantum"' "all of them post-quantum"
+expect 2 "a public key to decrypt with" -- "$BIN" list --decrypt-with pq1.pub pqrepo /
+contains "$ERR" "give its secret half" "is refused, saying which half is wanted"
+expect 2 "a secret key to encrypt to" -- \
+  "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.sec -o pqrepo
+contains "$ERR" "give its public half" "is refused, saying which half is wanted"
+expect 2 "post-quantum and other keys together" -- \
+  "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub --encrypt-to rtree/etc/hosts -o pqrepo
+contains "$ERR" "give one kind" "are refused: the other key would be the way in"
+expect 2 "an image to a post-quantum key" -- \
+  "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqimage.tar
+contains "$ERR" "an image is encrypted to OpenPGP keys" "is refused, saying why"
+check "and nothing is written" test ! -e pqimage.tar
+expect 0 "features says it can seal to post-quantum keys" -- "$BIN" features --json
+contains "$OUT" '"post_quantum": "ML-KEM-1024+X448"' "names the hybrid"
+
 # An image from before 1.1: one gzip'd stream, index.json first.
 mkdir -p old && ( cd old && tar -xf ../rimg.tar && gzip -dc restate/index.json.gz > restate/index.json &&
   tar -xzf restate/files.tar.gz && tar -czf ../rold.tgz restate/index.json restate/files )
