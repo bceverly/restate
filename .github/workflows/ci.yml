@@ -256,10 +256,13 @@ jobs:
               gcc make perl openssl gnupg gzip diffutils ca-certificates > /dev/null
             make build WERROR=-Werror
             make test-unit test-cli
-            # Static, for the runner to run beside its own build.
+            # Static, for the runner to run beside its own build: with the
+            # OpenSSL make build made, which make clean keeps.
             mkdir -p "cross-$ARCH"
             gcc -std=c11 -O2 -static -Iinclude -Isrc $(scripts/features.sh) \
-              -DRESTATE_VERSION="\"$(cat VERSION)-$ARCH\"" -o "cross-$ARCH/restate" src/*.c
+              $(scripts/openssl.sh --cflags) \
+              -DRESTATE_VERSION="\"$(cat VERSION)-$ARCH\"" -o "cross-$ARCH/restate" src/*.c \
+              $(scripts/openssl.sh --libs)
             make clean'
 
       - name: What one writes, the other reads

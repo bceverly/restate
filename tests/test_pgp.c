@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -397,6 +399,102 @@ static void failure_cases(const char *dir)
     rs_buf_free(&err);
 }
 
+/*
+ * A message to the key in `home` with AEAD's data packet (tag 20), as gpg 2.3
+ * writes by default and gpg 2.4 with --force-ocb: its session key taken from
+ * its head, and its data packet alone decrypted with it, as a rekeyed file is.
+ * gpg 2.3 gives such a key as "9.2:HEX", and takes a data packet of AEAD's
+ * for armor unless told it is not.
+ */
+static void aead_session_case(const char *dir, const char *home)
+{
+    char         *plain = rs_xasprintf("%s/aead.txt", dir);
+    char         *enc = rs_xasprintf("%s/aead.txt.gpg", dir);
+    char         *data = rs_xasprintf("%s/aead.data", dir);
+    char         *cmd = rs_xasprintf("dd if=/dev/zero bs=1000 count=100 2> /dev/null | "
+                                     "tr '\\0' 'a' > '%s' && GNUPGHOME='%s' gpg --batch "
+                                     "--trust-model always --force-ocb "
+                                     "-r test@example.invalid -o '%s' --encrypt '%s' "
+                                     "> /dev/null 2>&1",
+                                     plain, home, enc, plain);
+    struct rs_buf whole;
+    struct rs_buf err;
+    struct rs_buf back;
+    unsigned char key[48];
+    size_t        klen = 0;
+    size_t        off;
+    bool          to_keys = false;
+
+    rs_buf_init(&whole);
+    rs_buf_init(&err);
+    rs_buf_init(&back);
+    if (quiet_system(cmd) != 0)
+    {
+        (void)printf("  (AEAD session key test skipped: this gpg has no --force-ocb)\n");
+        goto done;
+    }
+    TEST_CASE("pgp: an AEAD message's session key, and its data packet read with it");
+    {
+        FILE  *f = fopen(enc, "rb");
+        char   chunk[4096];
+        size_t got;
+
+        CHECK(f != NULL);
+        while (f && (got = fread(chunk, 1, sizeof(chunk), f)) > 0)
+        {
+            rs_buf_add(&whole, chunk, got);
+        }
+        if (f)
+        {
+            (void)fclose(f);
+        }
+    }
+    off = rs_pgp_data_offset((const unsigned char *)whole.data, whole.len, &to_keys);
+    CHECK(off > 0 && to_keys);
+    CHECK((unsigned char)whole.data[off] == 0xd4);    /* new-format tag 20 */
+    CHECK(rs_pgp_session_key((const unsigned char *)whole.data, whole.len, key, &klen, &err));
+    CHECK_STR(err.data ? err.data : "", "");
+    CHECK_INT(key[0], 9);
+    CHECK_INT((int)klen, 33);
+    {
+        FILE *f = fopen(data, "wb");
+
+        CHECK(f && fwrite(whole.data + off, 1, whole.len - off, f) == whole.len - off);
+        if (f)
+        {
+            (void)fclose(f);
+        }
+    }
+    {
+        int           fd = open(data, O_RDONLY);
+        struct rs_pgp pg;
+        char          chunk[4096];
+        ssize_t       got;
+
+        CHECK(fd >= 0 && rs_pgp_decrypt_session(fd, key, klen, &pg, &err));
+        while (pg.fd >= 0 && (got = read(pg.fd, chunk, sizeof(chunk))) > 0)
+        {
+            rs_buf_add(&back, chunk, (size_t)got);
+        }
+        CHECK(rs_pgp_finish(&pg, false, &err));
+        CHECK_STR(err.data ? err.data : "", "");
+        CHECK_INT((int)back.len, 100000);
+        CHECK(back.len > 0 && back.data[0] == 'a' && back.data[back.len - 1] == 'a');
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+    }
+done:
+    rs_buf_free(&whole);
+    rs_buf_free(&err);
+    rs_buf_free(&back);
+    free(cmd);
+    free(plain);
+    free(enc);
+    free(data);
+}
+
 void test_pgp(void)
 {
     char                  *dir = rs_test_tmpdir();
@@ -440,6 +538,7 @@ void test_pgp(void)
     free(cmd);
     gpg_reimports = reimports(home, dir);
     (void)setenv("GNUPGHOME", home, 1);
+    aead_session_case(dir, home);
 
     TEST_CASE("pgp: an encrypted image, written and read back");
     rs_buf_init(&err);

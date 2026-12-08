@@ -1113,11 +1113,7 @@ expect 2 "--keep-yearly is a number" -- "$BIN" prune --keep-yearly=-1 repo
 expect 0 "prune --dry-run --keep-snapshot" -- \
   "$BIN" prune --dry-run --keep-last 1 --keep-snapshot 20260101T000000Z \
   --keep-snapshot 20260101T000000Z --result held.json repo
-if grep -qF "would drop 20260101T000000Z" "$OUT"; then
-  fail "keeps the snapshot it holds"
-else
-  ok
-fi
+lacks "$OUT" "would drop 20260101T000000Z" "keeps the snapshot it holds"
 check "the result says it held it, once" \
   eval "tr -d ' \n' < held.json | grep -qF '\"held\":[\"20260101T000000Z\"]'"
 expect 2 "prune --keep-snapshot of a snapshot that is not there" -- \
@@ -1709,7 +1705,7 @@ expect 0 "capture into it" -- \
   "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqrepo
 check "its marker says it holds post-quantum sealed files" grep -qx post-quantum pqrepo/restate-repository
 # shellcheck disable=SC2016  # expanded by the sh it runs in
-check "its packs are sealed" sh -c 'for f in pqrepo/packs/*.idx; do head -c 7 "$f" | grep -q rs-seal || exit 1; done'
+check "its packs are sealed" sh -c 'for f in pqrepo/packs/*.idx; do dd if="$f" bs=7 count=1 2>/dev/null | grep -q rs-seal || exit 1; done'
 expect 2 "list without the secret key" -- "$BIN" list pqrepo /
 contains "$ERR" "no secret key was given (--decrypt-with NAME.sec)" "says which key is wanted"
 expect 0 "list with it" -- "$BIN" list --decrypt-with pq1.sec pqrepo /etc
@@ -1770,7 +1766,7 @@ if usable gpg && usable gpgconf; then
   contains "$ERR" "rekeyed" "says what it rekeyed"
   check "the marker says it holds post-quantum sealed files" grep -qx post-quantum rkrepo/restate-repository
   # shellcheck disable=SC2016  # expanded by the sh it runs in
-  check "every pack's index is sealed" sh -c 'for f in rkrepo/packs/*.idx; do head -c 7 "$f" | grep -q rs-seal || exit 1; done'
+  check "every pack's index is sealed" sh -c 'for f in rkrepo/packs/*.idx; do dd if="$f" bs=7 count=1 2>/dev/null | grep -q rs-seal || exit 1; done'
   expect 0 "check --read-all with the post-quantum key alone" -- \
     env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache2" \
     "$BIN" check --read-all --decrypt-with pq1.sec rkrepo

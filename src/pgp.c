@@ -743,12 +743,20 @@ bool rs_pgp_session_key(const unsigned char *head, size_t len, unsigned char *ou
     }
     if (key)
     {
-        /* "ALGO:HEX": the algorithm's number, then the key. */
+        /* "ALGO:HEX": the algorithm's number, then the key -- or, from gpg
+         * 2.3 for an AEAD packet, "ALGO.MODE:HEX", whose mode the packet
+         * itself says, so only the algorithm is kept. */
         const char   *colon = strchr(key, ':');
-        unsigned long algo = colon ? strtoul(key, NULL, 10) : 0;
+        char         *end = NULL;
+        unsigned long algo = colon ? strtoul(key, &end, 10) : 0;
         size_t        hex = colon ? strlen(colon + 1) : 0;
 
-        ok = colon && algo > 0 && algo < 256 && hex >= 2 && hex % 2 == 0 && hex / 2 <= 46;
+        if (end && *end == '.')
+        {
+            (void)strtoul(end + 1, &end, 10);
+        }
+        ok = colon && end == colon && algo > 0 && algo < 256 && hex >= 2 && hex % 2 == 0 &&
+             hex / 2 <= 46;
         for (i = 0; ok && i < hex / 2; i++)
         {
             int hi = hex_digit(colon[1 + 2 * i]);
@@ -832,6 +840,9 @@ bool rs_pgp_decrypt_session(int in_fd, const unsigned char *session, size_t len,
         argv[a++] = rs_xstrdup("gpg");
         argv[a++] = rs_xstrdup("--quiet");
         argv[a++] = rs_xstrdup("--batch");
+        /* What it reads begins with the data packet, and gpg 2.3 takes one
+         * of AEAD's (tag 20) there for armor, and finds none: it is told. */
+        argv[a++] = rs_xstrdup("--no-armor");
         argv[a++] = rs_xstrdup("--override-session-key-fd");
         argv[a++] = rs_xasprintf("%d", kfd);
         argv[a++] = rs_xstrdup("--decrypt");
