@@ -340,16 +340,27 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    ML-KEM-1024 + X448 self-test, which every package's check reads. Kept
    current by .github/workflows/third-party.yml: a pull request for each
    new 3.5.x, and a release of it on its own by severity.
-2. **The format, `restate keygen` and new repositories:** each file's key
+2. **The format, `restate keygen` and new repositories** (built, for 5.1):
+   each file's key
    wrapped with hybrid ML-KEM-1024 + X448 (OpenSSL's X448MLKEM1024), the
    data in AES-256-GCM segments, no gpg; `--encrypt-to` and `--decrypt-with`
    tell the new keys from OpenPGP ones by content; a new marker line, so an
-   older restate refuses the repository rather than misread it.
-3. **`restate rekey`:** each old file's RSA-wrapped session key unwrapped
-   and wrapped again, the OpenPGP data packet kept as it is and read with
-   `gpg --override-session-key`; resumable, `--dry-run` saying what is left.
-   Re-wrapping, never re-encrypting: a copy already taken stays breakable
-   either way.
+   older restate refuses the repository rather than misread it -- added by
+   restate-proxy too, as it takes the first sealed file in. `du` says each
+   key's kind and how the files are wrapped (`openpgp`, `mixed`,
+   `post-quantum`), and `features --json` says `encryption.post_quantum`.
+3. **`restate rekey`** (built for 5.1: on a repository's own storage, and
+   through restate-proxy with a `rekey` grant): each old file's RSA-wrapped session key
+   unwrapped and wrapped again, the OpenPGP data packet kept as it is and read
+   with gpg given the key through a pipe (`--override-session-key-fd`);
+   resumable, `--dry-run` saying what is left and how old it is, in 30-day
+   bands. Re-wrapping, never re-encrypting: a copy already taken stays
+   breakable either way. Through the proxy, the client reads each file's
+   head alone, unwraps its key where the old secret key is, and sends the
+   proxy a new header to put in place of the old key packets -- the old key
+   never on the storage, and kilobytes, not the repository, over the network.
+   The grant names the keys a header may be sealed to, and the proxy keeps
+   what it replaces for `restate rekey --undo` on the storage host.
 4. **SysManage's half:** the key format, a capability it can read, and a
    count of files by wrapping per repository.
 

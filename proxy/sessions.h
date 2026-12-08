@@ -95,6 +95,8 @@ unsigned rs_sessions_busy(const struct rs_sessions *s, const char *client);
 
 /* Whether `id` is an append session of `client`'s: what a commit is in. */
 bool rs_sessions_appending(struct rs_sessions *s, const char *client, const char *id);
+/* Whether `id` is a rekey session of `client`'s, open. */
+bool rs_sessions_rekeying(struct rs_sessions *s, const char *client, const char *id);
 
 /* A commit in append session `id` put "packs/NAME" or "snapshots/NAME",
  * `name`, into its repository. */

@@ -307,6 +307,12 @@ Commands:
                           a few files reads only the parts of each pack that
                           hold them; every snapshot is kept, and what none of
                           them needs is dropped on the way
+  rekey REPO              seal each file of an encrypted repository that is
+                          encrypted to OpenPGP keys to the post-quantum keys
+                          --encrypt-to gives instead, with the OpenPGP secret
+                          keys --decrypt-with gives: only each file's session
+                          key is decrypted, and its data is kept as it is; run
+                          again, it goes on where it stopped
   protect REPO            run as root on the storage a repository is on, after
                           each capture: make every finished pack and snapshot
                           root's and read-only -- on Linux, immutable too, and
@@ -406,7 +412,7 @@ Options:
                           again, each time. Into a repository, KEYFILE may
                           instead be a post-quantum key (restate keygen's
                           NAME.pub), which needs no gpg; the keys given are all
-                          of one kind
+                          of one kind. rekey: the post-quantum keys to seal to
       --sign-with=KEYFILE
                           capture, sign, export: sign the image or snapshot
                           with the OpenPGP secret key in KEYFILE (gpg
@@ -480,7 +486,8 @@ Options:
                           by GROUP too (0640), so a monitoring program that is
                           not root can read them
       --json              snapshots, diff, verify, status, list, du, estimate,
-                          features: write JSON rather than text (see RESULTS)
+                          features, rekey: write JSON rather than text (see
+                          RESULTS)
       --fetch-sources     capture, packages: also fetch each apt source's index
                           as its repository serves it now (with curl), and
                           check that against the source's keys
@@ -602,7 +609,9 @@ Options:
       --dry-run           restore: check the image and say what would be put
                           back, writing nothing; prune: say which snapshots
                           would be dropped, dropping none; repack: say how many
-                          packs would be written again
+                          packs would be written again; rekey: say how many
+                          files would be rekeyed, and how long ago they were
+                          written
       --plan              restore: say what would be put back from the index
                           alone, writing nothing and reading no file's content
                           -- a dry run that checks nothing, in seconds
@@ -656,6 +665,9 @@ Options:
       --tmpdir=DIR        capture, export: stage the image being written in DIR
                           rather than beside it, so an image written to a
                           network share is not staged there (see STORAGE)
+      --undo=DIR          rekey, on the storage host: put back what rekeys
+                          through restate-proxy replaced, which it keeps in DIR
+                          (STAGING/CLIENT/rekey-undo); needs no key
       --passphrase-fd=N   read the passphrase of the secret key --sign-with or
                           --decrypt-with gives, or that decrypts, from file
                           descriptor N rather than asking for it (see
@@ -1818,7 +1830,7 @@ restate is built with, which `restate --version` names. The keys given are all
 of one kind, since a file sealed to an RSA key as well would be no safer than
 RSA; images are still encrypted to OpenPGP keys. An existing encrypted
 repository moves over as it moves to any new key, below: give the new public key
-alone from then on. Before the first file sealed that way goes in, the
+alone from then on, and `restate rekey` the files already there. Before the first file sealed that way goes in, the
 repository's marker gains a `post-quantum` line, which a restate before 5.1 does
 not know and refuses the repository for rather than misread it -- behind
 restate-proxy, the proxy adds it as the first such file comes in -- so give a
@@ -1845,6 +1857,51 @@ encrypted to C81D05E9F3A2B740: 37 packs 1.1 GiB, 6 snapshots, the chunking key
 A prune that rewrites a pack needs the secret key that pack was encrypted to,
 and writes what it keeps encrypted to the keys it is given; `--whole-packs`
 needs no key, and removes only packs nothing needs.
+
+**Rekeying the old snapshots.** Changing keys leaves what is there already
+encrypted to the old one, and a copy of an RSA-wrapped file taken today could
+be read once RSA falls. `restate rekey` moves it all onto post-quantum keys
+without decrypting anything but each file's session key: the OpenPGP session
+key that opens a file is sealed to the new keys in a header of restate's own,
+and the file's encrypted data follows it unchanged, byte for byte. It needs the
+old secret keys and the new public ones:
+
+```console
+$ restate rekey --dry-run --encrypt-to backup-pq.pub /srv/restate/web01
+would rekey 1640 files, 13 GiB; 0 sealed to post-quantum keys already
+  written under 30 days ago: 212 files, 1.4 GiB
+  written 180 days or more ago: 1428 files, 12 GiB
+$ sudo restate rekey --encrypt-to backup-pq.pub --decrypt-with old-rsa.sec /srv/restate/web01
+restate: rekeyed 1640 files (13 GiB) to post-quantum keys; 0 were already
+```
+
+The dry run needs no key, and says how long ago the files were written, since
+storage that charges for deleting what is young -- an archive tier, for one --
+charges for rewriting it too (`--json` gives each 30-day band's files and
+bytes). Each file is written beside itself and renamed over itself once it is
+whole, and one sealed already is passed, so a rekey stopped part way, or by a
+signal, goes on where it was when run again. A file whose secret key was not
+given is said and left, and the rest rekeyed; the exit status is then 3. It
+takes the repository as a prune does, alone, and the marker gains its
+`post-quantum` line before the first file is replaced. Reading a rekeyed file
+takes the post-quantum secret key and gpg, which decrypts the data with the
+session key given to it through a pipe -- no OpenPGP secret key is needed any
+more, and the old one can be retired. Rekeying wraps the key again; it does
+not encrypt the data again, so a copy of the repository taken before the
+rekey is as breakable as it was. `restate features --json` says
+`encryption.rekey` where a restate can do this.
+
+A repository behind restate-proxy is rekeyed through it, by a client whose
+grant has `operations = rekey` and names the new keys with `rekey_to`. The
+client reads the start of each file and decrypts its session key with the old
+secret key, which never leaves it. It sends the proxy only the new header,
+which is kilobytes rather than the repository. The proxy refuses a header
+sealed to any key the grant does not name. It keeps each file's old key
+packets in `STAGING/CLIENT/rekey-undo` before it puts the header in their
+place. On the storage host, `restate rekey --undo DIR REPO` puts every kept
+file back, byte for byte as it was. Once the rekeyed repository has been read
+back with the new key, remove that directory: it still holds the session keys
+wrapped to the old ones.
 
 A key given with `--decrypt-with` is imported into a GnuPG home of restate's
 own, and libgcrypt 1.12.0 (Ubuntu 26.04's) cannot use an imported cv25519
@@ -2194,7 +2251,7 @@ they are in as `providers`, and a restore leaves them to their provider
 (`restore.cloud_only`). On macOS with Full Disk Access, a path the system
 still refuses (EPERM: System Integrity Protection, its data vaults) is one
 it refuses every program, and goes in `skipped_protected`; without Full Disk
-Access it stays unreadable. Prune, repack, protect, check, restore (its plan, in a dry run,
+Access it stays unreadable. Prune, repack, rekey, protect, check, restore (its plan, in a dry run,
 and `"content_read": false` for a `--plan`), copy, du, estimate and diff add
 what they did. `diff`, `verify` and `status` give the first 1000 of each kind
 of change -- added, deleted, modified -- in `diff.changes`, with
@@ -2208,7 +2265,7 @@ that is not. A scan or capture of a Mac's own root gives
 `"full_disk_access": true` or `false`, whether macOS let it read what it keeps
 private. `--json` writes the output itself as JSON
 for `snapshots`, `diff` (and `--packages`), `verify`, `status`, `list`, `du`,
-`estimate` and `features`; `restate features --json` lists what this restate
+`estimate`, `features` and `rekey`; `restate features --json` lists what this restate
 can do -- commands, options, job keys, the commands a job can be and the keys
 each takes (`job_command_keys`), schemas,
 what results have gained since schema 1 began (`result_members`, such as

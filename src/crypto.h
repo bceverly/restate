@@ -34,6 +34,14 @@ const char *rs_crypto_library(void);
  * said why into `err`, if any step failed or they did not. */
 bool rs_crypto_selftest(struct rs_buf *err);
 
+/* `n` random bytes into `buf`: from the file `path` where one is given -- the
+ * tests' stand-in, a file of known bytes or none at all -- and otherwise
+ * from OpenSSL's generator, seeded by the system's own source on every
+ * platform (getrandom or /dev/urandom, arc4random, BCryptGenRandom on
+ * Windows, which has no /dev/urandom). False, with nothing to use in `buf`,
+ * where there were not `n` to be had. */
+bool rs_crypto_random(void *buf, size_t n, const char *path);
+
 /* The test hook: the next self-test fails at step `step` (1 key pair, 2
  * encapsulate, 3 decapsulate, 4 the secrets compared), 0 for none. */
 void rs_crypto_fail_at(int step);

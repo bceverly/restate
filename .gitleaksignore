@@ -12,3 +12,14 @@ dbf899c393cf2218319927b46b21a13f0d10d9a7:docs/proxy-protocol.md:generic-api-key:
 dbf899c393cf2218319927b46b21a13f0d10d9a7:docs/proxy-protocol.md:generic-api-key:134
 dbf899c393cf2218319927b46b21a13f0d10d9a7:src/grant.h:generic-api-key:12
 08e8c844f3c8821d369e304d7f5a431e3d3d714c:man/restate-proxy.8:generic-api-key:160
+#
+# OpenSSL's build output and source, committed by mistake in 0af63888:
+# FIPSKEY is the default HMAC key OpenSSL's own Configure
+# writes into every build's configdata.pm and Makefile for checking its FIPS
+# module, public in OpenSSL's source, not a secret; x942kdf.c's line is the
+# name derived_key_len.
+0af6388863be1c132bfad89e67535f9e73bec2b9:.openssl/native-3.5.10/configdata.pm:generic-api-key:45
+0af6388863be1c132bfad89e67535f9e73bec2b9:.openssl/windows-aarch64-3.5.10/configdata.pm:generic-api-key:31
+0af6388863be1c132bfad89e67535f9e73bec2b9:.openssl/native-3.5.10/Makefile:generic-api-key:15
+0af6388863be1c132bfad89e67535f9e73bec2b9:.openssl/windows-aarch64-3.5.10/Makefile:generic-api-key:15
+0af6388863be1c132bfad89e67535f9e73bec2b9:third_party/openssl-3.5.10/providers/implementations/kdfs/x942kdf.c:generic-api-key:283

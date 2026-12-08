@@ -17,6 +17,7 @@
 #include "repo.h"
 #include "restore.h"
 #include "rules.h"
+#include "run.h"
 #include "scan.h"
 #include "test.h"
 
@@ -654,6 +655,116 @@ void test_cmd(void)
         free(record);
     }
 #endif
+
+    TEST_CASE("cmd: rekey says what it needs, counts with --dry-run, and stops when told");
+    {
+        char         *repo = rs_xasprintf("%s/pqrepo", work);
+        char         *plain = rs_xasprintf("%s/plainrepo", work);
+        char         *base = rs_xasprintf("%s/rk", work);
+        char         *pub = rs_xasprintf("%s/rk.pub", work);
+        char         *notkey = rs_xasprintf("%s/rk.txt", work);
+        const char   *recips[1];
+        struct rs_buf err;
+        FILE         *fp;
+
+        rs_buf_init(&err);
+        memset(&o, 0, sizeof(o));
+        o.command = CMD_KEYGEN;
+        args[0] = base;
+        o.args = args;
+        o.nargs = 1;
+        o.quiet = true;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+        fp = fopen(notkey, "w");
+        if (fp)
+        {
+            (void)fputs("not a key\n", fp);
+            (void)fclose(fp);
+        }
+        recips[0] = pub;
+        memset(&o, 0, sizeof(o));
+        o.command = CMD_INIT;
+        args[0] = repo;
+        o.args = args;
+        o.nargs = 1;
+        o.quiet = true;
+        o.recipients = recips;
+        o.nrecipients = 1;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+        memset(&o, 0, sizeof(o));
+        o.command = CMD_CAPTURE;
+        o.root = root;
+        o.os = "linux";
+        o.output = repo;
+        o.quiet = true;
+        o.recipients = recips;
+        o.nrecipients = 1;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+
+        /* No keys, or keys that are not post-quantum ones. */
+        memset(&o, 0, sizeof(o));
+        o.command = CMD_REKEY;
+        args[0] = repo;
+        o.args = args;
+        o.nargs = 1;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_TROUBLE);
+        CHECK_CONTAINS(err_text, "give the post-quantum public keys");
+        recips[0] = notkey;
+        o.recipients = recips;
+        o.nrecipients = 1;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_TROUBLE);
+        CHECK_CONTAINS(err_text, "give the post-quantum public keys");
+        recips[0] = pub;
+
+        /* A dry run: nothing in it is OpenPGP's, all sealed already. */
+        o.dry_run = true;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+        CHECK_CONTAINS(out_text, "would rekey 0 files");
+        o.json = true;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+        CHECK_CONTAINS(out_text, "\"dry_run\": true");
+        CHECK_CONTAINS(out_text, "\"min_days\": 180");
+        CHECK(strstr(out_text, "\"already_post_quantum\": 0") == NULL);
+        o.json = false;
+
+        /* One that is not encrypted, and one that is not there. */
+        CHECK(rs_repo_init(plain, false, &err));
+        args[0] = plain;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_TROUBLE);
+        CHECK_CONTAINS(err_text, "not encrypted");
+        args[0] = notkey;
+        CHECK_INT(run_cmd(&o), RESTATE_EXIT_TROUBLE);
+        args[0] = repo;
+        o.dry_run = false;
+
+        if (rs_program_path(RS_PROG_GPG))
+        {
+            CHECK_INT(run_cmd(&o), RESTATE_EXIT_OK);
+            CHECK_CONTAINS(err_text, "rekeyed 0 files");
+#ifndef _WIN32
+            {
+                sigset_t term;
+                sigset_t was;
+                int      sig = 0;
+
+                (void)sigemptyset(&term);
+                (void)sigaddset(&term, SIGTERM);
+                (void)sigprocmask(SIG_BLOCK, &term, &was);
+                (void)kill(getpid(), SIGTERM);
+                CHECK_INT(run_cmd(&o), RESTATE_EXIT_INCOMPLETE);
+                CHECK(sigwait(&term, &sig) == 0 && sig == SIGTERM);
+                (void)sigprocmask(SIG_SETMASK, &was, NULL);
+                CHECK_CONTAINS(err_text, "rekey: stopped by SIGTERM");
+            }
+#endif
+        }
+        rs_buf_free(&err);
+        free(repo);
+        free(plain);
+        free(base);
+        free(pub);
+        free(notkey);
+    }
 
     buildsheet_snapshot_cases(root, work);
 

@@ -462,18 +462,18 @@ void rs_pgp_set_passphrase(const char *text)
  * is no passphrase, or no pipe. A passphrase is far smaller than a pipe holds,
  * so writing it all before gpg starts cannot block.
  */
-static int passphrase_pipe(void)
+static int text_pipe(const char *text)
 {
     int    p[2];
     size_t len;
     bool   ok;
 
-    if (!passphrase || pipe(p) != 0)
+    if (!text || pipe(p) != 0)
     {
         return -1;
     }
-    len = strlen(passphrase);
-    ok = write(p[1], passphrase, len) == (ssize_t)len && write(p[1], "\n", 1) == 1;
+    len = strlen(text);
+    ok = write(p[1], text, len) == (ssize_t)len && write(p[1], "\n", 1) == 1;
     (void)close(p[1]);
     cloexec(p[0]);
     {
@@ -488,6 +488,11 @@ static int passphrase_pipe(void)
         return -1;
     }
     return p[0];
+}
+
+static int passphrase_pipe(void)
+{
+    return text_pipe(passphrase);
 }
 
 /* Adds what makes gpg read the passphrase from `fd` to argv at *a. */
@@ -544,6 +549,314 @@ bool rs_pgp_decrypt(int in_fd, struct rs_pgp *pg, struct rs_buf *err)
     if (pfd >= 0)
     {
         (void)close(pfd);
+    }
+    for (i = 0; i < a; i++)
+    {
+        free(argv[i]);
+    }
+    return ok;
+}
+
+size_t rs_pgp_data_offset(const unsigned char *head, size_t len, bool *to_keys)
+{
+    size_t at = 0;
+
+    *to_keys = false;
+    while (at < len)
+    {
+        unsigned tag = 0;
+        size_t   body = 0;
+        size_t   h = packet_at(head + at, len - at, &tag, &body);
+
+        if (h > 0 && (tag == 1 || tag == 3))
+        {
+            *to_keys = *to_keys || tag == 1;
+            at += h + body;
+            continue;
+        }
+        /* The encrypted data, whatever its length says: symmetrically
+         * encrypted (9), with integrity protection (18), or AEAD (20). */
+        if (at > 0 && (head[at] & 0x80))
+        {
+            unsigned t = (head[at] & 0x40) ? (unsigned)(head[at] & 0x3f)
+                                           : (unsigned)((head[at] >> 2) & 0x0f);
+
+            if (t == 9 || t == 18 || t == 20)
+            {
+                return at;
+            }
+        }
+        break;
+    }
+    return 0;
+}
+
+/* A string that held a key, cleared before it is let go; NULL is nothing. */
+static void wipe_text(char *text)
+{
+    volatile char *v = text;
+
+    while (v && *v)
+    {
+        *v++ = '\0';
+    }
+    free(text);
+}
+
+/* A hex digit's value, or -1. */
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9')
+    {
+        return c - '0';
+    }
+    if (c >= 'A' && c <= 'F')
+    {
+        return c - 'A' + 10;
+    }
+    if (c >= 'a' && c <= 'f')
+    {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+/* The text of a status line's word after `key`, from gpg's --status-fd
+ * output in `status`: a copy, or NULL. */
+static char *status_word(const char *status, const char *key)
+{
+    const char *at = strstr(status, key);
+    size_t      n;
+
+    if (!at)
+    {
+        return NULL;
+    }
+    at += strlen(key);
+    n = strcspn(at, " \r\n");
+    return n > 0 ? rs_xstrndup(at, n) : NULL;
+}
+
+bool rs_pgp_session_key(const unsigned char *head, size_t len, unsigned char *out,
+                        size_t *out_len, struct rs_buf *err)
+{
+    char         *argv[18];
+    size_t        a = 0;
+    size_t        i;
+    FILE         *in = rs_tmpfile();
+    int           null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    int           pfd = passphrase_pipe();
+    int           sp[2] = { -1, -1 };
+    struct rs_buf status;
+    pid_t         pid = 0;
+    int           code = 0;
+    char         *key = NULL;
+    bool          ok = in != NULL && null >= 0;
+
+    rs_buf_init(&status);
+    *out_len = 0;
+    if (!ok)
+    {
+        rs_buf_addf(err, "a temporary file for gpg: %s", strerror(errno));
+    }
+    /* Only the message's start: its session keys, and enough of the data
+     * after them for gpg to begin, which it then says the key of before it
+     * finds the rest missing. */
+    ok = ok && fwrite(head, 1, len, in) == len && fflush(in) == 0 &&
+         lseek(fileno(in), 0, SEEK_SET) == 0;
+    ok = ok && make_pipe(sp, err);
+    if (ok)
+    {
+        int flags = fcntl(sp[1], F_GETFD);
+
+        (void)fcntl(sp[1], F_SETFD, flags & ~FD_CLOEXEC);
+        argv[a++] = rs_xstrdup("gpg");
+        if (secret_home)
+        {
+            argv[a++] = rs_xstrdup("--homedir");
+            argv[a++] = rs_xstrdup(secret_home);
+            argv[a++] = rs_xstrdup("--no-options");
+        }
+        argv[a++] = rs_xstrdup("--quiet");
+        argv[a++] = rs_xstrdup("--batch");
+        if (pfd >= 0)
+        {
+            passphrase_args(argv, &a, pfd);
+        }
+        argv[a++] = rs_xstrdup("--status-fd");
+        argv[a++] = rs_xasprintf("%d", sp[1]);
+        argv[a++] = rs_xstrdup("--show-session-key");
+        argv[a++] = rs_xstrdup("--decrypt");
+        argv[a] = NULL;
+        /* Its output, and its messages -- which say the session key too --
+         * go nowhere. */
+        ok = rs_spawn(RS_PROG_GPG, argv, fileno(in), null, null, &pid, err);
+    }
+    if (sp[1] >= 0)
+    {
+        (void)close(sp[1]);
+    }
+    if (pfd >= 0)
+    {
+        (void)close(pfd);
+    }
+    if (ok)
+    {
+        char    chunk[4096];
+        ssize_t n;
+
+        while ((n = read(sp[0], chunk, sizeof(chunk))) != 0)
+        {
+            if (n < 0 && errno == EINTR)
+            {
+                continue;
+            }
+            if (n < 0)
+            {
+                break;
+            }
+            rs_buf_add(&status, chunk, (size_t)n);
+        }
+        /* It fails, as the data stops short; the key it said is what counts. */
+        ok = rs_wait(pid, &code, err);
+    }
+    if (sp[0] >= 0)
+    {
+        (void)close(sp[0]);
+    }
+    key = ok && status.data ? status_word(status.data, "[GNUPG:] SESSION_KEY ") : NULL;
+    if (ok && !key)
+    {
+        char *id = status.data ? status_word(status.data, "[GNUPG:] NO_SECKEY ") : NULL;
+
+        if (id)
+        {
+            rs_buf_addf(err, "encrypted to %s, and its secret key is not in %s, or its "
+                        "passphrase was not given", id, rs_pgp_key_place());
+        } else
+        {
+            rs_buf_addstr(err, "gpg did not give its session key: not a message to a key "
+                          "held here, or one that is damaged");
+        }
+        free(id);
+        ok = false;
+    }
+    if (key)
+    {
+        /* "ALGO:HEX": the algorithm's number, then the key. */
+        const char   *colon = strchr(key, ':');
+        unsigned long algo = colon ? strtoul(key, NULL, 10) : 0;
+        size_t        hex = colon ? strlen(colon + 1) : 0;
+
+        ok = colon && algo > 0 && algo < 256 && hex >= 2 && hex % 2 == 0 && hex / 2 <= 46;
+        for (i = 0; ok && i < hex / 2; i++)
+        {
+            int hi = hex_digit(colon[1 + 2 * i]);
+            int lo = hex_digit(colon[2 + 2 * i]);
+
+            ok = hi >= 0 && lo >= 0;
+            out[1 + i] = (unsigned char)(ok ? hi << 4 | lo : 0);
+        }
+        out[0] = (unsigned char)algo;
+        *out_len = ok ? 1 + hex / 2 : 0;
+        if (!ok)
+        {
+            rs_buf_addstr(err, "gpg gave a session key that is not one");
+        }
+        wipe_text(key);
+    }
+    if (status.data)
+    {
+        volatile char *v = status.data;
+        size_t         k;
+
+        for (k = 0; k < status.len; k++)
+        {
+            v[k] = '\0';
+        }
+    }
+    rs_buf_free(&status);
+    for (i = 0; i < a; i++)
+    {
+        free(argv[i]);
+    }
+    if (in)
+    {
+        (void)fclose(in);
+    }
+    if (null >= 0)
+    {
+        (void)close(null);
+    }
+    return ok;
+}
+
+bool rs_pgp_decrypt_session(int in_fd, const unsigned char *session, size_t len,
+                            struct rs_pgp *pg, struct rs_buf *err)
+{
+    char         *argv[12];
+    size_t        a = 0;
+    size_t        i;
+    struct rs_buf text;
+    int           kfd;
+    int           null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    int           p[2];
+    bool          ok = null >= 0;
+
+    memset(pg, 0, sizeof(*pg));
+    pg->fd = -1;
+    rs_buf_init(&text);
+    rs_buf_addf(&text, "%u:", (unsigned)session[0]);
+    for (i = 1; i < len; i++)
+    {
+        rs_buf_addf(&text, "%02X", (unsigned)session[i]);
+    }
+    kfd = text_pipe(text.data);
+    {
+        volatile char *v = text.data;
+        size_t         k;
+
+        for (k = 0; k < text.len; k++)
+        {
+            v[k] = '\0';
+        }
+    }
+    rs_buf_free(&text);
+    if (!ok || kfd < 0)
+    {
+        rs_buf_addf(err, "gpg's session key: %s", strerror(errno));
+        ok = false;
+    }
+    if (ok)
+    {
+        argv[a++] = rs_xstrdup("gpg");
+        argv[a++] = rs_xstrdup("--quiet");
+        argv[a++] = rs_xstrdup("--batch");
+        argv[a++] = rs_xstrdup("--override-session-key-fd");
+        argv[a++] = rs_xasprintf("%d", kfd);
+        argv[a++] = rs_xstrdup("--decrypt");
+        argv[a] = NULL;
+        ok = make_pipe(p, err);
+        /* Its messages go nowhere: given a session key, gpg says it back. */
+        if (ok && !rs_spawn(RS_PROG_GPG, argv, in_fd, p[1], null, &pg->pid, err))
+        {
+            (void)close(p[0]);
+            (void)close(p[1]);
+            ok = false;
+        }
+        if (ok)
+        {
+            (void)close(p[1]);
+            pg->fd = p[0];
+        }
+    }
+    if (kfd >= 0)
+    {
+        (void)close(kfd);
+    }
+    if (null >= 0)
+    {
+        (void)close(null);
     }
     for (i = 0; i < a; i++)
     {

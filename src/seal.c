@@ -799,21 +799,21 @@ static ssize_t read_full(int fd, unsigned char *buf, size_t want)
 /* Sealing and opening                                                       */
 /* ------------------------------------------------------------------------- */
 
-bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs_buf *err)
+/*
+ * A header of `kind` sealing `secret` (`len` bytes) to the public keys in the
+ * files `pubs`, written to `out`; the data key it gives into `data_key`.
+ * False, with why; the keys read are wiped either way.
+ */
+static bool header_write(const char *const *pubs, size_t n, enum rs_seal_kind kind,
+                         const unsigned char *secret, size_t len, int out,
+                         unsigned char *data_key, struct rs_buf *err)
 {
     struct key    *keys;
     size_t         hlen = rs_seal_header_size(n);
     unsigned char *header;
-    unsigned char  secret[FILE_KEY];
     unsigned char  mac_key[MAC_LEN];
-    unsigned char  data_key[32];
-    unsigned char  nonce[NONCE_LEN];
-    unsigned char *buf = NULL;
-    unsigned char *sealed = NULL;
-    uint64_t       counter = 0;
     size_t         i;
     bool           ok = true;
-    bool           last = false;
 
     if (n == 0 || n > RS_SEAL_MAX_RECIPIENTS)
     {
@@ -828,26 +828,76 @@ bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs
     }
     memcpy(header, magic, sizeof(magic));
     header[sizeof(magic)] = VERSION;
-    header[sizeof(magic) + 1] = RS_SEAL_STREAM;
+    header[sizeof(magic) + 1] = (unsigned char)kind;
     header[sizeof(magic) + 2] = (unsigned char)n;
-    if (ok && (RAND_bytes(header + sizeof(magic) + 3, SALT_LEN) != 1 ||
-               RAND_bytes(secret, FILE_KEY) != 1))
+    if (ok && RAND_bytes(header + sizeof(magic) + 3, SALT_LEN) != 1)
     {
         openssl_failed(err, "the random source");
         ok = false;
     }
     for (i = 0; ok && i < n; i++)
     {
-        ok = stanza_make(&keys[i], header, secret, FILE_KEY,
-                         header + FIXED_LEN + i * STANZA_LEN, err);
+        ok = stanza_make(&keys[i], header, secret, len, header + FIXED_LEN + i * STANZA_LEN, err);
     }
-    ok = ok && file_keys(secret, FILE_KEY, header + sizeof(magic) + 3, mac_key, data_key) &&
+    ok = ok && file_keys(secret, len, header + sizeof(magic) + 3, mac_key, data_key) &&
          hmac384(mac_key, header, hlen - MAC_LEN, header + hlen - MAC_LEN);
     if (ok && !rs_write_all(out, header, hlen))
     {
         rs_buf_addf(err, "writing: %s", strerror(errno));
         ok = false;
     }
+    OPENSSL_cleanse(mac_key, sizeof(mac_key));
+    for (i = 0; i < n; i++)
+    {
+        key_wipe(&keys[i]);
+    }
+    free(keys);
+    free(header);
+    return ok;
+}
+
+int rs_seal_kind_of(const unsigned char *head, size_t len)
+{
+    if (len < sizeof(magic) + 2 || !rs_seal_detect(head, len))
+    {
+        return 0;
+    }
+    return head[sizeof(magic) + 1];
+}
+
+bool rs_seal_write_openpgp(const char *const *pubs, size_t n, const unsigned char *session,
+                           size_t len, int out, struct rs_buf *err)
+{
+    unsigned char data_key[32];
+    bool          ok;
+
+    if (len < 2 || len >= SLOT_PLAIN)
+    {
+        rs_buf_addf(err, "an OpenPGP session key of %zu bytes, which is not one", len);
+        return false;
+    }
+    ok = header_write(pubs, n, RS_SEAL_OPENPGP, session, len, out, data_key, err);
+    OPENSSL_cleanse(data_key, sizeof(data_key));
+    return ok;
+}
+
+bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs_buf *err)
+{
+    unsigned char  secret[FILE_KEY];
+    unsigned char  data_key[32];
+    unsigned char  nonce[NONCE_LEN];
+    unsigned char *buf = NULL;
+    unsigned char *sealed = NULL;
+    uint64_t       counter = 0;
+    bool           ok = true;
+    bool           last = false;
+
+    if (RAND_bytes(secret, FILE_KEY) != 1)
+    {
+        openssl_failed(err, "the random source");
+        return false;
+    }
+    ok = header_write(pubs, n, RS_SEAL_STREAM, secret, FILE_KEY, out, data_key, err);
     /* A segment held back until the next has begun: the last is marked so,
      * and only the end of the input says which one that is. */
     if (ok)
@@ -884,18 +934,11 @@ bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs
         }
     }
     OPENSSL_cleanse(secret, sizeof(secret));
-    OPENSSL_cleanse(mac_key, sizeof(mac_key));
     OPENSSL_cleanse(data_key, sizeof(data_key));
     if (buf)
     {
         OPENSSL_cleanse(buf, SEGMENT + 1);
     }
-    for (i = 0; i < n; i++)
-    {
-        key_wipe(&keys[i]);
-    }
-    free(keys);
-    free(header);
     free(buf);
     free(sealed);
     return ok;
@@ -974,6 +1017,34 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
     }
     *hlen_out = hlen;
     free(header);
+    return ok;
+}
+
+bool rs_seal_open_openpgp(int in, unsigned char *session, size_t *len, off_t *offset,
+                          struct rs_buf *err)
+{
+    unsigned char     secret[SLOT_PLAIN];
+    unsigned char     mac_key[MAC_LEN];
+    unsigned char     data_key[32];
+    enum rs_seal_kind kind = RS_SEAL_STREAM;
+    size_t            n = 0;
+    size_t            hlen = 0;
+    bool              ok = header_open(in, secret, &n, &kind, mac_key, data_key, &hlen, err);
+
+    OPENSSL_cleanse(mac_key, sizeof(mac_key));
+    OPENSSL_cleanse(data_key, sizeof(data_key));
+    if (ok && (kind != RS_SEAL_OPENPGP || n < 2))
+    {
+        rs_buf_addstr(err, "not a rekeyed OpenPGP file");
+        ok = false;
+    }
+    if (ok)
+    {
+        memcpy(session, secret, n);
+        *len = n;
+        *offset = (off_t)hlen;
+    }
+    OPENSSL_cleanse(secret, sizeof(secret));
     return ok;
 }
 

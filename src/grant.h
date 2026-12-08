@@ -18,7 +18,9 @@
  *
  * And for a rebuild's one restore (docs/rebuild-from-proxy.md), with
  * operations = read alone: snapshot = NAME, the one snapshot it reads, and
- * once = true, one read session and none after it has ended.
+ * once = true, one read session and none after it has ended. And for a
+ * rekey (docs/proxy-protocol.md, "Rekeying"): operations = rekey, and
+ * rekey_to = ID, repeatable, the post-quantum keys it may seal to.
  *
  * Read as strictly as a job file: an unknown key, a key given twice that may
  * not be, a value of the wrong kind, a line that is not "key = value" -- any
@@ -39,6 +41,10 @@
 /* What a grant allows: the kinds of session it may open. */
 #define RS_GRANT_APPEND 1u
 #define RS_GRANT_READ   2u
+#define RS_GRANT_REKEY  4u          /* rekey sessions: each file's key header replaced */
+
+#define RS_GRANT_REKEY_TO 16        /* post-quantum keys a rekey may seal to: seal.h's most */
+#define RS_GRANT_KEY_ID   17        /* a key's id, 16 hex digits, and its NUL */
 
 #define RS_GRANT_TOKENS    2        /* so that one can be rotated */
 #define RS_GRANT_LABEL_MAX 256
@@ -66,6 +72,10 @@ struct rs_grant {
     bool          bandwidth_default; /* whether a RATE alone was given */
     char         *snapshot;         /* the one snapshot it reads, or NULL for all */
     bool          once;             /* one read session, and none after it */
+    /* With operations = rekey: the ids of the post-quantum keys (restate
+     * keygen's, upper-case hex) a rekey may seal to, and to none else. */
+    char          rekey_to[RS_GRANT_REKEY_TO][RS_GRANT_KEY_ID];
+    size_t        nrekey_to;
 };
 
 /* Whether `name` is a client's name: 1 to 64 of A-Z a-z 0-9 . _ -, not

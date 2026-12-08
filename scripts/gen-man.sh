@@ -2119,6 +2119,52 @@ or
 .I post\-quantum
 in its JSON).
 .PP
+What is there already stays encrypted to the old keys until
+.B restate rekey
+.I REPO
+moves it: each file encrypted to OpenPGP keys has its session key, decrypted
+with the secret keys
+.B \-\-decrypt\-with
+gives, sealed instead to the post\-quantum keys
+.B \-\-encrypt\-to
+gives, in a header of restate's own, and its encrypted data kept after it as
+it was, byte for byte; nothing else is decrypted. Each file is written beside
+itself and renamed over itself once whole, and one sealed already is passed,
+so a rekey stopped part way goes on where it was when run again; one whose
+secret key was not given is named and left, and the exit status is then 3.
+It takes the repository alone, as
+.B prune
+does, and adds the
+.I post\-quantum
+line to the marker before the first file is replaced.
+.B \-\-dry\-run
+needs no key, and says how many files it would rekey and how long ago they
+were written, for storage that charges for rewriting what is young
+.RB ( \-\-json :
+the files and bytes of each 30\-day band). A rekeyed file is read with the
+post\-quantum secret key and gpg, which is given the session key through a
+pipe: the old OpenPGP secret key is not needed again. A rekey wraps the key
+again and does not encrypt the data again: a copy taken before it is as
+breakable as it was.
+.PP
+A repository behind
+.BR restate\-proxy (8)
+is rekeyed through it, by a client whose grant has
+.B rekey
+and names the new keys in
+.BR rekey_to .
+The client reads the start of each file and decrypts its session key with
+the old secret key, which never leaves it. It sends the proxy only the new
+header, and the proxy puts it in place of the old key packets, keeping those
+first in its staging. On the storage host,
+.B \-\-undo
+.I DIR
+puts back what the proxy kept in
+.I DIR
+.RI ( STAGING / CLIENT /rekey\-undo):
+each file has its old key packets again, byte for byte as it was. Undoing
+needs no key.
+.PP
 A key given with
 .B \-\-decrypt\-with
 is imported into a GnuPG home of restate's own. libgcrypt 1.12.0 cannot use

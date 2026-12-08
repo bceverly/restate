@@ -3101,6 +3101,282 @@ int rs_cmd_prune(const struct rs_options *o)
     return status;
 }
 
+/* What a rekey did, or would do, into `j`. */
+static void rekey_json(struct rs_jval *j, const struct rs_options *o,
+                       const struct rs_repo_rekeyed *k)
+{
+    static const unsigned from[RS_REKEY_AGES] = { 0, 30, 60, 90, 120, 150, 180 };
+    struct rs_jval       *ages;
+    size_t                i;
+
+    rs_jobj_str(j, "repository", o->args[0]);
+    rs_jobj_bool(j, "dry_run", o->dry_run);
+    rs_jobj_u64(j, "files", k->files);
+    rs_jobj_u64(j, "bytes", k->bytes);
+    rs_jobj_u64(j, "already_post_quantum", k->already);
+    rs_jobj_u64(j, "passphrase_only", k->left);
+    rs_jobj_u64(j, "failed", k->failed);
+    if (k->nfailures > 0)
+    {
+        struct rs_jval *f = rs_jobj_add(j, "failures");
+
+        rs_jval_set_array(f);
+        for (i = 0; i < k->nfailures; i++)
+        {
+            rs_jval_set_string(rs_jarr_add(f), k->failures[i]);
+        }
+    }
+    rs_jobj_bool(j, "stopped", k->stopped);
+    if (o->dry_run)
+    {
+        ages = rs_jobj_add(j, "ages");
+        rs_jval_set_array(ages);
+        for (i = 0; i < RS_REKEY_AGES; i++)
+        {
+            struct rs_jval *a = rs_jarr_add(ages);
+
+            rs_jval_set_object(a);
+            rs_jobj_u64(a, "min_days", from[i]);
+            if (i + 1 < RS_REKEY_AGES)
+            {
+                rs_jobj_u64(a, "max_days", from[i + 1]);
+            }
+            rs_jobj_u64(a, "files", k->ages[i].files);
+            rs_jobj_u64(a, "bytes", k->ages[i].bytes);
+        }
+        if (k->files > 0)
+        {
+            rs_jval_set_i64(rs_jobj_add(j, "oldest"), k->oldest);
+            rs_jval_set_i64(rs_jobj_add(j, "newest"), k->newest);
+        }
+    }
+}
+
+/* restate rekey --undo DIR REPO: what rekeys through restate-proxy replaced,
+ * put back. */
+static int rekey_undo(const struct rs_options *o)
+{
+    struct rs_repo_rekeyed k;
+    struct rs_repo        *r;
+    struct rs_buf          err;
+    time_t                 began = time(NULL);
+    size_t                 i;
+    int                    status;
+    bool                   busy;
+    bool                   ok;
+
+    rs_buf_init(&err);
+    r = rs_repo_open(o->args[0], RS_REPO_PRUNE, &busy, &err);
+    if (!r)
+    {
+        rs_error("%s", err.data);
+        rs_buf_free(&err);
+        log_outcome(o, busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE, began, "repository=%s",
+                    o->args[0]);
+        return busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE;
+    }
+    hold_stops();
+    rs_repo_set_stop(r, interrupted);
+    ok = rs_repo_rekey_undo(r, o->undo, &k, &err);
+    rs_repo_close(r);
+    if (!ok)
+    {
+        rs_error("%s", err.data);
+    }
+    for (i = 0; ok && i < k.nfailures; i++)
+    {
+        rs_warn("could not put back %s", k.failures[i]);
+    }
+    if (ok && k.failed > k.nfailures)
+    {
+        rs_warn("and %zu more that could not be put back", k.failed - k.nfailures);
+    }
+    if (ok && k.stopped)
+    {
+        rs_error("rekey --undo: stopped by %s; what was put back is kept, and the next one "
+                 "goes on from there", stop_signal());
+    }
+    if (ok && o->json)
+    {
+        struct rs_jval doc;
+        struct rs_buf  text;
+
+        memset(&doc, 0, sizeof(doc));
+        rs_jval_set_object(&doc);
+        rs_jobj_str(&doc, "repository", o->args[0]);
+        rs_jobj_str(&doc, "undo", o->undo);
+        rs_jobj_u64(&doc, "files", k.files);
+        rs_jobj_u64(&doc, "bytes", k.bytes);
+        rs_jobj_u64(&doc, "already", k.already);
+        rs_jobj_u64(&doc, "pruned", k.left);
+        rs_jobj_u64(&doc, "failed", k.failed);
+        rs_jobj_bool(&doc, "stopped", k.stopped);
+        rs_buf_init(&text);
+        rs_json_write(&text, &doc, 2, 0);
+        rs_buf_addstr(&text, "\n");
+        ok = fwrite(text.data, 1, text.len, stdout) == text.len;
+        rs_buf_free(&text);
+        rs_jval_free(&doc);
+    } else if (ok && !o->quiet)
+    {
+        struct rs_buf size;
+
+        rs_buf_init(&size);
+        human_size(&size, k.bytes);
+        (void)fprintf(stderr, "restate: put back %zu files (%s) as they were before their "
+                      "rekey; %zu were already, %zu were pruned since\n", k.files, size.data,
+                      k.already, k.left);
+        rs_buf_free(&size);
+    }
+    status = !ok                         ? RESTATE_EXIT_TROUBLE
+             : k.stopped || k.failed > 0 ? RESTATE_EXIT_INCOMPLETE
+                                         : RESTATE_EXIT_OK;
+    log_outcome(o, status, began, "repository=%s undo=%s files=%zu failed=%zu", o->args[0],
+                o->undo, k.files, k.failed);
+    rs_repo_rekeyed_free(&k);
+    rs_buf_free(&err);
+    return status;
+}
+
+int rs_cmd_rekey(const struct rs_options *o)
+{
+    struct rs_repo_rekeyed k;
+    struct rs_repo        *r;
+    struct rs_buf          err;
+    time_t                 began = time(NULL);
+    size_t                 i;
+    int                    status;
+    bool                   busy;
+    bool                   ok;
+
+    if (o->undo)
+    {
+        return rekey_undo(o);
+    }
+    if (o->nrecipients == 0 || !post_quantum_keys(o))
+    {
+        rs_error("rekey: give the post-quantum public keys to seal to with --encrypt-to "
+                 "(restate keygen's NAME.pub); a rekey moves a repository off OpenPGP's "
+                 "RSA keys, onto those");
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    if (!recipients_usable(o))
+    {
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    if (!o->dry_run && !rs_program_path(RS_PROG_GPG))
+    {
+        rs_error("rekey needs gpg, to take each file's session key from its OpenPGP wrapping, "
+                 "which is not installed (or not owned by root)");
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    rs_buf_init(&err);
+    /* A dry run reads the start of each file, which through restate-proxy
+     * a pack's content is to a read session, not a look. */
+    r = rs_repo_open(o->args[0],
+                     !o->dry_run               ? RS_REPO_REKEY
+                     : rs_remote_is(o->args[0]) ? RS_REPO_READ
+                                                : RS_REPO_LOOK,
+                     &busy, &err);
+    if (!r)
+    {
+        rs_error("%s", err.data);
+        rs_buf_free(&err);
+        log_outcome(o, busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE, began, "repository=%s",
+                    o->args[0]);
+        return busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE;
+    }
+    if (!o->dry_run)
+    {
+        hold_stops();
+        rs_repo_set_stop(r, interrupted);
+    }
+    ok = rs_repo_rekey(r, (const char *const *)o->recipients, o->nrecipients, o->dry_run,
+                       (int64_t)time(NULL), &k, &err);
+    rs_repo_close(r);
+    rekey_json(rs_result(), o, &k);
+    if (!ok)
+    {
+        rs_error("%s", err.data);
+    }
+    for (i = 0; ok && i < k.nfailures; i++)
+    {
+        rs_warn("could not rekey %s", k.failures[i]);
+    }
+    if (ok && k.failed > k.nfailures)
+    {
+        rs_warn("and %zu more that could not be rekeyed", k.failed - k.nfailures);
+    }
+    if (ok && k.stopped)
+    {
+        rs_error("rekey: stopped by %s; what was rekeyed is kept, and the next rekey goes on "
+                 "from there", stop_signal());
+    }
+    if (ok && o->json)
+    {
+        struct rs_jval doc;
+        struct rs_buf  text;
+
+        memset(&doc, 0, sizeof(doc));
+        rs_jval_set_object(&doc);
+        rekey_json(&doc, o, &k);
+        rs_buf_init(&text);
+        rs_json_write(&text, &doc, 2, 0);
+        rs_buf_addstr(&text, "\n");
+        ok = fwrite(text.data, 1, text.len, stdout) == text.len;
+        rs_buf_free(&text);
+        rs_jval_free(&doc);
+    } else if (ok && !o->quiet)
+    {
+        struct rs_buf size;
+
+        rs_buf_init(&size);
+        human_size(&size, k.bytes);
+        if (o->dry_run)
+        {
+            static const char *const names[RS_REKEY_AGES] = {
+                "under 30 days", "30 to 60 days", "60 to 90 days", "90 to 120 days",
+                "120 to 150 days", "150 to 180 days", "180 days or more"
+            };
+
+            (void)printf("would rekey %zu files, %s; %zu sealed to post-quantum keys already\n",
+                         k.files, size.data, k.already);
+            for (i = 0; i < RS_REKEY_AGES; i++)
+            {
+                if (k.ages[i].files > 0)
+                {
+                    rs_buf_reset(&size);
+                    human_size(&size, k.ages[i].bytes);
+                    (void)printf("  written %s ago: %zu files, %s\n", names[i], k.ages[i].files,
+                                 size.data);
+                }
+            }
+        } else
+        {
+            (void)fprintf(stderr, "restate: rekeyed %zu files (%s) to post-quantum keys; %zu "
+                          "were already\n", k.files, size.data, k.already);
+        }
+        if (k.left > 0)
+        {
+            (void)fprintf(stderr, "restate: %zu files are encrypted to a passphrase alone, "
+                          "which a rekey leaves as they are\n", k.left);
+        }
+        rs_buf_free(&size);
+    }
+    status = !ok                         ? RESTATE_EXIT_TROUBLE
+             : k.stopped || k.failed > 0 ? RESTATE_EXIT_INCOMPLETE
+                                         : RESTATE_EXIT_OK;
+    log_outcome(o, status, began,
+                "repository=%s dry_run=%s files=%zu bytes=%" PRIu64 " already=%zu failed=%zu",
+                o->args[0], o->dry_run ? "yes" : "no", k.files, k.bytes, k.already, k.failed);
+    rs_repo_rekeyed_free(&k);
+    rs_buf_free(&err);
+    return status;
+}
+
 int rs_cmd_repack(const struct rs_options *o)
 {
     struct rs_repo_pruned packed;
@@ -4123,6 +4399,9 @@ int rs_cmd_features(const struct rs_options *o)
         rs_jval_set_object(e);
         rs_jobj_bool(e, "openpgp", rs_program_path(RS_PROG_GPG) != NULL);
         rs_jobj_str(e, "post_quantum", RS_SEAL_KEM);
+        /* rekey: a local repository's OpenPGP files moved onto post-quantum
+         * keys, and rekeyed files read back (seal.h's RS_SEAL_OPENPGP). */
+        rs_jobj_bool(e, "rekey", true);
         rs_jobj_str(e, "library", rs_crypto_library());
     }
     list = rs_jobj_add(&doc, "commands");
@@ -7629,6 +7908,8 @@ static int dispatch(const struct rs_options *o)
         return rs_cmd_prune(o);
     case CMD_REPACK:
         return rs_cmd_repack(o);
+    case CMD_REKEY:
+        return rs_cmd_rekey(o);
     case CMD_PROTECT:
         return rs_cmd_protect(o);
     case CMD_CHECK:

@@ -393,6 +393,79 @@ void test_seal(void)
     CHECK(!seal_file(only_a, 0, plain, sealed, &err));
     CHECK_CONTAINS(err.data, "1 to 16 keys");
 
+    TEST_CASE("seal: a rekeyed OpenPGP file's header holds its session key, and its data "
+              "follows as it was");
+    {
+        unsigned char session[33];
+        unsigned char back_key[48];
+        unsigned char head[16];
+        size_t        len = 0;
+        off_t         offset = 0;
+        int           fd;
+
+        session[0] = 9;
+        for (i = 1; i < sizeof(session); i++)
+        {
+            session[i] = (unsigned char)(i * 7);
+        }
+        CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+        fd = open(sealed, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        rs_buf_reset(&err);
+        CHECK(rs_seal_write_openpgp(both, 2, session, sizeof(session), fd, &err));
+        CHECK(rs_write_all(fd, "PGPDATA", 7));
+        (void)close(fd);
+        CHECK(read_file(sealed, &data));
+        CHECK_INT(rs_seal_kind_of((const unsigned char *)data.data, data.len), RS_SEAL_OPENPGP);
+        CHECK_INT((int)rs_seal_recipients((const unsigned char *)data.data, data.len, ids,
+                                          RS_SEAL_MAX_RECIPIENTS, &kind), 2);
+        CHECK_INT(kind, RS_SEAL_OPENPGP);
+        CHECK_INT((int)data.len, (int)(rs_seal_header_size(2) + 7));
+        rs_buf_free(&data);
+        fd = open(sealed, O_RDONLY);
+        CHECK(rs_seal_open_openpgp(fd, back_key, &len, &offset, &err));
+        CHECK_INT((int)len, (int)sizeof(session));
+        CHECK(memcmp(back_key, session, sizeof(session)) == 0);
+        CHECK_INT((int)offset, (int)rs_seal_header_size(2));
+        CHECK(pread(fd, head, 7, offset) == 7 && memcmp(head, "PGPDATA", 7) == 0);
+        (void)close(fd);
+        /* Not something rs_seal_read opens: gpg reads it, with the key. */
+        fd = open(sealed, O_RDONLY);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_read(fd, -1, NULL, NULL, &err));
+        CHECK_CONTAINS(err.data, "through gpg");
+        (void)close(fd);
+        /* Sealed to `a` alone and opened with `b`: nothing. */
+        CHECK(rs_seal_use_secret_keys(sec_b, 1, &err));
+        fd = open(sealed, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(rs_seal_write_openpgp(only_a, 1, session, sizeof(session), fd, &err));
+        (void)close(fd);
+        fd = open(sealed, O_RDONLY);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_open_openpgp(fd, back_key, &len, &offset, &err));
+        CHECK_CONTAINS(err.data, ida);
+        (void)close(fd);
+        CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+        /* A changed header byte is found. */
+        flip(sealed, 40);
+        fd = open(sealed, O_RDONLY);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_open_openpgp(fd, back_key, &len, &offset, &err));
+        (void)close(fd);
+        /* A stream file is not one. */
+        CHECK(write_file(plain, big, 100));
+        CHECK(seal_file(only_a, 1, plain, sealed, &err));
+        fd = open(sealed, O_RDONLY);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_open_openpgp(fd, back_key, &len, &offset, &err));
+        CHECK_CONTAINS(err.data, "not a rekeyed OpenPGP file");
+        (void)close(fd);
+        /* Keys of no length an OpenPGP session key has are refused. */
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_write_openpgp(only_a, 1, session, 1, -1, &err));
+        CHECK_CONTAINS(err.data, "not one");
+        CHECK_INT(rs_seal_kind_of((const unsigned char *)"rs-seal", 7), 0);
+    }
+
     TEST_CASE("seal: through a pipe, as the repository's pipelines run it");
     rs_buf_init(&data);
     rs_buf_add(&data, big, 200000);

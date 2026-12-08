@@ -28,6 +28,7 @@
 #include "grant.h"
 #include "quota.h"
 #include "repo.h"
+#include "request.h"
 #include "restate.h"
 #include "serve.h"
 #include "sessions.h"
@@ -555,6 +556,12 @@ static bool tls_write(void *ctx, const void *buf, size_t len)
 /* Whether `name` is what a commit names. */
 static bool commit_name_ok(const char *name)
 {
+    if (strncmp(name, "rekey/", 6) == 0)
+    {
+        enum rs_file_kind k = rs_file_kind_of(name + 6);
+
+        return k != RS_FK_NONE && k != RS_FK_MARKER;
+    }
     if (strncmp(name, "packs/", 6) == 0)
     {
         return rs_repo_name_valid(name + 6);
@@ -600,10 +607,10 @@ static bool read_line(int fd, char *line, size_t size)
 }
 
 /* Whether the listener, on `ipc`, says this connection holds append session
- * `id` of `client`'s. */
-static bool listener_says_held(int ipc, const char *client, const char *id)
+ * `id` of `client`'s -- or, for a rekey, rekey session `id`. */
+static bool listener_says_held(int ipc, const char *client, const char *id, bool rekey)
 {
-    char *q = rs_xasprintf("H %s %s\n", client, id);
+    char *q = rs_xasprintf("%c %s %s\n", rekey ? 'K' : 'H', client, id);
     char  a[16];
     bool  ok = write(ipc, q, strlen(q)) == (ssize_t)strlen(q) && read_line(ipc, a, sizeof(a)) &&
               strcmp(a, "0") == 0;
@@ -649,11 +656,20 @@ static int committer(int fd, int ipc, const struct rs_grant *g, const char *stag
             out.status = 500;
             out.reason = "proxy-failed";
             rs_buf_addstr(&out.message, "the committer was asked something it does not do");
-        } else if (!listener_says_held(ipc, g->client, line))
+        } else if (!listener_says_held(ipc, g->client, line, strncmp(name, "rekey/", 6) == 0))
         {
             out.status = 403;
             out.reason = "forbidden";
-            rs_buf_addstr(&out.message, "not in an append session this connection holds");
+            rs_buf_addf(&out.message, "not in %s session this connection holds",
+                        strncmp(name, "rekey/", 6) == 0 ? "a rekey" : "an append");
+        } else if (strncmp(name, "rekey/", 6) == 0)
+        {
+            char *dir = rs_xasprintf("%s/%s", staging, line);
+            char *undo = rs_xasprintf("%s/" RS_PROXY_REKEY_UNDO, staging);
+
+            rs_proxy_rekey(g, dir, name + 6, undo, &out);
+            free(undo);
+            free(dir);
         } else
         {
             char *dir = rs_xasprintf("%s/%s", staging, line);
@@ -699,7 +715,7 @@ struct binding {
 static const char *known_reason(const char *word)
 {
     static const char *const reasons[] = { "name-taken", "invalid", "storage-full",
-                                           "forbidden", "proxy-failed" };
+                                           "forbidden", "not-found", "proxy-failed" };
     size_t                   i;
 
     for (i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++)
@@ -786,7 +802,7 @@ static enum rs_proxy_bound bind_client(void *ctx, const struct rs_grant *g)
         return RS_PROXY_NO_REPOSITORY;
     }
 
-    if (b->staging && (g->operations & RS_GRANT_APPEND) != 0)
+    if (b->staging && (g->operations & (RS_GRANT_APPEND | RS_GRANT_REKEY)) != 0)
     {
         b->client_staging = rs_xasprintf("%s/%s", b->staging, g->client);
         if (mkdir(b->client_staging, 0700) != 0 && errno != EEXIST)
@@ -1208,6 +1224,12 @@ static bool answer_child(struct child *c, char *q, const struct grants *gs,
         /* The committer's, before each commit: asked of the listener's own
          * table, not of the connection, whose word it does not take. */
         bool held = strcmp(c->held, rest) == 0 && rs_sessions_appending(s, client, rest);
+
+        rs_buf_addstr(out, held ? "0\n" : "1\n");
+    } else if (q[0] == 'K')
+    {
+        /* The same, before each rekey: a rekey session's. */
+        bool held = strcmp(c->held, rest) == 0 && rs_sessions_rekeying(s, client, rest);
 
         rs_buf_addstr(out, held ? "0\n" : "1\n");
     } else if (q[0] == 'C')

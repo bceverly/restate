@@ -36,7 +36,8 @@ struct rs_remote;
 enum rs_remote_kind {
     RS_REMOTE_LOOK = 0,   /* indexes and listings: no lock */
     RS_REMOTE_READ,       /* a restore: the readers lock, shared */
-    RS_REMOTE_APPEND      /* a capture: the lock */
+    RS_REMOTE_APPEND,     /* a capture: the lock */
+    RS_REMOTE_REKEY       /* a rekey: the lock, and headers put in place */
 };
 
 /* Whether `where` is a repository behind restate-proxy: it begins with
@@ -102,6 +103,14 @@ int rs_remote_lock(struct rs_remote *rm, const char *name, bool shared, bool *bu
  * pack it has no copy of. One that cannot be fetched is passed over; reading
  * it says why.
  */
+/* In a rekey session: `len` bytes, a rekeyed file's header, put in place of
+ * the key packets of the repository's file `name` (docs/proxy-protocol.md,
+ * "Rekeying"). The proxy's status -- 201, 200 for one rekeyed already, 403,
+ * 404, 422 for what is wrong with this file -- or -1 where nothing was
+ * answered; why into `err` for any but 200 and 201. */
+int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *header, size_t len,
+                        struct rs_buf *err);
+
 void rs_remote_prefetch(struct rs_remote *rm, const char *const *names, size_t n);
 /* How many bytes of what is fetched a session keeps, to fetch it once however
  * often it is read (512 MiB by default, at most a quarter of what is free

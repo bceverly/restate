@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "grant.h"
 #include "util.h"
 
 /* What a commit came to. */
@@ -42,5 +43,25 @@ void rs_proxy_committed_free(struct rs_proxy_committed *c);
  */
 void rs_proxy_commit(const char *repository, const char *staging, const char *name,
                      struct rs_proxy_committed *out);
+
+/* Where a rekey's header waits in its session's staging, and where what a
+ * rekey replaces is kept, in the client's staging (STAGING/CLIENT): not a
+ * session's, which nothing that cleans the staging removes. */
+#define RS_PROXY_REKEY_HEADER "rekey-header"
+#define RS_PROXY_REKEY_UNDO   "rekey-undo"
+/* The most a rekeyed file's header may be: one sealed to as many keys as a
+ * file may be (seal.h), with room to spare. */
+#define RS_PROXY_REKEY_MAX 65536
+
+/*
+ * A rekey (docs/proxy-protocol.md, "Rekeying"): the header in `staging`
+ * (RS_PROXY_REKEY_HEADER) put in place of the key packets of the file `name`
+ * of the repository of grant `g` -- `name` already checked -- if it is sealed
+ * to keys the grant's rekey_to names alone, what it replaces kept under
+ * `undo` first (rs_repo_rekey_put). 201, 200 for a file rekeyed already, 403,
+ * 404, 422, 507 or 500. The header is removed from the staging either way.
+ */
+void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *name,
+                    const char *undo, struct rs_proxy_committed *out);
 
 #endif /* RESTATE_COMMIT_H */

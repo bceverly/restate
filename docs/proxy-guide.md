@@ -118,6 +118,15 @@ directory again within a few seconds of a change, and on `SIGHUP`
   captures needs: it can add snapshots and read the indexes an incremental
   capture reads, but never a pack's content. Add `read` for a machine that
   restores from it too.
+- **Moving it onto post-quantum keys.** `operations = rekey`, with
+  `rekey_to = ID` naming the post-quantum key it may seal to, lets the
+  machine run `restate rekey` through the proxy. The machine keeps its old
+  secret key, and the storage host never sees it. The grant names the new
+  key, so a taken-over machine can seal its files only to that key. What a
+  rekey replaces is kept in `STAGING/CLIENT/rekey-undo`, so `restate rekey
+  --undo` can put it back. Remove `rekey` from the grant when the rekey is
+  done, and remove that directory once the repository has been read back
+  with the new key.
 - **Changing its token.** Add the new token's `token_sha256` line beside the
   old one, give the client the new token, and remove the old line: no run
   fails in between.

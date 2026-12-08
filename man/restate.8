@@ -3,7 +3,7 @@
 .\"
 .\" Copyright (c) 2026 Bryan C. Everly
 .\" SPDX-License-Identifier: BSD-2-Clause
-.TH RESTATE 8 "December 6, 2026" "restate 5.0.0.3" "System Manager's Manual"
+.TH RESTATE 8 "December 7, 2026" "restate 5.0.0.3" "System Manager's Manual"
 .nh
 .SH NAME
 restate \- back up what a fresh OS install would not put back, to rebuild the machine
@@ -87,6 +87,9 @@ drop the snapshots \-\-keep\-last, \-\-keep\-daily, \-\-keep\-weekly, \-\-keep\-
 \fBrepack\fR \fIREPO\fR
 write again each pack an older restate wrote, which can be read only from its start, so that a restore of a few files reads only the parts of each pack that hold them; every snapshot is kept, and what none of them needs is dropped on the way
 .TP
+\fBrekey\fR \fIREPO\fR
+seal each file of an encrypted repository that is encrypted to OpenPGP keys to the post\-quantum keys \-\-encrypt\-to gives instead, with the OpenPGP secret keys \-\-decrypt\-with gives: only each file's session key is decrypted, and its data is kept as it is; run again, it goes on where it stopped
+.TP
 \fBprotect\fR \fIREPO\fR
 run as root on the storage a repository is on, after each capture: make every finished pack and snapshot root's and read\-only \-\- on Linux, immutable too, and the repository append\-only; elsewhere its directories sticky, or with NFSv4 ACLs given an ACL that says the same \-\- so the machines that capture into it can add snapshots but change or remove none that are there
 .TP
@@ -164,7 +167,7 @@ record expendable paths too: caches, logs, downloaded packages
 capture: keep the content of baseline files too, not only their digests
 .TP
 \-\-encrypt\-to=KEYFILE
-capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time. Into a repository, KEYFILE may instead be a post\-quantum key (restate keygen's NAME.pub), which needs no gpg; the keys given are all of one kind
+capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time. Into a repository, KEYFILE may instead be a post\-quantum key (restate keygen's NAME.pub), which needs no gpg; the keys given are all of one kind. rekey: the post\-quantum keys to seal to
 .TP
 \-\-sign\-with=KEYFILE
 capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys)
@@ -218,7 +221,7 @@ protect: the group the machines that write to the repository are in, as the shar
 make the \-\-result and \-\-progress\-file files readable by GROUP too (0640), so a monitoring program that is not root can read them
 .TP
 \fB\-\-json\fR
-snapshots, diff, verify, status, list, du, estimate, features: write JSON rather than text (see RESULTS)
+snapshots, diff, verify, status, list, du, estimate, features, rekey: write JSON rather than text (see RESULTS)
 .TP
 \-\-fetch\-sources
 capture, packages: also fetch each apt source's index as its repository serves it now (with curl), and check that against the source's keys
@@ -305,7 +308,7 @@ diff: say which packages were installed, removed and upgraded, and leave out the
 restore: read the whole image first, checking every file against the index and writing nothing, and put it back only if all of it is whole
 .TP
 \-\-dry\-run
-restore: check the image and say what would be put back, writing nothing; prune: say which snapshots would be dropped, dropping none; repack: say how many packs would be written again
+restore: check the image and say what would be put back, writing nothing; prune: say which snapshots would be dropped, dropping none; repack: say how many packs would be written again; rekey: say how many files would be rekeyed, and how long ago they were written
 .TP
 \fB\-\-plan\fR
 restore: say what would be put back from the index alone, writing nothing and reading no file's content \-\- a dry run that checks nothing, in seconds
@@ -357,6 +360,9 @@ accept only a proxy whose public key has this SHA\-256 (base64, as openssl print
 .TP
 \fB\-\-tmpdir\fR=\fIDIR\fR
 capture, export: stage the image being written in DIR rather than beside it, so an image written to a network share is not staged there (see STORAGE)
+.TP
+\fB\-\-undo\fR=\fIDIR\fR
+rekey, on the storage host: put back what rekeys through restate\-proxy replaced, which it keeps in DIR (STAGING/CLIENT/rekey\-undo); needs no key
 .TP
 \-\-passphrase\-fd=N
 read the passphrase of the secret key \-\-sign\-with or \-\-decrypt\-with gives, or that decrypts, from file descriptor N rather than asking for it (see ENCRYPTION)
@@ -2324,6 +2330,52 @@ many are sealed to such keys
 or
 .I post\-quantum
 in its JSON).
+.PP
+What is there already stays encrypted to the old keys until
+.B restate rekey
+.I REPO
+moves it: each file encrypted to OpenPGP keys has its session key, decrypted
+with the secret keys
+.B \-\-decrypt\-with
+gives, sealed instead to the post\-quantum keys
+.B \-\-encrypt\-to
+gives, in a header of restate's own, and its encrypted data kept after it as
+it was, byte for byte; nothing else is decrypted. Each file is written beside
+itself and renamed over itself once whole, and one sealed already is passed,
+so a rekey stopped part way goes on where it was when run again; one whose
+secret key was not given is named and left, and the exit status is then 3.
+It takes the repository alone, as
+.B prune
+does, and adds the
+.I post\-quantum
+line to the marker before the first file is replaced.
+.B \-\-dry\-run
+needs no key, and says how many files it would rekey and how long ago they
+were written, for storage that charges for rewriting what is young
+.RB ( \-\-json :
+the files and bytes of each 30\-day band). A rekeyed file is read with the
+post\-quantum secret key and gpg, which is given the session key through a
+pipe: the old OpenPGP secret key is not needed again. A rekey wraps the key
+again and does not encrypt the data again: a copy taken before it is as
+breakable as it was.
+.PP
+A repository behind
+.BR restate\-proxy (8)
+is rekeyed through it, by a client whose grant has
+.B rekey
+and names the new keys in
+.BR rekey_to .
+The client reads the start of each file and decrypts its session key with
+the old secret key, which never leaves it. It sends the proxy only the new
+header, and the proxy puts it in place of the old key packets, keeping those
+first in its staging. On the storage host,
+.B \-\-undo
+.I DIR
+puts back what the proxy kept in
+.I DIR
+.RI ( STAGING / CLIENT /rekey\-undo):
+each file has its old key packets again, byte for byte as it was. Undoing
+needs no key.
 .PP
 A key given with
 .B \-\-decrypt\-with

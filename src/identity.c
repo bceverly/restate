@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "crypto.h"
 #include "packages.h"
 #include "run.h"
 #include "scan.h"
@@ -222,28 +223,7 @@ static bool is_images(int dirfd, const char *name, const struct stat *sb, const 
 
 static bool random_bytes(unsigned char *buf, size_t n)
 {
-    int    fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    size_t got = 0;
-
-    while (fd >= 0 && got < n)
-    {
-        ssize_t k = read(fd, buf + got, n - got);
-
-        if (k < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (k <= 0)
-        {
-            break;
-        }
-        got += (size_t)k;
-    }
-    if (fd >= 0)
-    {
-        (void)close(fd);
-    }
-    return got == n;
+    return rs_crypto_random(buf, n, NULL);
 }
 
 /* A machine ID as systemd makes one: 128 random bits, marked as a version 4

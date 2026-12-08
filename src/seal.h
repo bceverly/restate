@@ -92,6 +92,10 @@ bool rs_seal_key_id(const char *path, char *id, struct rs_buf *err);
 /* Whether `head` (a file's first `len` bytes, 8 at least) is sealed. */
 bool rs_seal_detect(const unsigned char *head, size_t len);
 
+/* The kind of the sealed file whose first `len` bytes are `head` (10 or more);
+ * 0 for what is not one. */
+int rs_seal_kind_of(const unsigned char *head, size_t len);
+
 /* The ids of the keys a sealed file is sealed to, from its header, as 16
  * upper-case hex digits, at most `max`; 0 for what is not a sealed file or
  * holds no more of one than `len` bytes reach. The kind into *kind. */
@@ -120,6 +124,16 @@ size_t rs_seal_secret_keys(void);
 bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs_buf *err);
 
 /*
+ * The header of a file of kind RS_SEAL_OPENPGP, written to `out`: `session`,
+ * an OpenPGP session key as its algorithm's number and then the key (`len`
+ * bytes, 2 to 47), sealed to the public keys in the files `pubs`. What
+ * follows it is the OpenPGP message's encrypted packet, as it was, which the
+ * caller writes. False, with why.
+ */
+bool rs_seal_write_openpgp(const char *const *pubs, size_t n, const unsigned char *session,
+                           size_t len, int out, struct rs_buf *err);
+
+/*
  * Opens the sealed file read from `in` into `out` with the secret keys held:
  * everything written to `out` has been authenticated, segment by segment, and
  * the whole only if this returns true. A file of kind RS_SEAL_OPENPGP is not
@@ -128,6 +142,15 @@ bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs
  * packet begins, for the caller to give gpg.
  */
 bool rs_seal_read(int in, int out, char **openpgp, off_t *offset, struct rs_buf *err);
+
+/*
+ * A file of kind RS_SEAL_OPENPGP, read from `in` from its start: its header
+ * opened with the secret keys held, the OpenPGP session key in it into
+ * `session` (48 bytes; *len long, as rs_pgp_decrypt_session takes it), and
+ * where its OpenPGP packet begins into *offset. False, with why.
+ */
+bool rs_seal_open_openpgp(int in, unsigned char *session, size_t *len, off_t *offset,
+                          struct rs_buf *err);
 
 /*
  * The same, behind a pipe, as gzip and gpg are run: rs_seal_encrypt writes

@@ -23,6 +23,7 @@
 #include "repo.h"
 #include "rules.h"
 #include "scan.h"
+#include "seal.h"
 #include "store.h"
 #include "util.h"
 
@@ -374,6 +375,91 @@ void test_commit(void)
     commit_of("/nonexistent/repo", staging, "chunk-key", &out);
     CHECK_INT(out.status, 500);
     CHECK_STR(out.reason, "proxy-failed");
+
+    TEST_CASE("commit: a rekey's header, checked before anything is put in its place");
+    {
+        struct rs_grant g;
+        char           *base = rs_xasprintf("%s/pq", dir);
+        char           *pub = rs_xasprintf("%s/pq.pub", dir);
+        char           *hdr = rs_xasprintf("%s/rekey-header", staging);
+        char           *undo = rs_xasprintf("%s/undo", dir);
+        char           *pack = rs_xasprintf("packs/%s.tar.gz", packs[0]);
+        const char     *pubs[1];
+        unsigned char   session[33];
+        char            id[17];
+        int             fd;
+
+        memset(&g, 0, sizeof(g));
+        memset(session, 9, sizeof(session));
+        g.client = (char *)"web01";
+        g.repository = a;
+        g.operations = RS_GRANT_REKEY;
+        pubs[0] = pub;
+        rs_buf_reset(&err);
+        CHECK(rs_seal_keygen(base, id, &err));
+        memcpy(g.rekey_to[0], "0123456789ABCDEF", 17);
+        g.nrekey_to = 1;
+
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, pack, undo, &out);
+        CHECK_INT(out.status, 422);
+        CHECK_CONTAINS(out.message.data, "no header was sent");
+
+        rs_test_write(staging, "rekey-header", "not a header", 0600);
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, pack, undo, &out);
+        CHECK_INT(out.status, 422);
+        CHECK_STR(out.reason, "invalid");
+        CHECK_CONTAINS(out.message.data, "not a rekeyed file's header");
+        CHECK(access(hdr, F_OK) != 0);
+
+        fd = open(hdr, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(fd >= 0 && rs_seal_write_openpgp(pubs, 1, session, sizeof(session), fd, &err));
+        (void)close(fd);
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, pack, undo, &out);
+        CHECK_INT(out.status, 403);
+        CHECK_STR(out.reason, "forbidden");
+        CHECK_CONTAINS(out.message.data, id);
+
+        memcpy(g.rekey_to[0], id, 17);
+        fd = open(hdr, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(fd >= 0 && rs_seal_write_openpgp(pubs, 1, session, sizeof(session), fd, &err));
+        (void)close(fd);
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, pack, undo, &out);
+        CHECK_INT(out.status, 422);
+        CHECK_CONTAINS(out.message.data, "not a file encrypted to OpenPGP keys");
+        CHECK(access(undo, F_OK) != 0);
+
+        fd = open(hdr, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(fd >= 0 && rs_seal_write_openpgp(pubs, 1, session, sizeof(session), fd, &err));
+        (void)close(fd);
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, "packs/none.tar.gz", undo, &out);
+        CHECK_INT(out.status, 404);
+        CHECK_STR(out.reason, "not-found");
+
+        rs_test_write(staging, "rekey-header", "x", 0600);
+        g.repository = (char *)"/nonexistent/repo";
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        rs_proxy_rekey(&g, staging, pack, undo, &out);
+        CHECK_INT(out.status, 500);
+        CHECK_STR(out.reason, "proxy-failed");
+        rs_proxy_committed_free(&out);
+        rs_proxy_committed_init(&out);
+        free(base);
+        free(pub);
+        free(hdr);
+        free(undo);
+        free(pack);
+    }
 
     TEST_CASE("commit: a version 1 repository is never opened without its lock to write");
     rs_test_write(enc, "restate-repository", "restate-repository 1\n", 0644);

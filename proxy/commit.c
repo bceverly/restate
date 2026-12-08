@@ -204,3 +204,75 @@ void rs_proxy_commit(const char *repository, const char *staging, const char *na
     out->bytes = in.bytes;
     unstage(staging, name);
 }
+
+void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *name,
+                    const char *undo, struct rs_proxy_committed *out)
+{
+    struct rs_store *st = rs_store_local(staging);
+    struct rs_buf    header;
+    struct rs_buf    err;
+    struct rs_repo  *r;
+    bool             busy = false;
+    int              status;
+
+    rs_buf_init(&err);
+    if (!rs_store_read(st, RS_PROXY_REKEY_HEADER, RS_PROXY_REKEY_MAX, &header, &err))
+    {
+        out->status = 422;
+        out->reason = "invalid";
+        rs_buf_addstr(&out->message, "no header was sent in this session");
+        rs_buf_free(&header);
+        rs_store_free(st);
+        rs_buf_free(&err);
+        return;
+    }
+    (void)rs_store_remove(st, RS_PROXY_REKEY_HEADER, false);
+    rs_store_free(st);
+    rs_buf_reset(&err);
+    r = rs_repo_open(g->repository, RS_REPO_HELD, &busy, &err);
+    if (!r)
+    {
+        out->status = 500;
+        out->reason = "proxy-failed";
+        rs_buf_addstr(&out->message, err.data ? err.data : g->repository);
+        rs_buf_free(&header);
+        rs_buf_free(&err);
+        return;
+    }
+    status = rs_repo_rekey_put(r, name, header.data, header.len,
+                               (const char (*)[17])g->rekey_to, g->nrekey_to, undo, &err);
+    rs_repo_close(r);
+    rs_buf_free(&header);
+    out->status = status;
+    switch (status)
+    {
+    case 200:
+    case 201:
+        out->reason = NULL;
+        break;
+    case 403:
+        out->reason = "forbidden";
+        break;
+    case 404:
+        out->reason = "not-found";
+        break;
+    case 422:
+        out->reason = "invalid";
+        break;
+    case 507:
+        out->reason = "storage-full";
+        break;
+    default:
+        out->status = 500;
+        out->reason = "proxy-failed";
+        break;
+    }
+    if (out->reason && (status == 403 || status == 404 || status == 422))
+    {
+        for_client(err.data ? err.data : "", g->repository, staging, &out->message);
+    } else if (out->reason)
+    {
+        rs_buf_addstr(&out->message, err.data ? err.data : "it could not be rekeyed");
+    }
+    rs_buf_free(&err);
+}

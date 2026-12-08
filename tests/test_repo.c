@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "fsflags.h"
@@ -1821,6 +1822,368 @@ static bool marked_post_quantum(const char *repo)
     free(text);
     free(path);
     return yes;
+}
+
+/* How many of the repository's files are OpenPGP messages, and how many
+ * rekeyed ones (seal.h's RS_SEAL_OPENPGP). */
+static void count_kinds(const char *repo, size_t *pgp, size_t *rekeyed)
+{
+    char *cmd = rs_xasprintf("find '%s' -type f ! -name restate-repository ! -name lock "
+                             "! -name readers 2> /dev/null", repo);
+    FILE *fp = popen(cmd, "r");
+    char  line[1024];
+
+    *pgp = 0;
+    *rekeyed = 0;
+    while (fp && fgets(line, sizeof(line), fp))
+    {
+        unsigned char head[16];
+        ssize_t       got;
+        int           fd;
+
+        line[strcspn(line, "\n")] = '\0';
+        fd = open(line, O_RDONLY);
+        got = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
+        if (got > 0 && rs_pgp_detect(head, (size_t)got))
+        {
+            (*pgp)++;
+        }
+        if (got > 0 && rs_seal_kind_of(head, (size_t)got) == RS_SEAL_OPENPGP)
+        {
+            (*rekeyed)++;
+        }
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+    }
+    if (fp)
+    {
+        (void)pclose(fp);
+    }
+    free(cmd);
+}
+
+/*
+ * rekey: a repository encrypted to an OpenPGP key, its files' session keys
+ * sealed instead to a post-quantum key -- counted first by a dry run, which
+ * needs no key -- and read back with that key alone, gpg holding none; a
+ * second run finds nothing left, and a run without the old key rekeys nothing
+ * and leaves the marker as it was.
+ */
+static void test_rekey(const char *top)
+{
+    char                  *dir = rs_xasprintf("%s/rekey", top);
+    char                  *home = rs_xasprintf("%s/gnupg", dir);
+    char                  *empty = rs_xasprintf("%s/gnupg-empty", dir);
+    char                  *pub = rs_xasprintf("%s/old.pub", dir);
+    char                  *pqbase = rs_xasprintf("%s/pq", dir);
+    char                  *pqpub = rs_xasprintf("%s/pq.pub", dir);
+    char                  *pqsec = rs_xasprintf("%s/pq.sec", dir);
+    char                  *repo = rs_xasprintf("%s/repo", dir);
+    char                  *repo2 = rs_xasprintf("%s/repo2", dir);
+    char                  *tree = rs_xasprintf("%s/tree", dir);
+    char                  *cache = rs_xasprintf("%s/cache", dir);
+    char                  *stale = rs_xasprintf("%s/packs/.rekey.left.1", repo);
+    char                  *orig = rs_xasprintf("%s/orig", dir);
+    char                  *proxied = rs_xasprintf("%s/proxied", dir);
+    char                  *undo = rs_xasprintf("%s/undo", dir);
+    char                  *old_home = getenv("GNUPGHOME") ? rs_xstrdup(getenv("GNUPGHOME")) : NULL;
+    const char            *recips[1];
+    const char            *pqs[1];
+    const char            *secs[1];
+    char                  *name = NULL;
+    char                  *cmd;
+    char                   id[17];
+    struct rs_buf          err;
+    struct rs_buf          seen;
+    struct rs_index        ix;
+    struct rs_scan_stats   st;
+    struct rs_repo        *r;
+    struct rs_repo_stream *s;
+    struct rs_repo_rekeyed k;
+    size_t                 pgp = 0;
+    size_t                 rekeyed = 0;
+    size_t                 before;
+    bool                   busy;
+
+    (void)mkdir(dir, 0700);
+    if (!rs_program_path(RS_PROG_GPG) || !rs_test_have_gpg())
+    {
+        (void)printf("  (rekey tests skipped: they need gpg)\n");
+        goto done;
+    }
+    rs_buf_init(&err);
+    rs_buf_init(&seen);
+    (void)mkdir(home, 0700);
+    (void)mkdir(empty, 0700);
+    cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --pinentry-mode loopback --passphrase '' "
+                       "--quick-gen-key 'restate rekey <rekey@example.invalid>' "
+                       "rsa3072 encr never",
+                       home);
+    CHECK(quiet_system(cmd) == 0);
+    free(cmd);
+    cmd = rs_xasprintf("GNUPGHOME='%s' gpg --batch --export > '%s' 2>/dev/null", home, pub);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    CHECK(rs_seal_keygen(pqbase, id, &err));
+    (void)setenv("GNUPGHOME", home, 1);
+    rs_repo_set_cache_dir(cache);
+    recips[0] = pub;
+    pqs[0] = pqpub;
+    secs[0] = pqsec;
+    put(tree, "etc/conf", "conf\n", 0644);
+    big_file(tree, "big", 3 * 1024 * 1024, 31);
+
+    CHECK(rs_repo_init(repo, true, &err));
+    r = rs_repo_open(repo, RS_REPO_WRITE, &busy, &err);
+    CHECK(r != NULL);
+    if (!r)
+    {
+        goto out;
+    }
+    rs_repo_set_recipients(r, recips, 1);
+    rs_repo_set_pack_size(1024 * 1024);
+    CHECK(snap(r, tree, "2026-04-01T00:00:00.000000000Z", NULL, &st, &name));
+    rs_repo_close(r);
+    count_kinds(repo, &before, &rekeyed);
+    CHECK(before >= 6);
+    CHECK_INT((int)rekeyed, 0);
+    /* As it was, twice: to compare with, and to rekey as restate-proxy does. */
+    cmd = rs_xasprintf("cp -a '%s' '%s' && cp -a '%s' '%s'", repo, orig, repo, proxied);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+
+    TEST_CASE("repo: rekey --dry-run counts the OpenPGP files, by age, with no key");
+    (void)setenv("GNUPGHOME", empty, 1);
+    r = rs_repo_open(repo, RS_REPO_LOOK, &busy, &err);
+    CHECK(r != NULL);
+    CHECK(r && rs_repo_rekey(r, pqs, 1, true, (int64_t)time(NULL) + 45 * 86400, &k, &err));
+    CHECK_INT((int)k.files, (int)before);
+    CHECK(k.bytes > 3 * 1024 * 1024);
+    CHECK_INT((int)k.already, 0);
+    CHECK_INT((int)k.ages[0].files, 0);
+    CHECK_INT((int)k.ages[1].files, (int)before);    /* 30 to 60 days */
+    CHECK(k.oldest > 0 && k.newest >= k.oldest);
+    rs_repo_rekeyed_free(&k);
+    rs_repo_close(r);
+    count_kinds(repo, &pgp, &rekeyed);
+    CHECK_INT((int)pgp, (int)before);
+    CHECK(!marked_post_quantum(repo));
+
+    TEST_CASE("repo: rekey without the old secret key rekeys nothing, and says why");
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    CHECK(r != NULL);
+    CHECK(r && rs_repo_rekey(r, pqs, 1, false, (int64_t)time(NULL), &k, &err));
+    CHECK_INT((int)k.files, 0);
+    CHECK_INT((int)k.failed, (int)before);
+    CHECK(k.nfailures > 0);
+    CHECK_CONTAINS(k.nfailures > 0 ? k.failures[0] : "", "secret key");
+    rs_repo_rekeyed_free(&k);
+    rs_repo_close(r);
+    CHECK(!marked_post_quantum(repo));
+    count_kinds(repo, &pgp, &rekeyed);
+    CHECK_INT((int)pgp, (int)before);
+
+    TEST_CASE("repo: rekey seals each file's session key to the post-quantum key");
+    (void)setenv("GNUPGHOME", home, 1);
+    put(repo, "packs/.rekey.left.1", "left by a run stopped part way\n", 0600);
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    CHECK(r != NULL);
+    CHECK(r && rs_repo_rekey(r, pqs, 1, false, (int64_t)time(NULL), &k, &err));
+    CHECK_INT((int)k.files, (int)before);
+    CHECK_INT((int)k.failed, 0);
+    rs_repo_rekeyed_free(&k);
+    rs_repo_close(r);
+    count_kinds(repo, &pgp, &rekeyed);
+    CHECK_INT((int)pgp, 0);
+    CHECK_INT((int)rekeyed, (int)before);
+    CHECK(marked_post_quantum(repo));
+    CHECK(access(stale, F_OK) != 0);
+
+    TEST_CASE("repo: a rekeyed repository read with the post-quantum key alone");
+    (void)setenv("GNUPGHOME", empty, 1);
+    rs_repo_set_cache_dir(NULL);
+    CHECK(rs_seal_use_secret_keys(secs, 1, &err));
+    r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_index_init(&ix);
+        CHECK(rs_repo_load_index(r, name, &ix, &err));
+        s = rs_repo_stream_open(r, &ix, NULL, 0, &err);
+        CHECK(read_stream(s, &seen, &err));
+        CHECK(rs_repo_stream_close(s, &err));
+        CHECK_INT(matching(&ix, seen.data), 2);
+        rs_index_free(&ix);
+        rs_repo_close(r);
+    }
+    rs_seal_forget_secret_keys();
+
+    TEST_CASE("repo: rekey run again finds every file rekeyed already");
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    CHECK(r && rs_repo_rekey(r, pqs, 1, false, (int64_t)time(NULL), &k, &err));
+    CHECK_INT((int)k.files, 0);
+    CHECK_INT((int)k.already, (int)before);
+    rs_repo_rekeyed_free(&k);
+    if (r)
+    {
+        rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: restate-proxy puts a client's header in place, keeping what it replaces");
+    {
+        char                 ids[1][17];
+        const char           other[1][17] = { "0123456789ABCDEF" };
+        const char (*const   ok_ids)[17] = (const char (*)[17])ids;
+        char                 files[2][320];
+        DIR                 *d = NULL;
+        const struct dirent *de;
+        size_t               i;
+        size_t               hlen = rs_seal_header_size(1);
+
+        memcpy(ids[0], id, sizeof(id));
+        (void)snprintf(files[0], sizeof(files[0]), "snapshots/%s/index.json.gz", name);
+        files[1][0] = '\0';
+        cmd = rs_xasprintf("%s/packs", repo);
+        d = opendir(cmd);
+        free(cmd);
+        while (d && (de = readdir(d)) != NULL && !files[1][0])
+        {
+            size_t l = strlen(de->d_name);
+
+            if (l > 7 && strcmp(de->d_name + l - 7, ".tar.gz") == 0 && de->d_name[0] != '.')
+            {
+                (void)snprintf(files[1], sizeof(files[1]), "packs/%s", de->d_name);
+            }
+        }
+        if (d)
+        {
+            (void)closedir(d);
+        }
+        CHECK(files[1][0] != '\0');
+        r = rs_repo_open(proxied, RS_REPO_HELD, &busy, &err);
+        CHECK(r != NULL);
+        for (i = 0; r && i < 2 && files[i][0]; i++)
+        {
+            char         *from = rs_xasprintf("%s/%s", repo, files[i]);
+            char         *to = rs_xasprintf("%s/%s", proxied, files[i]);
+            char         *kept = rs_xasprintf("%s/%s", undo, files[i]);
+            unsigned char hdr[32768];
+            FILE         *f = fopen(from, "rb");
+            size_t        got = f ? fread(hdr, 1, hlen, f) : 0;
+
+            if (f)
+            {
+                (void)fclose(f);
+            }
+            CHECK(got == hlen);
+            rs_buf_reset(&err);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, other, 1, undo, &err), 403);
+            CHECK_CONTAINS(err.data ? err.data : "", "may not rekey to");
+            rs_buf_reset(&err);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen - 1, ok_ids, 1, undo, &err), 422);
+            CHECK(access(kept, F_OK) != 0);
+            rs_buf_reset(&err);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 201);
+            cmd = rs_xasprintf("cmp -s '%s' '%s'", from, to);
+            CHECK(system(cmd) == 0);
+            free(cmd);
+            CHECK(access(kept, F_OK) == 0);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 200);
+            free(from);
+            free(to);
+            free(kept);
+        }
+        if (r)
+        {
+            unsigned char hdr[16] = "rs-seal";
+
+            rs_buf_reset(&err);
+            CHECK_INT(rs_repo_rekey_put(r, "packs/none.tar.gz", hdr, sizeof(hdr), ok_ids, 1,
+                                        undo,
+                                        &err),
+                      422);
+            rs_repo_close(r);
+        }
+        CHECK(marked_post_quantum(proxied));
+
+        TEST_CASE("repo: rekey --undo puts back what restate-proxy replaced");
+        r = rs_repo_open(proxied, RS_REPO_PRUNE, &busy, &err);
+        CHECK(r != NULL);
+        CHECK(r && rs_repo_rekey_undo(r, undo, &k, &err));
+        CHECK_INT((int)k.files, 2);
+        CHECK_INT((int)k.failed, 0);
+        rs_repo_rekeyed_free(&k);
+        for (i = 0; i < 2; i++)
+        {
+            char *a = rs_xasprintf("%s/%s", orig, files[i]);
+            char *b = rs_xasprintf("%s/%s", proxied, files[i]);
+            char *kept = rs_xasprintf("%s/%s", undo, files[i]);
+
+            cmd = rs_xasprintf("cmp -s '%s' '%s'", a, b);
+            CHECK(system(cmd) == 0);
+            free(cmd);
+            CHECK(access(kept, F_OK) != 0);
+            free(a);
+            free(b);
+            free(kept);
+        }
+        /* Again, it has nothing left to do. */
+        CHECK(r && rs_repo_rekey_undo(r, undo, &k, &err));
+        CHECK_INT((int)k.files, 0);
+        rs_repo_rekeyed_free(&k);
+        rs_buf_reset(&err);
+        CHECK(r && !rs_repo_rekey_undo(r, "/nonexistent/undo", &k, &err));
+        rs_repo_rekeyed_free(&k);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+    }
+
+    TEST_CASE("repo: rekey refuses a repository that is not encrypted");
+    CHECK(rs_repo_init(repo2, false, &err));
+    r = rs_repo_open(repo2, RS_REPO_PRUNE, &busy, &err);
+    rs_buf_reset(&err);
+    CHECK(r && !rs_repo_rekey(r, pqs, 1, false, (int64_t)time(NULL), &k, &err));
+    CHECK_CONTAINS(err.data ? err.data : "", "not encrypted");
+    rs_repo_rekeyed_free(&k);
+    if (r)
+    {
+        rs_repo_close(r);
+    }
+
+out:
+    rs_repo_set_cache_dir(NULL);
+    rs_repo_set_pack_size(0);
+    free(name);
+    rs_buf_free(&err);
+    rs_buf_free(&seen);
+    if (old_home)
+    {
+        (void)setenv("GNUPGHOME", old_home, 1);
+    } else
+    {
+        (void)unsetenv("GNUPGHOME");
+    }
+done:
+    free(old_home);
+    free(dir);
+    free(home);
+    free(empty);
+    free(pub);
+    free(pqbase);
+    free(pqpub);
+    free(pqsec);
+    free(repo);
+    free(repo2);
+    free(tree);
+    free(cache);
+    free(stale);
+    free(orig);
+    free(proxied);
+    free(undo);
 }
 
 /*
@@ -4189,6 +4552,7 @@ void test_repo(void)
     test_stopped(dir);
     test_encrypted(dir, false);
     test_encrypted(dir, true);
+    test_rekey(dir);
     test_ingest(dir);
     rs_test_rmtree(dir);
     free(dir);

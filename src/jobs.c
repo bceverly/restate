@@ -44,7 +44,8 @@ enum {
     J_MACHINE   = 1u << 14,
     J_SHEET     = 1u << 15,
     J_AUTO      = 1u << 16,
-    J_ANY       = 0x1ffffu,
+    J_REKEY     = 1u << 17,
+    J_ANY       = 0x3ffffu,
     /* What describes a machine and its rebuild, from an image or this one. */
     J_REBUILD   = J_SHEET | J_AUTO,
     /* Every one that can read what is encrypted, and so may need a key. */
@@ -64,7 +65,7 @@ static const struct {
     { "status", CMD_STATUS, J_STATUS },          { "list", CMD_LIST, J_LIST },
     { "sign", CMD_SIGN, J_SIGN },               { "diff", CMD_DIFF, J_DIFF },
     { "machine", CMD_MACHINE, J_MACHINE },       { "buildsheet", CMD_BUILDSHEET, J_SHEET },
-    { "autoinstall", CMD_AUTOINSTALL, J_AUTO },
+    { "autoinstall", CMD_AUTOINSTALL, J_AUTO },  { "rekey", CMD_REKEY, J_REKEY },
 };
 
 enum kind {
@@ -184,7 +185,7 @@ static const struct key {
     [KEY_QUIESCE] = { "quiesce", K_BOOL, false, J_CAPTURE },
     [KEY_QUIESCE_WITH] = { "quiesce_with", K_NAME, true, J_CAPTURE },
     [KEY_HOOK_OPTION] = { "hook_option", K_SETTING, true, J_CAPTURE },
-    [KEY_ENCRYPT_TO] = { "encrypt_to", K_PATH, true, J_CAPTURE | J_PRUNE },
+    [KEY_ENCRYPT_TO] = { "encrypt_to", K_PATH, true, J_CAPTURE | J_PRUNE | J_REKEY },
     [KEY_SIGN_WITH] = { "sign_with", K_PATH, false, J_CAPTURE | J_SIGN },
     [KEY_DECRYPT_WITH] = { "decrypt_with", K_PATH, true, J_DECRYPTS },
     [KEY_PASSPHRASE_FILE] = { "passphrase_file", K_PATH, false, J_DECRYPTS | J_SIGN },
@@ -208,13 +209,13 @@ static const struct key {
     [KEY_COPY_TO] = { "copy_to", K_REPOSITORY, false, J_COPY },
     [KEY_INCLUDE] = { "include", K_PATTERN, true, J_RESTORE },
     [KEY_EXCLUDE] = { "exclude", K_PATTERN, true, J_RESTORE },
-    [KEY_DRY_RUN] = { "dry_run", K_BOOL, false, J_RESTORE | J_PRUNE | J_REPACK },
+    [KEY_DRY_RUN] = { "dry_run", K_BOOL, false, J_RESTORE | J_PRUNE | J_REPACK | J_REKEY },
     [KEY_CHECK_FIRST] = { "check_first", K_BOOL, false, J_RESTORE },
     [KEY_KEEP_NETWORK] = { "keep_network", K_BOOL, false, J_RESTORE },
     [KEY_PLAN] = { "plan", K_BOOL, false, J_RESTORE },
     [KEY_TMPDIR] = { "tmpdir", K_PATH, false, J_CAPTURE },
     [KEY_SYSLOG] = { "syslog", K_BOOL, false,
-                     J_CAPTURE | J_PRUNE | J_CHECK | J_COPY | J_REPACK | J_PROTECT },
+                     J_CAPTURE | J_PRUNE | J_CHECK | J_COPY | J_REPACK | J_PROTECT | J_REKEY },
     [KEY_RESULT] = { "result", K_PATH, false, J_ANY },
     [KEY_PROGRESS] = { "progress", K_PATH, false, J_ANY },
     [KEY_REPORT_GROUP] = { "report_group", K_NAME, false, J_ANY },
@@ -923,6 +924,7 @@ static bool make_args(struct rs_job *job, const char *const *vals, const char *n
         break;
     case CMD_PRUNE:
     case CMD_REPACK:
+    case CMD_REKEY:
     case CMD_PROTECT:
     case CMD_CHECK:
     case CMD_SNAPSHOTS:
@@ -1251,7 +1253,7 @@ static bool only_reporting(const struct rs_options *o)
                 o->create || o->json ||
                 o->nincludes || o->tmpdir || o->one_fs || o->no_hash || o->group ||
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
-                o->repository_ca_file || o->nrepository_pins;
+                o->repository_ca_file || o->nrepository_pins || o->undo;
 
     return !said;
 }

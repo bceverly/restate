@@ -586,8 +586,9 @@ static void file(const struct rs_proxy_session *s, const struct rs_request *req,
     struct stat          fst;
     int                  fd;
 
-    /* A pack's content is a restore's alone. */
-    if (k == RS_FK_PACK && s->kind != RS_PROXY_READ)
+    /* A pack's content is a restore's alone -- and a rekey's, which reads
+     * the start of it, where its session key is. */
+    if (k == RS_FK_PACK && s->kind != RS_PROXY_READ && s->kind != RS_PROXY_REKEY)
     {
         fail(a, 403, "forbidden");
         return;
@@ -653,7 +654,7 @@ static void file(const struct rs_proxy_session *s, const struct rs_request *req,
 
 bool rs_proxy_kind_of(const char *word, size_t len, enum rs_proxy_kind *kind)
 {
-    static const char *const words[] = { "look", "read", "append" };
+    static const char *const words[] = { "look", "read", "append", "rekey" };
     size_t                   i;
 
     if (len > 0 && word[len - 1] == '\n')
@@ -679,6 +680,8 @@ const char *rs_proxy_kind_name(enum rs_proxy_kind kind)
         return "read";
     case RS_PROXY_APPEND:
         return "append";
+    case RS_PROXY_REKEY:
+        return "rekey";
     case RS_PROXY_LOOK:
     default:
         return "look";
@@ -1114,6 +1117,34 @@ static void upload(const struct rs_proxy_conn *c, const struct rs_request *req,
     a->bytes_in = req->length;
 }
 
+/* What a commit or a rekey came to, answered; `what` names it in the log. */
+static void committed_answer(const struct rs_proxy_conn *c, const struct rs_route *route,
+                             const char *what, const struct rs_proxy_committed *out,
+                             struct answer *a)
+{
+    if (out->status == 200 || out->status == 201)
+    {
+        a->status = out->status;
+        return;
+    }
+    fail(a, out->status, out->reason ? out->reason : "proxy-failed");
+    if ((out->status == 422 || out->status == 409 || out->status == 403 ||
+         out->status == 404) &&
+        out->message.len > 0)
+    {
+        rs_buf_reset(&a->body);
+        rs_buf_addf(&a->body, "%s\n", out->message.data);
+    } else if (c->log)
+    {
+        char *line = rs_xasprintf("%s-failed client=%s name=%s error=\"%s\"", what,
+                                  route->client, route->name,
+                                  out->message.data ? out->message.data : "");
+
+        c->log(c->log_ctx, line);
+        free(line);
+    }
+}
+
 /* POST /v1/CLIENT/sessions/ID/commit/NAME: what staging holds for NAME,
  * into the repository. */
 static void commit(const struct rs_proxy_conn *c, const struct rs_request *req,
@@ -1143,30 +1174,101 @@ static void commit(const struct rs_proxy_conn *c, const struct rs_request *req,
         rs_proxy_commit(s->repository, dir, route->name, &out);
     }
     free(dir);
-    if (out.status == 200 || out.status == 201)
+    if ((out.status == 200 || out.status == 201) && (out.pack_added || out.snapshot_added))
     {
-        a->status = out.status;
-        if (out.pack_added || out.snapshot_added)
-        {
-            c->sessions->committed(c->sessions->ctx, route->session, route->name);
-        }
-    } else
+        c->sessions->committed(c->sessions->ctx, route->session, route->name);
+    }
+    committed_answer(c, route, "commit", &out, a);
+    rs_proxy_committed_free(&out);
+}
+
+/*
+ * PUT /v1/CLIENT/sessions/ID/rekey/NAME: the body, a rekeyed file's header,
+ * put in place of NAME's key packets (rs_proxy_rekey), by way of the
+ * session's staging, where it is written as `rekey-header` for the
+ * committer to read.
+ */
+static void rekey(const struct rs_proxy_conn *c, const struct rs_request *req,
+                  const struct rs_route *route, const struct rs_grant *g,
+                  const struct rs_proxy_session *s, struct body *b, struct answer *a)
+{
+    struct rs_proxy_committed out;
+    struct rs_store          *st;
+    struct rs_buf             why;
+    char                     *dir;
+    char                     *buf;
+    bool                      ok;
+
+    if (s->kind != RS_PROXY_REKEY)
     {
-        fail(a, out.status, out.reason ? out.reason : "proxy-failed");
-        if ((out.status == 422 || out.status == 409) && out.message.len > 0)
+        fail(a, 403, "forbidden");
+        return;
+    }
+    if (!req->has_length)
+    {
+        fail(a, 411, "bad-request");
+        return;
+    }
+    if (req->length == 0 || req->length > RS_PROXY_REKEY_MAX)
+    {
+        fail(a, req->length == 0 ? 400 : 413, req->length == 0 ? "bad-request" : "too-large");
+        return;
+    }
+    if (req->expect_continue &&
+        !b->io->write(b->io->ctx, "HTTP/1.1 100 Continue\r\n\r\n", 25))
+    {
+        fail(a, 400, "bad-request");
+        a->close = true;
+        return;
+    }
+    buf = rs_xmalloc((size_t)req->length);
+    if (!read_body(b, buf, (size_t)req->length, (size_t)req->length))
+    {
+        free(buf);
+        fail(a, 400, "bad-request");
+        a->close = true;
+        return;
+    }
+    a->bytes_in = req->length;
+    dir = session_staging(c, route->client, route->session);
+    st = rs_store_local(dir);
+    rs_buf_init(&why);
+    (void)rs_store_remove(st, RS_PROXY_REKEY_HEADER, false);
+    ok = rs_store_write_new(st, RS_PROXY_REKEY_HEADER, buf, (size_t)req->length, &why);
+    rs_store_free(st);
+    free(buf);
+    if (!ok)
+    {
+        if (c->log)
         {
-            rs_buf_reset(&a->body);
-            rs_buf_addf(&a->body, "%s\n", out.message.data);
-        } else if (c->log)
-        {
-            char *line = rs_xasprintf("commit-failed client=%s name=%s error=\"%s\"",
-                                      route->client, route->name,
-                                      out.message.data ? out.message.data : "");
+            char *line = rs_xasprintf("rekey-failed client=%s name=%s error=\"%s\"",
+                                      route->client, route->name, why.data ? why.data : "");
 
             c->log(c->log_ctx, line);
             free(line);
         }
+        rs_buf_free(&why);
+        free(dir);
+        fail(a, 500, "proxy-failed");
+        return;
     }
+    rs_buf_free(&why);
+    rs_proxy_committed_init(&out);
+    if (c->commit)
+    {
+        char *name = rs_xasprintf("rekey/%s", route->name);
+
+        c->commit(c->commit_ctx, s->repository, dir, name, &out);
+        free(name);
+    } else
+    {
+        char *undo = rs_xasprintf("%s/%s/" RS_PROXY_REKEY_UNDO, c->staging, route->client);
+
+        rs_proxy_rekey(g, dir, route->name, undo, &out);
+        free(undo);
+    }
+    free(dir);
+    committed_answer(c, route, "rekey", &out, a);
     rs_proxy_committed_free(&out);
 }
 
@@ -1251,7 +1353,9 @@ static void decide(const struct rs_proxy_conn *c, const struct rs_request *req,
         return;
     }
     if (!c->sessions ||
-        ((route->endpoint == RS_EP_UPLOAD || route->endpoint == RS_EP_COMMIT) && !c->staging))
+        ((route->endpoint == RS_EP_UPLOAD || route->endpoint == RS_EP_COMMIT ||
+          route->endpoint == RS_EP_REKEY) &&
+         !c->staging))
     {
         fail(a, 501, "not-implemented");
         return;
@@ -1328,6 +1432,9 @@ static void decide(const struct rs_proxy_conn *c, const struct rs_request *req,
         break;
     case RS_EP_COMMIT:
         commit(c, req, route, &s, a);
+        break;
+    case RS_EP_REKEY:
+        rekey(c, req, route, g, &s, b, a);
         break;
     case RS_EP_FILE:
     default:

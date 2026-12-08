@@ -1077,7 +1077,10 @@ static void say_failed(const struct rs_remote *rm, const struct req *q, const ch
 
 static const char *kind_name(enum rs_remote_kind kind)
 {
-    return kind == RS_REMOTE_APPEND ? "append" : kind == RS_REMOTE_READ ? "read" : "look";
+    return kind == RS_REMOTE_APPEND  ? "append"
+         : kind == RS_REMOTE_REKEY ? "rekey"
+         : kind == RS_REMOTE_READ  ? "read"
+                                   : "look";
 }
 
 /* A request in the session, alone: true if it was answered `want`. */
@@ -1522,7 +1525,8 @@ int rs_remote_lock(struct rs_remote *rm, const char *name, bool shared, bool *bu
                    struct rs_buf *err)
 {
     *busy = false;
-    if ((strcmp(name, "lock") == 0 && !shared && rm->kind == RS_REMOTE_APPEND) ||
+    if ((strcmp(name, "lock") == 0 && !shared &&
+         (rm->kind == RS_REMOTE_APPEND || rm->kind == RS_REMOTE_REKEY)) ||
         (strcmp(name, "readers") == 0 && shared && rm->kind == RS_REMOTE_READ))
     {
         return rm->session[0] ? 1 : -1;
@@ -2128,6 +2132,55 @@ static void req_upload(struct rs_remote *rm, struct req *q, const char *from, co
     q->upload = rs_store_path(rm->stage, from);
     q->name = name;
     q->session = false;
+}
+
+int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *header, size_t len,
+                        struct rs_buf *err)
+{
+    struct req q[1];
+    char      *target;
+    char      *path;
+    int        fd;
+    int        status = -1;
+
+    if (rm->kind != RS_REMOTE_REKEY || !rm->session[0] || !rm->tmp)
+    {
+        rs_buf_addf(err, "%s: not in a rekey session", rm->url);
+        return -1;
+    }
+    path = rs_xasprintf("%s/%ld-%u.k", rm->tmp, (long)getpid(), rm->seq);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0 || !rs_write_all(fd, header, len) || close(fd) != 0)
+    {
+        rs_buf_addf(err, "%s: %s", path, strerror(errno));
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+        (void)unlink(path);
+        free(path);
+        return -1;
+    }
+    target = rs_xasprintf("/sessions/%s/rekey/%s", rm->session, name);
+    req_init(rm, q, target);
+    free(target);
+    q->upload = path;
+    q->name = name;
+    q->session = false;
+    if (run_batch(rm, q, 1, err) && q->answered)
+    {
+        status = q->ans.status;
+        if (status != 200 && status != 201)
+        {
+            char *what = rs_xasprintf("%s/%s", rm->url, name);
+
+            say_failed(rm, q, what, err);
+            free(what);
+        }
+    }
+    (void)unlink(q->upload);
+    req_free(q, false);
+    return status;
 }
 
 /* A request to commit `name`. */

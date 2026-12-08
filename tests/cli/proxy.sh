@@ -454,7 +454,8 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
     expect 0 "a post-quantum capture to send" -- \
       env XDG_CACHE_HOME="$WORK/pqcache" \
       "$RESTATE" capture -r tree --os=linux -q --encrypt-to pqk.pub -o pqsrc
-    PQSNAP="$(basename "$(ls -d pqsrc/snapshots/* | head -n 1)")"
+    PQSNAP="$(find pqsrc/snapshots -mindepth 1 -maxdepth 1 -type d | sort | head -n 1)"
+    PQSNAP="${PQSNAP##*/}"
     if grep -qx post-quantum pqdst/restate-repository; then
       fail "a repository nothing sealed has gone into is not marked"
     else
@@ -755,7 +756,76 @@ EOF
       if cmp -s tree3/etc/big.bin rout4/etc/big.bin; then ok; else fail "decrypts it, checks it, puts it back"; fi
       fetched_once "an encrypted restore --check-first" en01
       left "an encrypted restore"
+
+      # A rekey through the proxy: the client reads the start of each file,
+      # takes its session key from it with the old secret key, and sends a
+      # header sealing it to the post-quantum key, which the proxy puts in
+      # place of the old key packets -- kept first, for the storage host to
+      # put back. The old secret key never reaches the storage host.
+      expect 2 "rekey with a grant that does not allow it" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey -q --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "403" "is refused"
+      left "a rekey refused"
+      "$RESTATE" keygen -q pqx
+      { printf 'repository = %s/edst\noperations = read, append, rekey\nrekey_to = %s\n' \
+          "$WORK" "$(sed -n 's/^id //p' pqk.pub)"
+        grep '^token_sha256' proxy.d/en01.conf; } > proxy.d/.en01.tmp
+      chmod 0644 proxy.d/.en01.tmp
+      mv proxy.d/.en01.tmp proxy.d/en01.conf
+      kill -HUP "$SERVER_PID"
+      sleep 1
+      rm -rf edst.before && cp -a edst edst.before
+      expect 0 "rekey --dry-run through the proxy, with no key" -- \
+        "${RUN[@]}" rekey --dry-run --json --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      NFILES="$(printf '%s\n' "$OUT" | sed -n 's/^  "files": \([0-9]*\),$/\1/p')"
+      if [ -n "$NFILES" ] && [ "$NFILES" -gt 4 ]; then ok; else fail "counts the files to rekey"; fi
+      contains "$OUT" '"already_post_quantum": 0' "none of them rekeyed yet"
+      expect 3 "a rekey to a key the grant does not name" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqx.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "may not rekey to" "is refused, file by file"
+      if diff -r -q edst edst.before > /dev/null; then ok; else fail "and changes nothing"; fi
+      if ! grep -qx post-quantum edst/restate-repository; then ok; else fail "nor the marker"; fi
+      expect 0 "rekey through the proxy" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "rekeyed $NFILES files" "every file"
+      left "a rekey"
+      if grep -qx post-quantum edst/restate-repository; then ok; else
+        fail "the proxy marks the repository post-quantum"
+      fi
+      if [ -n "$(find staging/en01/rekey-undo -type f)" ]; then ok; else
+        fail "and keeps what it replaced, in the client's staging"
+      fi
+      contains "$(cat server.log)" "kind=rekey" "the rekey session is logged"
+      expect 0 "du of the rekeyed repository" -- "$RESTATE" du --json edst
+      contains "$OUT" '"wrapping": "post-quantum"' "says it is all post-quantum"
+      mkdir -p -m 0700 gnupg-empty
+      expect 0 "the rekeyed repository is whole, read with the post-quantum key alone" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqk.sec edst
+      rm -rf rout5 && mkdir rout5
+      expect 0 "and restored through the proxy with it" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" XDG_CACHE_HOME="$WORK/rcache5" TMPDIR="$WORK/rtmp" \
+        "$RESTATE" restore -q --allow-unverified --decrypt-with pqk.sec --root rout5 "${EON[@]}" \
+        "$EURL::${ESNAP##*/}"
+      if cmp -s tree3/etc/big.bin rout5/etc/big.bin; then ok; else fail "puts its files back"; fi
+      expect 0 "a rekey run again" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "rekeyed 0 files" "has nothing left to do"
+      left "a rekey run again"
+      # Undone, on the storage host, from what the proxy kept.
+      expect 0 "rekey --undo on the storage host" -- \
+        "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
+      contains "$ERR" "put back $NFILES files" "puts back every file"
+      if diff -r -q -x restate-repository edst edst.before > /dev/null; then ok; else
+        fail "each byte for byte as it was"
+      fi
+      if [ -z "$(find staging/en01/rekey-undo -type f)" ]; then ok; else
+        fail "and what was kept is gone"
+      fi
+      expect 0 "the repository is whole again, with the old key" -- \
+        env GNUPGHOME="$WORK/gnupg" "$RESTATE" check edst
+      rm -rf edst.before
       GNUPGHOME="$WORK/gnupg" gpgconf --kill gpg-agent 2> /dev/null || true
+      GNUPGHOME="$WORK/gnupg-empty" gpgconf --kill gpg-agent 2> /dev/null || true
     else
       printf '  - encrypted captures through the proxy not run: they need gpg\n'
     fi
@@ -920,8 +990,10 @@ EOF
     }
     BEFORE="$(packs_of)"
 
-    # Everything killed at once: the session is left open, its lock held and
-    # its packs in, until its lease runs out; then the proxy takes it all out.
+    # Everything killed at once, as a machine that hangs or loses its power:
+    # the session is left open, its lock held and its packs in, until its
+    # lease runs out; then the proxy ends it, its staging removed and the
+    # packs it committed left in the repository for the next capture.
     # A lease of 12 seconds: longer than the renewer's least interval (5), so
     # the session cannot lapse in a pause before it is cut off, however slow
     # the build (coverage is); and short enough to wait out.
@@ -937,7 +1009,9 @@ EOF
     done
     contains "$(cat server.log)" "result=expired" "the lease runs out, and the proxy ends the session"
     if [ -z "$CUTSESS" ] || [ ! -e "staging/up01/$CUTSESS" ]; then ok; else fail "its staging is removed when it expires"; fi
-    if [ "$(packs_of)" = "$BEFORE" ]; then ok; else fail "the packs it committed are taken out again"; fi
+    if [ "$(packs_of)" != "$BEFORE" ]; then ok; else fail "the packs it committed are left as it expires"; fi
+    contains "$(grep 'session-end client=up01 kind=append.*result=expired' server.log)" \
+      "packs_left=yes" "and the log says so"
     expect 0 "the repository is whole after a capture cut off" -- "$RESTATE" check dst
     if flock -n dst/lock true 2> /dev/null || ! command -v flock > /dev/null 2>&1; then
       ok

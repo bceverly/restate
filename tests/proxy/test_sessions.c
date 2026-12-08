@@ -224,10 +224,11 @@ void test_sessions(void)
         CHECK_INT(rs_sessions_find(s, "db01", a, &found), RS_PROXY_FOUND);
         rs_sessions_committed(s, a, "packs/K-2");
         rs_sessions_release(s, a, 0, 0, 9010);
-        /* Never taken up, its packs come out as any ended capture's do. */
+        /* Never taken up, it expires as any session does: its record and
+         * staging gone, its packs left for the client's next capture. */
         CHECK_INT((long long)rs_sessions_expire(s, 9020), 1);
-        CHECK_CONTAINS(logged.data, "packs=2 result=expired");
-        CHECK(access(pack, F_OK) != 0);
+        CHECK_CONTAINS(logged.data, "packs=2 packs_left=yes result=expired");
+        CHECK(access(pack, F_OK) == 0);
         CHECK(access(rec, F_OK) != 0);
         CHECK(access(made, F_OK) != 0);
         rs_sessions_free(s, 9021);

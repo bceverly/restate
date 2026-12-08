@@ -43,7 +43,8 @@ RS_OPT(OPT_ENCRYPT_TO, "encrypt-to", required_argument, "KEYFILE",
        "(gpg --export); repeatable, for more than one recipient. init: make the repository "
        "an encrypted one; capture and prune then need the keys again, each time. Into a "
        "repository, KEYFILE may instead be a post-quantum key (restate keygen's NAME.pub), "
-       "which needs no gpg; the keys given are all of one kind")
+       "which needs no gpg; the keys given are all of one kind. rekey: the post-quantum keys "
+       "to seal to")
 RS_OPT(OPT_SIGN_WITH, "sign-with", required_argument, "KEYFILE",
        "capture, sign, export: sign the image or snapshot with the OpenPGP secret key in "
        "KEYFILE (gpg --export-secret-keys)")
@@ -103,8 +104,8 @@ RS_OPT(OPT_REPORT_GROUP, "report-group", required_argument, "GROUP",
        "make the --result and --progress-file files readable by GROUP too (0640), so a "
        "monitoring program that is not root can read them")
 RS_OPT(OPT_JSON,   "json",          no_argument,       NULL,
-       "snapshots, diff, verify, status, list, du, estimate, features: write JSON rather "
-       "than text (see RESULTS)")
+       "snapshots, diff, verify, status, list, du, estimate, features, rekey: write JSON "
+       "rather than text (see RESULTS)")
 RS_OPT(OPT_FETCH_SOURCES, "fetch-sources", no_argument, NULL,
        "capture, packages: also fetch each apt source's index as its repository serves "
        "it now (with curl), and check that against the source's keys")
@@ -209,7 +210,8 @@ RS_OPT(OPT_CHECK_FIRST, "check-first", no_argument,     NULL,
 RS_OPT(OPT_DRY_RUN, "dry-run",        no_argument,       NULL,
        "restore: check the image and say what would be put back, writing nothing; "
        "prune: say which snapshots would be dropped, dropping none; repack: say how many "
-       "packs would be written again")
+       "packs would be written again; rekey: say how many files would be rekeyed, and how "
+       "long ago they were written")
 RS_OPT(OPT_PLAN, "plan",              no_argument,       NULL,
        "restore: say what would be put back from the index alone, writing nothing and "
        "reading no file's content -- a dry run that checks nothing, in seconds")
@@ -259,6 +261,9 @@ RS_OPT(OPT_REPOSITORY_PIN_SHA256, "repository-pin-sha256", required_argument, "H
 RS_OPT(OPT_TMPDIR, "tmpdir",          required_argument, "DIR",
        "capture, export: stage the image being written in DIR rather than beside it, so "
        "an image written to a network share is not staged there (see STORAGE)")
+RS_OPT(OPT_UNDO, "undo",              required_argument, "DIR",
+       "rekey, on the storage host: put back what rekeys through restate-proxy replaced, "
+       "which it keeps in DIR (STAGING/CLIENT/rekey-undo); needs no key")
 RS_OPT(OPT_PASSPHRASE_FD, "passphrase-fd", required_argument, "N",
        "read the passphrase of the secret key --sign-with or --decrypt-with gives, or that "
        "decrypts, from file "

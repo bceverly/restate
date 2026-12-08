@@ -70,12 +70,18 @@ bool rs_store_remote(const struct rs_store *st);
 enum rs_store_use {
     RS_STORE_LOOK = 0,
     RS_STORE_READ,
-    RS_STORE_APPEND
+    RS_STORE_APPEND,
+    RS_STORE_REKEY      /* through restate-proxy: rs_store_rekey_put */
 };
 /* Nothing, for a local store. For a remote one, its session opened as `use`
  * says: false if it could not be, with *busy set where the repository is
  * busy or the proxy at its limit of sessions, and `err` saying why. */
 bool rs_store_begin(struct rs_store *st, enum rs_store_use use, bool *busy, struct rs_buf *err);
+/* Through restate-proxy, in a rekey session: `header` put in place of the
+ * key packets of `name`, as rs_remote_rekey_put says -- its status, or -1.
+ * -1 for a local store, which rekeys in place itself. */
+int rs_store_rekey_put(const struct rs_store *st, const char *name, const void *header,
+                       size_t len, struct rs_buf *err);
 /* For a remote store, `names` fetched at once, so that reading each asks
  * nothing more of the proxy; nothing, for a local one. */
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n);

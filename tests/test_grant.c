@@ -139,12 +139,13 @@ static void test_names(void)
         size_t             n = 0;
         const char *const *keys = rs_grant_keys(&n);
 
-        CHECK(n == 9);
+        CHECK(n == 10);
         CHECK_STR(keys[0], "repository");
         CHECK_STR(keys[5], "max_sessions");
         CHECK_STR(keys[6], "bandwidth");
         CHECK_STR(keys[7], "snapshot");
         CHECK_STR(keys[8], "once");
+        CHECK_STR(keys[9], "rekey_to");
     }
 
     TEST_CASE("grant: client names and grant file names");
@@ -469,7 +470,7 @@ static void test_parsing(void)
             const char *ops;
             const char *says;
         } bad[] = {
-            { "write", "\"write\" is not one; they are append and read" },
+            { "write", "\"write\" is not one; they are append, read and rekey" },
             { "append,", "\"\" is not one" },
             { ",read", "\"\" is not one" },
             { "read, read", "operations: read is given twice" },
@@ -490,6 +491,53 @@ static void test_parsing(void)
         CHECK_INT(g.operations, RS_GRANT_APPEND);
         rs_grant_free(&g);
         free(text);
+    }
+
+    TEST_CASE("grant: rekey, and the keys it may seal to");
+    {
+        static const struct {
+            const char *rest;
+            const char *says;
+        } bad[] = {
+            { "operations = rekey\n", "no rekey_to" },
+            { "operations = read\nrekey_to = 3F2A9C0D81B4E7A6\n",
+              "rekey_to is for a grant whose operations has rekey" },
+            { "operations = rekey\nrekey_to = 3F2A9C0D81B4E7\n", "16 hex digits" },
+            { "operations = rekey\nrekey_to = 3F2A9C0D81B4E7AG\n", "16 hex digits" },
+            { "operations = rekey\nrekey_to = 3F2A9C0D81B4E7A6\nrekey_to = 3f2a9c0d81b4e7a6\n",
+              "the same key is given twice" },
+        };
+        struct rs_buf text17;
+        size_t        i;
+
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        {
+            text = rs_xasprintf("repository = /r\n%stoken_sha256 = %s\n", bad[i].rest, hex_a);
+            CHECK(!parses(text, &why));
+            CHECK_CONTAINS(why.data, bad[i].says);
+            free(text);
+        }
+        text = rs_xasprintf("repository = /r\noperations = append, rekey\nrekey_to = "
+                            "3f2a9c0d81b4e7a6\nrekey_to = 0000000000000001\ntoken_sha256 = %s\n",
+                            hex_a);
+        CHECK(rs_grant_parse("web01", text, strlen(text), &g, &why));
+        CHECK_INT(g.operations, RS_GRANT_APPEND | RS_GRANT_REKEY);
+        CHECK(g.nrekey_to == 2);
+        CHECK_STR(g.rekey_to[0], "3F2A9C0D81B4E7A6");
+        CHECK_STR(g.rekey_to[1], "0000000000000001");
+        rs_grant_free(&g);
+        free(text);
+        /* No more keys than a file may be sealed to. */
+        rs_buf_init(&text17);
+        rs_buf_addstr(&text17, "repository = /r\noperations = rekey\n");
+        for (i = 0; i < RS_GRANT_REKEY_TO + 1; i++)
+        {
+            rs_buf_addf(&text17, "rekey_to = %016zX\n", i + 1);
+        }
+        rs_buf_addf(&text17, "token_sha256 = %s\n", hex_a);
+        CHECK(!parses(text17.data, &why));
+        CHECK_CONTAINS(why.data, "given more than 16 times");
+        rs_buf_free(&text17);
     }
 
     TEST_CASE("grant: repositories");

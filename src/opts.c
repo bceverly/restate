@@ -627,6 +627,14 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
                                                   sizeof(*o->repository_pins));
             o->repository_pins[o->nrepository_pins++] = optarg;
             break;
+        case OPT_UNDO:
+            if (optarg[0] != '/')
+            {
+                rs_buf_addf(err, "--undo: \"%s\" is not an absolute path", optarg);
+                return false;
+            }
+            o->undo = optarg;
+            break;
         case OPT_TMPDIR:
             if (optarg[0] != '/')
             {

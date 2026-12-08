@@ -83,7 +83,8 @@ enum {
     OPT_INCLUDE_REPOSITORY,
     OPT_REPOSITORY_TOKEN_FILE,
     OPT_REPOSITORY_CA_FILE,
-    OPT_REPOSITORY_PIN_SHA256
+    OPT_REPOSITORY_PIN_SHA256,
+    OPT_UNDO
 };
 
 enum rs_command {
@@ -183,6 +184,7 @@ struct rs_options {
     bool            progress_json;  /* --progress=json */
     const char     *progress_file;  /* --progress-file FILE */
     const char     *tmpdir;         /* --tmpdir DIR */
+    const char     *undo;           /* --undo DIR: rekey */
     /* A repository behind restate-proxy: --repository-token-file and the
      * rest, or a job's keys of those names. */
     const char     *repository_token_file;

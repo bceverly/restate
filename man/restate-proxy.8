@@ -70,7 +70,9 @@ repositories, and lets the machines that capture into them reach them over
 HTTPS without being able to remove or change what is there. A client may
 add a snapshot, and read, list and restore what its grant allows; nothing it
 sends can take anything out of a repository. A capture cut off part way
-leaves nothing of itself behind once its session ends.
+leaves nothing of itself behind once its session ends. The one change it may
+make to what is there is a rekey, if its grant has one (see
+.BR GRANTS ).
 .PP
 restate reaches a repository behind the proxy by its URL,
 .IR https://HOST:PORT/v1/CLIENT ,
@@ -133,7 +135,10 @@ session while it runs, and ends it as it finishes or is killed; a session
 whose client vanished ends when its lease runs out. A capture's session
 outlasts the proxy's restart: its packs are kept, the proxy started again
 takes it up with its lease afresh, and restate, which asks again for half an
-hour, goes on in it.
+hour, goes on in it. One whose client vanished leaves the packs it committed
+in the repository as it expires, for that client's next capture to store
+nothing in again that they hold; a prune removes them once no snapshot
+needs them.
 .TP
 .BI \-\-staging " DIR"
 Where an append session's uploads wait to be committed
@@ -238,10 +243,32 @@ bandwidth    = 20MiB/s
 .RE
 .PP
 .B operations
-is
+is one or more of
 .BR read ,
-.BR append ,
-or both.
+.B append
+and
+.BR rekey .
+.PP
+.B rekey
+lets the client run
+.B restate rekey
+through the proxy.
+.BI rekey_to " ID"
+names the post\-quantum keys it may seal to
+.RB ( "restate keygen" 's
+16\-digit ids; at least one, up to 16, each on a line of its own). The
+client decrypts each file's session key with the old secret key, which
+stays on the client. It sends only a new header, which seals that key to
+the new keys. The proxy refuses a header sealed to any key the grant does
+not name. A file's old key packets are kept in
+.IB STAGING / CLIENT /rekey\-undo
+before they are replaced, where no request reaches.
+.B "restate rekey \-\-undo"
+.IB STAGING / CLIENT /rekey\-undo
+.I REPO
+puts every kept file back as it was. Once the rekeyed repository has been
+read back with the new key, remove that directory: it holds the session
+keys wrapped to the old keys.
 .PP
 .B max_sessions
 is how many sessions the client may have open at once, 1 to 1024; one past

@@ -77,6 +77,7 @@ static void mem_log(void *ctx, const char *line)
 #define SID_LOOK   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SID_OTHER  "cccccccccccccccccccccccccccccccc"
 #define SID_APPEND "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+#define SID_REKEY  "9999999999999999999999999999999a"
 #define SID_GONE   "ffffffffffffffffffffffffffffffff"   /* an append session with no staging */
 
 static const char *fake_repo;
@@ -95,13 +96,15 @@ static enum rs_proxy_found fake_session(void *ctx, const char *client, const cha
     }
     if (strcmp(client, "web01") != 0 ||
         (strcmp(id, SID_READ) != 0 && strcmp(id, SID_LOOK) != 0 &&
-         strcmp(id, SID_APPEND) != 0 && strcmp(id, SID_GONE) != 0))
+         strcmp(id, SID_APPEND) != 0 && strcmp(id, SID_GONE) != 0 &&
+         strcmp(id, SID_REKEY) != 0))
     {
         return RS_PROXY_NO_SESSION;
     }
-    s->kind = strcmp(id, SID_READ) == 0   ? RS_PROXY_READ
-              : strcmp(id, SID_LOOK) == 0 ? RS_PROXY_LOOK
-                                          : RS_PROXY_APPEND;
+    s->kind = strcmp(id, SID_READ) == 0    ? RS_PROXY_READ
+              : strcmp(id, SID_LOOK) == 0  ? RS_PROXY_LOOK
+              : strcmp(id, SID_REKEY) == 0 ? RS_PROXY_REKEY
+                                           : RS_PROXY_APPEND;
     return RS_PROXY_FOUND;
 }
 
@@ -193,12 +196,15 @@ static int         commit_answer = 201;
 static enum rs_proxy_bound bind_answer = RS_PROXY_BOUND;
 static unsigned    binds;
 
+static char last_commit_name[128];
+
 static void fake_commit(void *ctx, const char *repository, const char *staging, const char *name,
                         struct rs_proxy_committed *out)
 {
     (void)ctx;
     (void)repository;
     (void)staging;
+    (void)snprintf(last_commit_name, sizeof(last_commit_name), "%s", name);
     out->status = commit_answer;
     out->pack_added = commit_answer == 201 && strncmp(name, "packs/", 6) == 0;
     out->snapshot_added = commit_answer == 201 && strncmp(name, "snapshots/", 10) == 0;
@@ -618,11 +624,15 @@ static void test_reading(const struct rs_grant *grant)
     "POST /v1/web01/sessions/" sid "/commit/" name " HTTP/1.1\r\nHost: p\r\n" AUTH extra \
     "\r\n"
 
+#define REKEY(sid, name, extra, body)                                                   \
+    "PUT /v1/web01/sessions/" sid "/rekey/" name " HTTP/1.1\r\nHost: p\r\n" AUTH extra \
+    "\r\n" body
+
 static void test_writing(const struct rs_grant *grants)
 {
     char *dir = rs_test_tmpdir();
     char *session = rs_xasprintf("%s/web01/" SID_APPEND, dir);
-    char *cmd = rs_xasprintf("mkdir -p '%s'", session);
+    char *cmd = rs_xasprintf("mkdir -p '%s' '%s/web01/" SID_REKEY "'", session, dir);
     char *out;
     char *log;
     char *got;
@@ -824,6 +834,62 @@ static void test_writing(const struct rs_grant *grants)
     out = ask(grants, COMMIT(SID_APPEND, "packs/P-9", ""), &log);
     CHECK_CONTAINS(out, "HTTP/1.1 422 Unprocessable Content\r\n");
     CHECK_CONTAINS(out, "packs/P-9.tar.gz: not uploaded in this session\n");
+    free(out);
+    free(log);
+
+    TEST_CASE("serve: a rekey's header, only in a rekey session, to the committer as rekey/NAME");
+    out = ask(grants, REKEY(SID_APPEND, "packs/P-0.tar.gz", "Content-Length: 3\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 403 Forbidden\r\n");
+    free(out);
+    free(log);
+    out = ask(grants, REKEY(SID_REKEY, "packs/P-0.tar.gz", "Content-Length: 70000\r\n", ""),
+              &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 413 ");
+    free(out);
+    free(log);
+    out = ask(grants, REKEY(SID_REKEY, "packs/P-0.tar.gz", "Content-Length: 0\r\n", ""), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 400 Bad Request\r\n");
+    free(out);
+    free(log);
+    out = ask(grants, REKEY(SID_REKEY, "packs/P-0.tar.gz", "", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 411 ");
+    free(out);
+    free(log);
+    out = ask(grants, REKEY(SID_REKEY, "packs/P-0.tar.gz", "Content-Length: 5\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 400 Bad Request\r\n");
+    free(out);
+    free(log);
+    fake_commits = true;
+    commit_answer = 201;
+    out = ask(grants, REKEY(SID_REKEY, "packs/P-0.tar.gz", "Expect: 100-continue\r\n"
+                            "Content-Length: 3\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\n");
+    CHECK_STR(last_commit_name, "rekey/packs/P-0.tar.gz");
+    path = rs_xasprintf("%s/web01/" SID_REKEY "/rekey-header", dir);
+    got = rs_test_slurp(path);
+    CHECK_STR(got, "hdr");
+    free(got);
+    free(path);
+    free(out);
+    free(log);
+    commit_answer = 422;
+    out = ask(grants, REKEY(SID_REKEY, "chunk-key", "Content-Length: 3\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 422 Unprocessable Content\r\n");
+    CHECK_CONTAINS(out, "\r\n\r\npacks/P-0.tar.gz: it is not what its .sum says\n");
+    free(out);
+    free(log);
+    commit_answer = 500;
+    out = ask(grants, REKEY(SID_REKEY, "chunk-key", "Content-Length: 3\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 500 ");
+    CHECK_CONTAINS(log, "rekey-failed client=web01 name=chunk-key error=\"the disk went away\"");
+    free(out);
+    free(log);
+    commit_answer = 201;
+    fake_commits = false;
+    /* The real one, which finds no repository there to rekey in. */
+    out = ask(grants, REKEY(SID_REKEY, "chunk-key", "Content-Length: 3\r\n", "hdr"), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 500 ");
+    CHECK_CONTAINS(log, "rekey-failed client=web01 name=chunk-key");
     free(out);
     free(log);
 

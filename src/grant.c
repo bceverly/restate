@@ -4,6 +4,7 @@
  */
 #include "grant.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -264,9 +265,12 @@ static bool operations_of(const char *s, size_t len, unsigned *ops, struct rs_bu
         } else if (word_is(a, b, "read"))
         {
             op = RS_GRANT_READ;
+        } else if (word_is(a, b, "rekey"))
+        {
+            op = RS_GRANT_REKEY;
         } else
         {
-            rs_buf_addf(err, "operations: \"%.*s\" is not one; they are append and read",
+            rs_buf_addf(err, "operations: \"%.*s\" is not one; they are append, read and rekey",
                         (int)(b - a), a);
             return false;
         }
@@ -431,12 +435,13 @@ enum key {
     KEY_BANDWIDTH,
     KEY_SNAPSHOT,
     KEY_ONCE,
+    KEY_REKEY_TO,
     KEYS
 };
 
 static const char *const key_names[KEYS] = { "repository", "operations", "token_sha256",
                                               "expires", "label", "max_sessions",
-                                              "bandwidth", "snapshot", "once" };
+                                              "bandwidth", "snapshot", "once", "rekey_to" };
 
 const char *const *rs_grant_keys(size_t *n)
 {
@@ -543,6 +548,43 @@ static bool take_value(enum key k, const char *v, size_t vlen, struct rs_grant *
         }
         rs_buf_addstr(err, "once: not true or false");
         return false;
+    case KEY_REKEY_TO:
+    {
+        char id[RS_GRANT_KEY_ID];
+
+        i = 0;
+        while (vlen == RS_GRANT_KEY_ID - 1 && i < vlen && isxdigit((unsigned char)v[i]))
+        {
+            i++;
+        }
+        if (vlen != RS_GRANT_KEY_ID - 1 || i < vlen)
+        {
+            rs_buf_addstr(err, "rekey_to: not a post-quantum key's id, 16 hex digits, as "
+                          "restate keygen says it");
+            return false;
+        }
+        for (i = 0; i < vlen; i++)
+        {
+            id[i] = (char)toupper((unsigned char)v[i]);
+        }
+        id[vlen] = '\0';
+        for (i = 0; i < g->nrekey_to; i++)
+        {
+            if (strcmp(g->rekey_to[i], id) == 0)
+            {
+                rs_buf_addstr(err, "rekey_to: the same key is given twice");
+                return false;
+            }
+        }
+        if (g->nrekey_to >= RS_GRANT_REKEY_TO)
+        {
+            rs_buf_addf(err, "rekey_to: given more than %d times, the most keys a file is "
+                        "sealed to", RS_GRANT_REKEY_TO);
+            return false;
+        }
+        memcpy(g->rekey_to[g->nrekey_to++], id, sizeof(id));
+        return true;
+    }
     case KEYS:
     default:
         break;
@@ -625,7 +667,7 @@ bool rs_grant_parse(const char *client, const char *text, size_t len, struct rs_
             rs_buf_addf(err, "line %u: \"%.*s\" is not a key a grant has", line,
                         (int)(ke - ks), ks);
             ok = false;
-        } else if (seen[k] && k != KEY_TOKEN && k != KEY_BANDWIDTH)
+        } else if (seen[k] && k != KEY_TOKEN && k != KEY_BANDWIDTH && k != KEY_REKEY_TO)
         {
             rs_buf_addf(err, "line %u: %s is given twice", line, key_names[k]);
             ok = false;
@@ -660,6 +702,18 @@ bool rs_grant_parse(const char *client, const char *text, size_t len, struct rs_
     {
         rs_buf_addf(err, "%s is for a grant whose operations is read alone",
                     g->snapshot ? "snapshot" : "once");
+        ok = false;
+    }
+    /* A rekey seals to the keys its grant names, and only a rekey has them. */
+    if (ok && (g->operations & RS_GRANT_REKEY) != 0 && g->nrekey_to == 0)
+    {
+        rs_buf_addstr(err, "operations has rekey, and there is no rekey_to naming the keys it "
+                      "may seal to");
+        ok = false;
+    }
+    if (ok && (g->operations & RS_GRANT_REKEY) == 0 && g->nrekey_to > 0)
+    {
+        rs_buf_addstr(err, "rekey_to is for a grant whose operations has rekey");
         ok = false;
     }
     if (!ok)

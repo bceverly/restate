@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "crypto.h"
+
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
 #endif
@@ -90,32 +92,12 @@ void rs_token_set_random(const char *path)
 bool rs_token_new(char out[RS_TOKEN_SIZE])
 {
     unsigned char bytes[TOKEN_BYTES];
-    int           fd = open(random_path ? random_path : "/dev/urandom", O_RDONLY | O_CLOEXEC);
-    size_t        got = 0;
     size_t        i;
     size_t        o = sizeof(RS_TOKEN_PREFIX) - 1;
     unsigned      acc = 0;
     int           bits = 0;
 
-    while (fd >= 0 && got < sizeof(bytes))
-    {
-        ssize_t n = read(fd, bytes + got, sizeof(bytes) - got);
-
-        if (n < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (n <= 0)
-        {
-            break;
-        }
-        got += (size_t)n;
-    }
-    if (fd >= 0)
-    {
-        (void)close(fd);
-    }
-    if (got < sizeof(bytes))
+    if (!rs_crypto_random(bytes, sizeof(bytes), random_path))
     {
         wipe(bytes, sizeof(bytes));
         return false;

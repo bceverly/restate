@@ -49,10 +49,11 @@ struct rs_proxy_io {
 enum rs_proxy_kind {
     RS_PROXY_LOOK = 0,      /* indexes and lists: no lock */
     RS_PROXY_READ,          /* a restore: readers, shared */
-    RS_PROXY_APPEND         /* a capture: lock, exclusive */
+    RS_PROXY_APPEND,        /* a capture: lock, exclusive */
+    RS_PROXY_REKEY          /* a rekey: lock, exclusive; headers put in place */
 };
 
-/* The word a session is opened with ("look", "read", "append"), as `len`
+/* The word a session is opened with ("look", "read", "append", "rekey"), as `len`
  * bytes of a body, a newline after it allowed: false if it is none of them. */
 bool rs_proxy_kind_of(const char *word, size_t len, enum rs_proxy_kind *kind);
 const char *rs_proxy_kind_name(enum rs_proxy_kind kind);
@@ -137,7 +138,10 @@ struct rs_proxy_conn {
      * yet, 500 if it could not be bound. NULL binds it to nothing. */
     enum rs_proxy_bound    (*bind)(void *ctx, const struct rs_grant *g);
     void                  *bind_ctx;
-    /* A commit, as rs_proxy_commit does it -- which it is, if NULL. */
+    /* A commit, as rs_proxy_commit does it -- which it is, if NULL. A
+     * rekey's is asked for as "rekey/NAME", and done as rs_proxy_rekey does
+     * it, with the grant's keys and its undo directory, STAGING/CLIENT/
+     * rekey-undo. */
     void                   (*commit)(void *ctx, const char *repository, const char *staging,
                                      const char *name, struct rs_proxy_committed *out);
     void                  *commit_ctx;

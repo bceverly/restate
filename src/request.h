@@ -75,7 +75,8 @@ enum rs_endpoint {
     RS_EP_LIST,             /* /v1/C/list/DIR/ */
     RS_EP_FILE,             /* /v1/C/f/NAME */
     RS_EP_UPLOAD,           /* /v1/C/sessions/ID/files/NAME */
-    RS_EP_COMMIT            /* /v1/C/sessions/ID/commit/NAME */
+    RS_EP_COMMIT,           /* /v1/C/sessions/ID/commit/NAME */
+    RS_EP_REKEY             /* /v1/C/sessions/ID/rekey/NAME */
 };
 
 /* What a repository's file is, by its name in it. */
@@ -99,7 +100,7 @@ struct rs_route {
     char             *client;   /* NULL for /v1/ and for what has none */
     char              session[RS_SESSION_LEN + 1];
     char             *name;     /* the file, directory or commit, as in the repository */
-    enum rs_file_kind kind;     /* RS_EP_FILE and RS_EP_UPLOAD's */
+    enum rs_file_kind kind;     /* RS_EP_FILE, RS_EP_UPLOAD and RS_EP_REKEY's */
 };
 
 /*

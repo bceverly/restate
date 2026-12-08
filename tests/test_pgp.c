@@ -188,6 +188,38 @@ static void detect_cases(void)
     CHECK(!rs_pgp_detect((const unsigned char *)"{\"format\"", 9));
 }
 
+/* Where a message's encrypted data begins, from packets made by hand. */
+static void data_offset_cases(void)
+{
+    /* A public-key session key packet (new format, 4 bytes of body), then
+     * a symmetric one (old format, 2), then the data: integrity-protected
+     * (18), with a partial length, as gpg writes a stream. */
+    static const unsigned char msg[] = {
+        0xc1, 0x04, 0x03, 0x01, 0x02, 0x03,
+        0x8c, 0x02, 0x04, 0x09,
+        0xd2, 0xea, 0x01, 0x02
+    };
+    /* A symmetric session key alone, then old-format encrypted data (9). */
+    static const unsigned char pass_only[] = { 0xc3, 0x01, 0x04, 0xa4, 0x05, 0x00 };
+    /* A session key packet with no data after it, and one cut short. */
+    static const unsigned char no_data[] = { 0xc1, 0x02, 0x03, 0x01 };
+    /* Data where the session key packets should be. */
+    static const unsigned char no_keys[] = { 0xd2, 0x05, 0x01 };
+    /* A literal data packet (11) after the key: not encrypted data. */
+    static const unsigned char literal[] = { 0xc1, 0x01, 0x03, 0xcb, 0x01, 0x00 };
+    bool                       to_keys = false;
+
+    TEST_CASE("pgp: where a message's encrypted data begins, past its session keys");
+    CHECK_INT((int)rs_pgp_data_offset(msg, sizeof(msg), &to_keys), 10);
+    CHECK(to_keys);
+    CHECK_INT((int)rs_pgp_data_offset(pass_only, sizeof(pass_only), &to_keys), 3);
+    CHECK(!to_keys);
+    CHECK_INT((int)rs_pgp_data_offset(no_data, sizeof(no_data), &to_keys), 0);
+    CHECK_INT((int)rs_pgp_data_offset(msg, 5, &to_keys), 0);
+    CHECK_INT((int)rs_pgp_data_offset(no_keys, sizeof(no_keys), &to_keys), 0);
+    CHECK_INT((int)rs_pgp_data_offset(literal, sizeof(literal), &to_keys), 0);
+}
+
 /* The key ids at the head of an encrypted message, from packets made by hand. */
 static void issuer_cases(void)
 {
@@ -383,6 +415,7 @@ void test_pgp(void)
     char                  *cmd;
 
     detect_cases();
+    data_offset_cases();
     recipient_cases();
     issuer_cases();
     failure_cases(dir);

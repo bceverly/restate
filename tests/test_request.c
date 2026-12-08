@@ -311,6 +311,14 @@ static void test_routes(void)
     CHECK_INT(route.endpoint, RS_EP_COMMIT);
     route_of("/v1/web01/sessions/" SID "/commit/chunk-key.20261020T030000Z-000", &route);
     CHECK_INT(route.endpoint, RS_EP_COMMIT);
+    route_of("/v1/web01/sessions/" SID "/rekey/packs/P-1.tar.gz", &route);
+    CHECK_INT(route.endpoint, RS_EP_REKEY);
+    CHECK_INT(route.kind, RS_FK_PACK);
+    CHECK_STR(route.name, "packs/P-1.tar.gz");
+    CHECK_STR(route.session, SID);
+    route_of("/v1/web01/sessions/" SID "/rekey/chunk-key", &route);
+    CHECK_INT(route.endpoint, RS_EP_REKEY);
+    CHECK_INT(route.kind, RS_FK_CHUNK_KEY);
 
     TEST_CASE("route: nothing this protocol has, its client still found");
     {
@@ -331,6 +339,9 @@ static void test_routes(void)
             "/v1/web01/sessions/" SID "/commit/packs/.P",
             "/v1/web01/sessions/" SID "/commit/snapshots/S/kit",
             "/v1/web01/sessions/" SID "/commit/lock",
+            "/v1/web01/sessions/" SID "/rekey/restate-repository",
+            "/v1/web01/sessions/" SID "/rekey/lock",
+            "/v1/web01/sessions/" SID "/rekey/packs/P",
             "/v1/web01/sessions/6F1C0A9D2E7B4C35A8F0E1D2C3B4A596/end",
             "/v1/web01/sessions/abc/end", "/v1/web01/DELETE",
         };
@@ -374,6 +385,8 @@ static void test_routes(void)
     CHECK(!rs_route_method_ok(RS_EP_UPLOAD, RS_METHOD_POST));
     CHECK(!rs_route_method_ok(RS_EP_UPLOAD, RS_METHOD_OTHER));
     CHECK(rs_route_method_ok(RS_EP_NONE, RS_METHOD_DELETE));
+    CHECK(rs_route_method_ok(RS_EP_REKEY, RS_METHOD_PUT));
+    CHECK(!rs_route_method_ok(RS_EP_REKEY, RS_METHOD_POST));
 }
 
 static void test_kinds(void)

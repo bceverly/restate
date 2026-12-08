@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "crypto.h"
 #include "repo.h"
 #include "store.h"
 #include "util.h"
@@ -99,29 +100,9 @@ static bool new_id(char id[RS_SESSION_LEN + 1])
 {
     static const char hex[] = "0123456789abcdef";
     unsigned char     bytes[RS_SESSION_LEN / 2];
-    size_t            got = 0;
     size_t            i;
-    int               fd = open(random_path ? random_path : "/dev/urandom", O_RDONLY | O_CLOEXEC);
 
-    while (fd >= 0 && got < sizeof(bytes))
-    {
-        ssize_t n = read(fd, bytes + got, sizeof(bytes) - got);
-
-        if (n < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (n <= 0)
-        {
-            break;
-        }
-        got += (size_t)n;
-    }
-    if (fd >= 0)
-    {
-        (void)close(fd);
-    }
-    if (got < sizeof(bytes))
+    if (!rs_crypto_random(bytes, sizeof(bytes), random_path))
     {
         return false;
     }
@@ -330,11 +311,17 @@ static void session_free(struct session *e)
 
 /*
  * Ends session `i`, as `result` says, and says so in the log. As a run ends:
- * its staging removed, and, for an append session that committed packs and
- * no snapshot, those packs taken out again -- a capture that failed or was
- * stopped leaves nothing behind, as one on the storage host does not.
+ * its staging removed, and, with `take_out`, for an append session that
+ * committed packs and no snapshot, those packs taken out again -- a capture
+ * that failed or was stopped leaves nothing behind, as one on the storage
+ * host does not. Without it, as a session whose client vanished expires,
+ * they are left: whole packs, in the repository, which the client's next
+ * capture finds and stores nothing in again that they hold, and which a
+ * prune removes once nothing needs them. A capture of days, cut off by its
+ * machine hanging, would otherwise lose them all.
  */
-static void end_at(struct rs_sessions *s, size_t i, int64_t now, const char *result)
+static void end_at(struct rs_sessions *s, size_t i, int64_t now, const char *result,
+                   bool take_out)
 {
     struct session *e = &s->s[i];
     char           *staging = staging_of(s, e);
@@ -342,7 +329,7 @@ static void end_at(struct rs_sessions *s, size_t i, int64_t now, const char *res
 
     rs_buf_init(&why);
     record_remove(s, e);
-    if (e->kind == RS_PROXY_APPEND && !e->snapshot)
+    if (take_out && e->kind == RS_PROXY_APPEND && !e->snapshot)
     {
         size_t k;
 
@@ -378,6 +365,10 @@ static void end_at(struct rs_sessions *s, size_t i, int64_t now, const char *res
         if (e->snapshot)
         {
             rs_buf_addf(&line, " snapshot=%s", e->snapshot);
+        }
+        if (!take_out && e->kind == RS_PROXY_APPEND && !e->snapshot && e->npacks > 0)
+        {
+            rs_buf_addstr(&line, " packs_left=yes");
         }
         rs_buf_addf(&line, " result=%s", result);
         if (why.len)
@@ -442,7 +433,7 @@ void rs_sessions_free(struct rs_sessions *s, int64_t now)
             keep_at(s, s->n - 1, now);
         } else
         {
-            end_at(s, s->n - 1, now, ended_as(e));
+            end_at(s, s->n - 1, now, ended_as(e), true);
         }
     }
     free(s->staging);
@@ -467,8 +458,8 @@ void rs_sessions_forget(struct rs_sessions *s)
     free(s);
 }
 
-/* Whether grant `g` allows a session of `kind`: look with either
- * operation, read with read, append with append. */
+/* Whether grant `g` allows a session of `kind`: look with any operation,
+ * read with read, append with append, rekey with rekey. */
 static bool allowed(const struct rs_grant *g, enum rs_proxy_kind kind)
 {
     switch (kind)
@@ -477,9 +468,11 @@ static bool allowed(const struct rs_grant *g, enum rs_proxy_kind kind)
         return (g->operations & RS_GRANT_READ) != 0;
     case RS_PROXY_APPEND:
         return (g->operations & RS_GRANT_APPEND) != 0;
+    case RS_PROXY_REKEY:
+        return (g->operations & RS_GRANT_REKEY) != 0;
     case RS_PROXY_LOOK:
     default:
-        return (g->operations & (RS_GRANT_READ | RS_GRANT_APPEND)) != 0;
+        return (g->operations & (RS_GRANT_READ | RS_GRANT_APPEND | RS_GRANT_REKEY)) != 0;
     }
 }
 
@@ -593,7 +586,11 @@ static bool make_staging(const struct rs_sessions *s, const struct session *e, s
 int rs_sessions_open(struct rs_sessions *s, const struct rs_grant *g, enum rs_proxy_kind kind,
                      int64_t now, char id[RS_SESSION_LEN + 1], struct rs_buf *why)
 {
-    static const enum rs_repo_lock locks[] = { RS_REPO_LOOK, RS_REPO_READ, RS_REPO_APPEND };
+    /* A rekey takes the lock a capture does: no capture or prune while it
+     * runs, and a restore, which reads each file through one descriptor, is
+     * not kept out by its renames. */
+    static const enum rs_repo_lock locks[] = { RS_REPO_LOOK, RS_REPO_READ, RS_REPO_APPEND,
+                                               RS_REPO_APPEND };
     struct rs_store *st;
     struct rs_buf    marker;
     struct rs_buf    err;
@@ -659,7 +656,7 @@ int rs_sessions_open(struct rs_sessions *s, const struct rs_grant *g, enum rs_pr
     }
     rs_buf_free(&marker);
     rs_store_free(st);
-    if (kind == RS_PROXY_APPEND && version == 1)
+    if ((kind == RS_PROXY_APPEND || kind == RS_PROXY_REKEY) && version == 1)
     {
         rs_buf_free(&err);
         return 409;
@@ -698,7 +695,8 @@ int rs_sessions_open(struct rs_sessions *s, const struct rs_grant *g, enum rs_pr
         return 500;
     }
     e->client = rs_xstrdup(g->client);
-    if (kind == RS_PROXY_APPEND && s->staging && !make_staging(s, e, why))
+    if ((kind == RS_PROXY_APPEND || kind == RS_PROXY_REKEY) && s->staging &&
+        !make_staging(s, e, why))
     {
         free(e->client);
         e->client = NULL;
@@ -779,6 +777,13 @@ bool rs_sessions_appending(struct rs_sessions *s, const char *client, const char
     const struct session *e = by_id(s, id);
 
     return e && e->kind == RS_PROXY_APPEND && strcmp(e->client, client) == 0;
+}
+
+bool rs_sessions_rekeying(struct rs_sessions *s, const char *client, const char *id)
+{
+    const struct session *e = by_id(s, id);
+
+    return e && e->kind == RS_PROXY_REKEY && strcmp(e->client, client) == 0;
 }
 
 void rs_sessions_committed(struct rs_sessions *s, const char *id, const char *name)
@@ -956,7 +961,7 @@ static bool restore_one(struct rs_sessions *s, const struct rs_grant *grants, si
     if (!g || strcmp(g->repository, e->repository) != 0 ||
         (g->operations & RS_GRANT_APPEND) == 0)
     {
-        end_at(s, s->n - 1, now, "ended");
+        end_at(s, s->n - 1, now, "ended", true);
         return false;
     }
     if (s->log)
@@ -1058,7 +1063,7 @@ int rs_sessions_end(struct rs_sessions *s, const char *client, const char *id, i
     {
         return 401;
     }
-    end_at(s, (size_t)(e - s->s), now, ended_as(e));
+    end_at(s, (size_t)(e - s->s), now, ended_as(e), true);
     return 204;
 }
 
@@ -1073,7 +1078,7 @@ size_t rs_sessions_expire(struct rs_sessions *s, int64_t now)
 
         if (e->busy == 0 && now - e->idle_since >= (int64_t)s->lease)
         {
-            end_at(s, i, now, "expired");
+            end_at(s, i, now, "expired", false);
             ended++;
             continue;   /* the last one is in its place now */
         }

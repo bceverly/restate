@@ -356,11 +356,24 @@ bool rs_store_remote(const struct rs_store *st)
 bool rs_store_begin(struct rs_store *st, enum rs_store_use use, bool *busy, struct rs_buf *err)
 {
     enum rs_remote_kind kind = use == RS_STORE_APPEND ? RS_REMOTE_APPEND
+                             : use == RS_STORE_REKEY  ? RS_REMOTE_REKEY
                              : use == RS_STORE_READ   ? RS_REMOTE_READ
                                                       : RS_REMOTE_LOOK;
 
     *busy = false;
     return !st->remote || rs_remote_begin(st->remote, kind, busy, err);
+}
+
+int rs_store_rekey_put(const struct rs_store *st, const char *name, const void *header,
+                       size_t len, struct rs_buf *err)
+{
+    if (!st->remote)
+    {
+        rs_buf_addf(err, "%s: a header is put in place this way only through restate-proxy",
+                    st->dir);
+        return -1;
+    }
+    return rs_remote_rekey_put(st->remote, name, header, len, err);
 }
 
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n)

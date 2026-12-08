@@ -4,12 +4,17 @@
  */
 #include "crypto.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 
 /* The step the next self-test fails at, for the tests; 0 for none. */
 static int fail_at;
@@ -17,6 +22,38 @@ static int fail_at;
 void rs_crypto_fail_at(int step)
 {
     fail_at = step;
+}
+
+bool rs_crypto_random(void *buf, size_t n, const char *path)
+{
+    unsigned char *at = buf;
+    size_t         got = 0;
+    int            fd;
+
+    if (!path)
+    {
+        return n == 0 || (n <= (size_t)INT_MAX && RAND_bytes(at, (int)n) == 1);
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    while (fd >= 0 && got < n)
+    {
+        ssize_t k = read(fd, at + got, n - got);
+
+        if (k < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (k <= 0)
+        {
+            break;
+        }
+        got += (size_t)k;
+    }
+    if (fd >= 0)
+    {
+        (void)close(fd);
+    }
+    return got == n;
 }
 
 const char *rs_crypto_library(void)

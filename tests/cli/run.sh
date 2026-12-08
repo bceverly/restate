@@ -1699,6 +1699,7 @@ fi
 expect 0 "keygen makes a post-quantum key pair" -- "$BIN" keygen pq1
 contains "$ERR" "made the post-quantum key" "says what it made"
 check "its secret half is private" test "$(file_mode pq1.sec)" = 600
+# shellcheck disable=SC2016  # expanded by the sh it runs in
 check "and both halves name the key" sh -c \
   'test "$(sed -n "s/^id //p" pq1.pub)" = "$(sed -n "s/^id //p" pq1.sec)"'
 expect 2 "keygen will not write over a key" -- "$BIN" keygen pq1
@@ -1707,6 +1708,7 @@ expect 0 "capture into it" -- \
   env XDG_CACHE_HOME="$WORK/pqcache" \
   "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqrepo
 check "its marker says it holds post-quantum sealed files" grep -qx post-quantum pqrepo/restate-repository
+# shellcheck disable=SC2016  # expanded by the sh it runs in
 check "its packs are sealed" sh -c 'for f in pqrepo/packs/*.idx; do head -c 7 "$f" | grep -q rs-seal || exit 1; done'
 expect 2 "list without the secret key" -- "$BIN" list pqrepo /
 contains "$ERR" "no secret key was given (--decrypt-with NAME.sec)" "says which key is wanted"
@@ -1736,6 +1738,62 @@ contains "$ERR" "an image is encrypted to OpenPGP keys" "is refused, saying why"
 check "and nothing is written" test ! -e pqimage.tar
 expect 0 "features says it can seal to post-quantum keys" -- "$BIN" features --json
 contains "$OUT" '"post_quantum": "ML-KEM-1024+X448"' "names the hybrid"
+contains "$OUT" '"rekey": true' "and that it can rekey"
+
+# rekey: a repository encrypted to an OpenPGP (RSA) key, each file's session
+# key sealed instead to pq1, its data kept as it was; read back after with
+# pq1.sec alone, gpg holding no key.
+if usable gpg && usable gpgconf; then
+  mkdir -m 700 kgnupg kgnupg-none
+  kk() { GNUPGHOME="$WORK/kgnupg" gpg --batch --quiet --pinentry-mode loopback --passphrase '' "$@"; }
+  kk --quick-gen-key 'rekey test <rekey@example.invalid>' rsa3072 encr never 2> /dev/null
+  kk --export-secret-keys rekey@example.invalid > rkold.sec 2> /dev/null
+  kk --export rekey@example.invalid > rkold.pub 2> /dev/null
+  gpgconf --homedir "$WORK/kgnupg" --kill gpg-agent 2> /dev/null || true
+  expect 0 "an OpenPGP repository to rekey" -- "$BIN" init -q --encrypt-to rkold.pub rkrepo
+  expect 0 "captured into" -- \
+    env XDG_CACHE_HOME="$WORK/rkcache" "$BIN" capture -q -r rtree --os=linux --encrypt-to rkold.pub -o rkrepo
+  expect 0 "rekey --dry-run, with no key" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --dry-run --encrypt-to pq1.pub rkrepo
+  contains "$OUT" "would rekey" "says how many files it would rekey"
+  contains "$OUT" "written under 30 days ago" "and how long ago they were written"
+  expect 0 "rekey --dry-run --json" -- "$BIN" rekey --dry-run --json --encrypt-to pq1.pub rkrepo
+  contains "$OUT" '"min_days": 180' "gives each age's files and bytes"
+  expect 2 "rekey to an OpenPGP key" -- "$BIN" rekey --encrypt-to rkold.pub rkrepo
+  contains "$ERR" "give the post-quantum public keys" "is refused"
+  expect 3 "rekey without the old secret key" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub rkrepo
+  contains "$ERR" "could not rekey" "says which files it could not"
+  check "and leaves the marker as it was" sh -c '! grep -qx post-quantum rkrepo/restate-repository'
+  expect 0 "rekey with it" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub --decrypt-with rkold.sec rkrepo
+  contains "$ERR" "rekeyed" "says what it rekeyed"
+  check "the marker says it holds post-quantum sealed files" grep -qx post-quantum rkrepo/restate-repository
+  # shellcheck disable=SC2016  # expanded by the sh it runs in
+  check "every pack's index is sealed" sh -c 'for f in rkrepo/packs/*.idx; do head -c 7 "$f" | grep -q rs-seal || exit 1; done'
+  expect 0 "check --read-all with the post-quantum key alone" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache2" \
+    "$BIN" check --read-all --decrypt-with pq1.sec rkrepo
+  contains "$ERR" "the repository is whole" "finds it whole"
+  mkdir -p rkout
+  expect 0 "restore with it" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache3" \
+    "$BIN" restore -q --allow-unverified --decrypt-with pq1.sec --root rkout rkrepo
+  check "what it restored is what was captured" cmp rtree/etc/hosts rkout/etc/hosts
+  expect 2 "and not with the old key" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache4" \
+    "$BIN" list --decrypt-with rkold.sec rkrepo /etc
+  expect 0 "du --json" -- "$BIN" du --json rkrepo
+  contains "$OUT" '"wrapping": "post-quantum"' "says every file is sealed to post-quantum keys"
+  expect 0 "rekey run again" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub --decrypt-with rkold.sec rkrepo
+  contains "$ERR" "rekeyed 0 files" "finds nothing left to do"
+  mkdir -m 755 rkjobs
+  printf 'command = rekey\nrepository = %s\nencrypt_to = %s\ndry_run = true\n' \
+    "$WORK/rkrepo" "$WORK/pq1.pub" > rkjobs/rekey.conf
+  chmod 644 rkjobs/rekey.conf
+  expect 0 "a rekey job" -- "$BIN" run -q "$WORK/rkjobs/rekey.conf"
+fi
 
 # An image from before 1.1: one gzip'd stream, index.json first.
 mkdir -p old && ( cd old && tar -xf ../rimg.tar && gzip -dc restate/index.json.gz > restate/index.json &&

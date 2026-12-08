@@ -118,7 +118,10 @@ enum rs_repo_lock {
     /* As RS_REPO_APPEND, with no lock taken: for a process whose lock
      * another holds for it, all the while it has the repository open --
      * restate-proxy's, whose listener holds a capture's session's lock. */
-    RS_REPO_HELD
+    RS_REPO_HELD,
+    /* restate rekey: as RS_REPO_PRUNE where the repository is local; through
+     * restate-proxy, a rekey session, whose lock the proxy takes. */
+    RS_REPO_REKEY
 };
 
 struct rs_repo;
@@ -426,6 +429,73 @@ struct rs_repo_keys {
     size_t                  files_post_quantum; /* of them, sealed to post-quantum keys */
     size_t                  unreadable; /* encrypted files whose keys could not be read */
 };
+
+/*
+ * rekey: each file encrypted to OpenPGP keys -- its session key wrapped with
+ * RSA -- sealed instead to post-quantum keys, without decrypting anything
+ * but that key: the file's session key put in a sealed header (seal.h's
+ * RS_SEAL_OPENPGP) and its OpenPGP data packet kept as it was, byte for byte.
+ */
+#define RS_REKEY_AGES 7               /* 0, 30, 60, 90, 120, 150 and 180 days on */
+#define RS_REKEY_FAILURES_SHOWN 8
+
+struct rs_repo_rekeyed {
+    size_t   files;      /* rekeyed, or with a dry run to be */
+    uint64_t bytes;      /* their size, which a rekey writes again */
+    size_t   already;    /* sealed to post-quantum keys already */
+    size_t   left;       /* encrypted to a passphrase alone, which this leaves */
+    size_t   failed;     /* that could not be: their keys not given, or damaged */
+    char    *failures[RS_REKEY_FAILURES_SHOWN];  /* the first, and why */
+    size_t   nfailures;
+    struct {
+        size_t   files;
+        uint64_t bytes;
+    } ages[RS_REKEY_AGES];   /* a dry run's: by days since each was written */
+    int64_t  oldest;     /* a dry run's: the oldest and newest written, or 0 */
+    int64_t  newest;
+    bool     stopped;    /* by a signal: a rerun goes on from there */
+};
+
+/*
+ * restate-proxy's half of a rekey through it (docs/proxy-protocol.md,
+ * "Rekeying"): `header`, `len` bytes a client sent, put in place of the
+ * OpenPGP key packets of the file `name` -- a repository file's name, which
+ * the caller has checked -- and its data packet kept as it is. The header has
+ * to be a whole one of kind RS_SEAL_OPENPGP sealed only to keys among the
+ * `nids` in `ids`; what it replaces is kept first under the directory `undo`
+ * as `name` (NULL keeps nothing). The status the protocol answers with: 201
+ * rekeyed, 200 rekeyed already, 403 a key not in `ids`, 404 no such file, 422
+ * not a header, or not a file encrypted to OpenPGP keys, 507 or 500; why
+ * into `err`. The repository is opened without its lock (RS_REPO_HELD),
+ * which the session holds.
+ */
+int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, size_t len,
+                      const char (*ids)[17], size_t nids, const char *undo, struct rs_buf *err);
+
+/*
+ * What rekeys through restate-proxy kept in `undo` put back (restate rekey
+ * --undo, on the storage host): each file named there that is a rekeyed one
+ * has its key packets again in place of its header, and what was kept of it
+ * is removed; one pruned since, or put back already, is passed and its
+ * keeping removed too. Counted into `out`: files put back, `already`, `left`
+ * (pruned), `failed`. False, with why, only where nothing could be begun.
+ */
+bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
+                        struct rs_buf *err);
+
+/*
+ * Rekeys the repository -- or, `dry_run`, counts what it would, by age as of
+ * `now` -- to the post-quantum public keys in the files `pubs`, with the
+ * OpenPGP secret keys --decrypt-with gave. Opened RS_REPO_PRUNE (or
+ * RS_REPO_LOOK for a dry run). Each file is replaced whole or not at all, and
+ * one rekeyed already is passed, so a run stopped or failed part way goes on
+ * where it was when run again. A file whose key is not held is counted and
+ * passed. False, with why, only where nothing more can be done: the
+ * repository's marker, or a file that cannot be put in place.
+ */
+bool rs_repo_rekey(struct rs_repo *r, const char *const *pubs, size_t n, bool dry_run,
+                   int64_t now, struct rs_repo_rekeyed *out, struct rs_buf *err);
+void rs_repo_rekeyed_free(struct rs_repo_rekeyed *k);
 
 /* The keys the repository's packs, snapshots and chunking key are encrypted
  * to, read from the session keys at the head of each file, which say so in

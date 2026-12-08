@@ -629,6 +629,15 @@ static void route_rest(const char *rest, struct rs_route *route)
                 route->endpoint = RS_EP_UPLOAD;
                 route->name = rs_xstrdup(what + 6);
             }
+        } else if (strncmp(what, "rekey/", 6) == 0)
+        {
+            /* Any file of the repository's that is encrypted: not its marker. */
+            route->kind = rs_file_kind_of(what + 6);
+            if (route->kind != RS_FK_NONE && route->kind != RS_FK_MARKER)
+            {
+                route->endpoint = RS_EP_REKEY;
+                route->name = rs_xstrdup(what + 6);
+            }
         } else if (strncmp(what, "commit/", 7) == 0 && committable(what + 7))
         {
             route->endpoint = RS_EP_COMMIT;
@@ -715,6 +724,7 @@ bool rs_route_method_ok(enum rs_endpoint ep, enum rs_method m)
     case RS_EP_COMMIT:
         return m == RS_METHOD_POST;
     case RS_EP_UPLOAD:
+    case RS_EP_REKEY:
         return m == RS_METHOD_PUT;
     case RS_EP_NONE:
     default:

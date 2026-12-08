@@ -22,7 +22,10 @@ and nothing else:
   renames or replaces anything in the repository, and there is no request
   that could: no `DELETE` method, no endpoint that writes a name already in
   use. Prune, repack, check, protect, seal and copy stay local jobs on the
-  storage host, exactly as they are.
+  storage host, exactly as they are. The one exception is a rekey (see
+  "Rekeying"). A grant has to name it, and it changes only the key packets
+  at the start of an encrypted file. What it replaces is kept first, out of
+  the client's reach, so the storage host can put back anything a rekey did.
 - **The same repository.** The proxy reads and writes the directory with
   restate's own code -- the same locks, the same atomic rename into place --
   so one repository can be used through the proxy by some machines and over
@@ -149,7 +152,7 @@ bandwidth    = 20MiB/s
 | Key            | Value                                                          |
 |----------------|----------------------------------------------------------------|
 | `repository`   | the repository's directory: absolute, with no `.` or `..`      |
-| `operations`   | `append`, `read`, or both                                      |
+| `operations`   | `append`, `read`, `rekey`: one or more                         |
 | `token_sha256` | a token's SHA-256, in hex; once or twice                       |
 | `expires`      | optional: a UTC time after which the grant is no more          |
 | `label`        | optional: free text, up to 256 bytes, that the proxy ignores   |
@@ -157,6 +160,7 @@ bandwidth    = 20MiB/s
 | `bandwidth`    | optional, repeatable: how fast its requests may move bytes, by the hour |
 | `snapshot`     | optional, with `operations = read` alone: the one snapshot it reads |
 | `once`         | optional, with `operations = read` alone: `true`, one restore, and nothing after it |
+| `rekey_to`     | with `rekey`, and only then, repeatable up to 16: a post-quantum key's id (`restate keygen`'s, 16 hex digits) that a rekey may seal to |
 
 A line is split at its first `=`: the key is what comes before it and the
 value everything after, blanks at either end aside, so a value may itself
@@ -263,6 +267,7 @@ are not pruned under it.
 | `look`   | none                   | what reads only indexes: `snapshots`, `list`, `diff` |
 | `read`   | `readers`, shared      | what reads content: `restore`                       |
 | `append` | `lock`, exclusive      | `capture`, which through the proxy is always `--append-only` |
+| `rekey`  | `lock`, exclusive      | `rekey` (see "Rekeying")                             |
 
 ### Open
 
@@ -329,6 +334,14 @@ Ending a session ends it as a run ends:
   that failed or was stopped -- has those packs taken out again, as a local
   capture that fails takes out the packs it wrote. A pack it committed that
   was there already, the same, is left: it was not this session's.
+- One whose client never ends it -- a machine that hung, lost its network
+  or lost its power -- expires when its lease runs out, and leaves the packs
+  it committed where they are: whole packs, each with its `.idx`, in the
+  repository, which that client's next capture finds and stores nothing in
+  again that they hold. A capture of days, cut off near its end, then
+  costs the hours of the next one's walk rather than all it sent. `prune`
+  removes them, as any pack no snapshot needs, if no capture ever does. It
+  is logged with `packs_left=yes`.
 
 A capture is not undone by the proxy's restart, though: an upgrade, the
 storage host's reboot, or a crash. Each `append` session is kept in a
@@ -342,7 +355,7 @@ restate asks a capture's uploads and commits again for half an hour when the
 proxy cannot be reached, which outlasts a restart. One whose client's grant
 no longer gives it `append` in that repository is ended instead, its packs
 taken out; one whose client does not come back expires as any idle session
-does. The proxy removes the staging of every other session it finds there
+does, its packs left as above. The proxy removes the staging of every other session it finds there
 from before it was last started.
 
 Each session that ends is one line in the proxy's log, in `key=value` form
@@ -353,7 +366,9 @@ session-end client=web01 kind=append seconds=812 bytes_in=2254857216 bytes_out=1
 ```
 
 `result` is `ok`, `ended` (ended without a commit of a snapshot, where it
-is an `append` session), `expired`, `failed`, or `kept` (an `append`
+is an `append` session), `expired` (with `packs_left=yes` for an `append`
+session whose committed packs it left in the repository), `failed`, or
+`kept` (an `append`
 session left as the proxy stopped, for it to take up as it starts again,
 which it logs as `session-open ... restored=yes`); `snapshot` is there only
 for one that committed one.
@@ -504,6 +519,84 @@ if it was, `200` if something was there already, which is kept. A capture
 reads the chunk keys again afterwards, as it does on a share where two
 machines may make one at once.
 
+## Rekeying
+
+`restate rekey` moves an encrypted repository off its OpenPGP keys and onto
+post-quantum ones. Each file encrypted to OpenPGP keys starts with key
+packets: its session key, wrapped once for each key, RSA or otherwise. The
+rest of the file is data encrypted with that session key. A rekey replaces
+the key packets with restate's own header, which seals the same session key
+to post-quantum keys, and keeps the data byte for byte. Through the proxy
+the work is split:
+
+- **The client** reads the start of each file: the key packets and up to
+  4 MiB after them, which gpg needs before it gives up the session key. It
+  decrypts the session key with the old secret key, which never leaves the
+  client, and seals it to the new keys.
+- **The proxy** puts the new header in place of the old key packets and
+  never sees a key.
+
+Only a session of its own does this, and only for a grant whose
+`operations` has `rekey`:
+
+```
+POST /v1/CLIENT/sessions
+Content-Length: 5
+
+rekey
+```
+
+A `rekey` session takes the repository's `lock`, as a capture does, so no
+capture or prune runs beside it. A restore may: it reads each file through
+one descriptor, and the proxy renames the rewritten file into place.
+
+A rekey session can read every file, a pack's content too, as a `read`
+session can. It sends each file's new header with:
+
+```
+PUT /v1/CLIENT/sessions/ID/rekey/packs/NAME.tar.gz
+Content-Length: 1804
+
+<the header>
+```
+
+The name is any file of the repository's but its marker: a pack's four
+files, a snapshot's five, a chunk key. The body is at most 64 KiB. The
+proxy checks it before anything is changed:
+
+- It is a whole header of restate's own of the rekeyed kind (2), with
+  nothing after it.
+- Every key it is sealed to is one the grant's `rekey_to` names. A header
+  sealed to any other key is `403`, and nothing is changed.
+- The file is there (`404` if not), and is an OpenPGP message whose key
+  packets are followed by its data (`422` if not).
+
+The proxy cannot check the session key inside the header, because it holds
+no key. A client could send a header that is well formed but seals the
+wrong key, and the file would no longer decrypt. So before a file is
+changed, its old key packets are written to the client's staging, as
+`STAGING/CLIENT/rekey-undo/NAME`. That is a directory no session's staging
+is, which the proxy never cleans and no request reaches. Then the new file,
+the header followed by the old data, is written beside the old one, checked,
+and renamed over it. Before the first file is replaced, the repository's
+marker gets its `post-quantum` line, as a capture's first sealed file gives
+it.
+
+- `201`: rekeyed.
+- `200`: the file is sealed already, so nothing is done. This is also the
+  answer when the client sends the header again after its answer was lost.
+- `403`, `404`, `422`: as above. The body says what is wrong, and the client
+  goes on to its next file.
+
+**Undoing it.** On the storage host, `restate rekey --undo
+STAGING/CLIENT/rekey-undo REPO` puts back every file kept there: the old key
+packets in place of the header, and the data as it is. Each file is then
+byte for byte what it was before its rekey, and its kept copy is removed.
+The kept key packets are the RSA-wrapped session keys the rekey exists to be
+rid of. Once the rekeyed repository has been read back with the
+post-quantum key (`restate check --decrypt-with NAME.sec`), remove the
+directory.
+
 ## Status codes
 
 | Code  | Meaning here                                                           |
@@ -514,7 +607,7 @@ machines may make one at once.
 | `206` | the range asked for                                                    |
 | `400` | not a request this protocol has                                        |
 | `401` | no session or token, or not one that is good for this client           |
-| `403` | not allowed by this client's grant or this session's kind              |
+| `403` | not allowed by this client's grant or this session's kind; a rekey to a key its grant does not name |
 | `404` | no such file, directory or session; or no repository for this client yet |
 | `405` | not a method this endpoint takes; every `DELETE`                       |
 | `409` | in the way: a different file of that name, a version 1 repository      |
@@ -525,7 +618,7 @@ machines may make one at once.
 | `422` | not what restate writes: the body says what is wrong                   |
 | `423` | the repository is busy: another capture, or a prune                    |
 | `431` | request line and headers over 8 KiB                                    |
-| `501` | an upload or a commit to a proxy with no staging it can use            |
+| `501` | an upload, a commit or a rekey to a proxy with no staging it can use   |
 | `505` | an HTTP version other than 1.1                                         |
 | `503` | the proxy, or this client, is at its limit of sessions; try again later |
 | `507` | the session's staging, or the disk, is full; or the client is over its quota |
@@ -763,5 +856,6 @@ the `confinement` the proxy says it has as it starts says so (`none`, or
 
 ## Not in version 1
 
-- Anything that removes or changes what is in a repository.
+- Anything that removes or changes what is in a repository, but a rekey's
+  key packets.
 - A client certificate in place of a token.

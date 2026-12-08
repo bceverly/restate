@@ -75,6 +75,34 @@ void rs_pgp_set_passphrase(const char *text);
 /* Starts gpg decrypting from `in_fd`. */
 bool rs_pgp_decrypt(int in_fd, struct rs_pgp *pg, struct rs_buf *err);
 
+/*
+ * Where the encrypted data of the message whose first `len` bytes are `head`
+ * begins: past its session key packets, all of which must be in `head`; 0
+ * if they are not, or it is not such a message. *to_keys says whether any
+ * of them is to a public key, rather than a passphrase.
+ */
+size_t rs_pgp_data_offset(const unsigned char *head, size_t len, bool *to_keys);
+
+/*
+ * The session key of the message whose first `len` bytes are `head` -- its
+ * session key packets and the start of its data -- as gpg gives it with the
+ * secret keys --decrypt-with gave (or this user's): the algorithm's number,
+ * then the key, into `out` (48 bytes), *out_len long. Only the head is read;
+ * nothing is decrypted but the key, and nothing gpg says is shown, as it
+ * says the key. False, with why.
+ */
+bool rs_pgp_session_key(const unsigned char *head, size_t len, unsigned char *out,
+                        size_t *out_len, struct rs_buf *err);
+
+/*
+ * Starts gpg decrypting from `in_fd` -- an OpenPGP message's encrypted data
+ * packet, with no session key packet before it -- with the session key
+ * `session` (`len` bytes, as rs_pgp_session_key gives it), which gpg reads
+ * from a pipe, never its command line; no secret key is needed.
+ */
+bool rs_pgp_decrypt_session(int in_fd, const unsigned char *session, size_t len,
+                            struct rs_pgp *pg, struct rs_buf *err);
+
 /* Closes our end and waits for gpg; true if it exited 0. With `abandon`, a
  * reader stopped early: told to stop, and how it ends does not matter. */
 bool rs_pgp_finish(struct rs_pgp *pg, bool abandon, struct rs_buf *err);
