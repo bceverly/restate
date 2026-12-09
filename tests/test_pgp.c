@@ -4,8 +4,8 @@
  */
 #include <dirent.h>
 #include <fcntl.h>
-#include <stdio.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -401,7 +401,7 @@ static void failure_cases(const char *dir)
 
 /*
  * A message to the key in `home` with AEAD's data packet (tag 20), as gpg 2.3
- * writes by default and gpg 2.4 with --force-ocb: its session key taken from
+ * writes to a key that allows it and gpg 2.4 with --force-ocb: its session key taken from
  * its head, and its data packet alone decrypted with it, as a rekeyed file is.
  * gpg 2.3 gives such a key as "9.2:HEX", and takes a data packet of AEAD's
  * for armor unless told it is not.
@@ -411,11 +411,12 @@ static void aead_session_case(const char *dir, const char *home)
     char         *plain = rs_xasprintf("%s/aead.txt", dir);
     char         *enc = rs_xasprintf("%s/aead.txt.gpg", dir);
     char         *data = rs_xasprintf("%s/aead.data", dir);
+    /* --force-ocb from gpg 2.4, --force-aead in 2.3. */
     char         *cmd = rs_xasprintf("dd if=/dev/zero bs=1000 count=100 2> /dev/null | "
-                                     "tr '\\0' 'a' > '%s' && GNUPGHOME='%s' gpg --batch "
-                                     "--trust-model always --force-ocb "
-                                     "-r test@example.invalid -o '%s' --encrypt '%s' "
-                                     "> /dev/null 2>&1",
+                                     "tr '\\0' 'a' > '%s' && for f in --force-ocb --force-aead; "
+                                     "do GNUPGHOME='%s' gpg --batch --trust-model always $f "
+                                     "-r test@example.invalid -o '%s' --yes --encrypt '%s' "
+                                     "> /dev/null 2>&1 && exit 0; done; exit 1",
                                      plain, home, enc, plain);
     struct rs_buf whole;
     struct rs_buf err;
@@ -430,7 +431,7 @@ static void aead_session_case(const char *dir, const char *home)
     rs_buf_init(&back);
     if (quiet_system(cmd) != 0)
     {
-        (void)printf("  (AEAD session key test skipped: this gpg has no --force-ocb)\n");
+        (void)printf("  (AEAD session key test skipped: this gpg cannot be made to write AEAD)\n");
         goto done;
     }
     TEST_CASE("pgp: an AEAD message's session key, and its data packet read with it");
@@ -471,12 +472,14 @@ static void aead_session_case(const char *dir, const char *home)
         char          chunk[4096];
         ssize_t       got;
 
+        memset(&pg, 0, sizeof(pg));
+        pg.fd = -1;
         CHECK(fd >= 0 && rs_pgp_decrypt_session(fd, key, klen, &pg, &err));
         while (pg.fd >= 0 && (got = read(pg.fd, chunk, sizeof(chunk))) > 0)
         {
             rs_buf_add(&back, chunk, (size_t)got);
         }
-        CHECK(rs_pgp_finish(&pg, false, &err));
+        CHECK(pg.fd >= 0 && rs_pgp_finish(&pg, false, &err));
         CHECK_STR(err.data ? err.data : "", "");
         CHECK_INT((int)back.len, 100000);
         CHECK(back.len > 0 && back.data[0] == 'a' && back.data[back.len - 1] == 'a');
