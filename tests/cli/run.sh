@@ -1240,7 +1240,7 @@ contains "$ERR" "signed by dskey" "says who signed it"
 check "the image carries the signature, last" \
   eval 'tar -tf dsimg.tar | tail -1 | grep -x restate/index.sig > /dev/null'
 check "and it is restate's own" \
-  eval 'tar -xOf dsimg.tar restate/index.sig | head -n 1 | grep -x "restate-signature 1" > /dev/null'
+  eval 'part dsimg.tar index.sig | head -n 1 | grep -x "restate-signature 1" > /dev/null'
 mkdir -p dsout
 expect 0 "restore --trusted-key the post-quantum key" -- \
   "$BIN" restore --dry-run --trusted-key dskey.pub --root dsout dsimg.tar
