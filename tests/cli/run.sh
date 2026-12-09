@@ -1223,6 +1223,63 @@ if [ "$(id -u)" = 0 ] && command -v setcap > /dev/null 2>&1 && command -v getcap
   fi
 fi
 
+# Post-quantum signatures: restate keygen --signing's keys, ML-DSA-87 with
+# Ed448, which need no gpg at all.
+expect 0 "keygen --signing" -- "$BIN" keygen --signing dskey
+contains "$ERR" "ML-DSA-87+Ed448" "says what kind of key it made"
+# shellcheck disable=SC2016
+check "its secret half is the owner's alone" eval '[ "$(ls -l dskey.sec | cut -c1-10)" = -rw------- ]'
+check "its public half says what it is" eval 'head -n 1 dskey.pub | grep -x "restate-signing-public-key 1" > /dev/null'
+expect 2 "keygen --signing over a key that is there" -- "$BIN" keygen --signing dskey
+expect 0 "keygen --signing, another" -- "$BIN" keygen -q --signing dsother
+expect 0 "features names the signatures" -- "$BIN" features --json
+contains "$OUT" '"post_quantum": "ML-DSA-87+Ed448"' "with the post-quantum one"
+expect 0 "capture --sign-with a post-quantum key" -- \
+  "$BIN" capture -r rtree --os=linux --sign-with dskey.sec -o dsimg.tar
+contains "$ERR" "signed by dskey" "says who signed it"
+check "the image carries the signature, last" \
+  eval 'tar -tf dsimg.tar | tail -1 | grep -x restate/index.sig > /dev/null'
+check "and it is restate's own" \
+  eval 'tar -xOf dsimg.tar restate/index.sig | head -n 1 | grep -x "restate-signature 1" > /dev/null'
+mkdir -p dsout
+expect 0 "restore --trusted-key the post-quantum key" -- \
+  "$BIN" restore --dry-run --trusted-key dskey.pub --root dsout dsimg.tar
+contains "$ERR" "dsimg.tar is signed by dskey" "says who signed it"
+expect 0 "and with another key given beside it" -- \
+  "$BIN" restore --dry-run --trusted-key dsother.pub --trusted-key dskey.pub --root dsout dsimg.tar
+expect 4 "restore --trusted-key another post-quantum key" -- \
+  "$BIN" restore --dry-run --trusted-key dsother.pub --root dsout dsimg.tar
+contains "$ERR" "signed by a key that is not given (ML-DSA-87+Ed448 ID" "is refused, naming the key"
+expect 0 "verify --trusted-key the post-quantum key" -- \
+  "$BIN" verify --trusted-key dskey.pub --root rtree dsimg.tar
+expect 2 "--sign-with a post-quantum public key" -- \
+  "$BIN" capture -r rtree --os=linux --sign-with dskey.pub -o dsbad.tar
+contains "$ERR" "cannot sign" "is refused: it cannot sign"
+sed "s/^id .*/id 0000000000000000/" dskey.pub > dsdamaged.pub
+expect 2 "--trusted-key a post-quantum key that is damaged" -- \
+  "$BIN" restore --dry-run --trusted-key dsdamaged.pub --root dsout dsimg.tar
+contains "$ERR" "is not its key's" "is refused as a mistake in the command"
+cp rimg.tar dslater.tar
+expect 0 "sign afterwards with a post-quantum key" -- "$BIN" sign --sign-with dskey.sec dslater.tar
+expect 0 "and the signature holds" -- \
+  "$BIN" restore --dry-run --trusted-key dskey.pub --root dsout dslater.tar
+expect 0 "init a repository to sign in, post-quantum" -- "$BIN" init -q dsrepo
+expect 0 "capture --sign-with a post-quantum key into it" -- \
+  "$BIN" capture -q -r rtree --os=linux --sign-with dskey.sec -o dsrepo
+expect 0 "restore the snapshot --trusted-key" -- \
+  "$BIN" restore --dry-run --trusted-key dskey.pub --root dsout dsrepo
+expect 0 "snapshots --trusted-key" -- "$BIN" snapshots --json --trusted-key dskey.pub dsrepo
+contains "$OUT" '"trusted": true' "says it is signed by a trusted key"
+contains "$OUT" '"signer_name": "dskey"' "and names the key"
+expect 0 "snapshots, no key at all" -- "$BIN" snapshots --json dsrepo
+contains "$OUT" "\"issuer\": \"$(sed -n 's/^id //p' dskey.pub)\"" "names the key the signature claims"
+dssig="$(find dsrepo/snapshots -name index.sig | head -n 1)"
+chmod u+w "$dssig" "$(dirname "$dssig")" 2> /dev/null
+sed 's/^time \([0-9]*\)$/time 1\1/' "$dssig" > dssig.tmp && cat dssig.tmp > "$dssig"
+expect 4 "a post-quantum signature whose time was changed" -- \
+  "$BIN" restore --dry-run --trusted-key dskey.pub --root dsout dsrepo
+contains "$ERR" "a bad signature" "is refused as a bad signature"
+
 # Signed images: capture --sign-with, restate sign, and restore, verify and
 # diff --trusted-key. A throwaway key, in a GnuPG home of the test's own.
 if usable gpg && usable gpgv && usable gpgconf; then

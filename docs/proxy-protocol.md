@@ -38,6 +38,15 @@ and nothing else:
 
 - **HTTPS only**: TLS 1.2 or newer (1.3 preferred), ALPN `http/1.1`. There
   is no plain-HTTP listener, and no redirect from one.
+- **Post-quantum key exchange.** The proxy prefers X25519MLKEM768, and a
+  client whose TLS library has it (OpenSSL 3.5 or later) agrees on it. A
+  client that cannot gets a classical key exchange, and the proxy logs a
+  `tls-classical` line naming it. `--post-quantum-tls require` refuses those
+  clients: TLS 1.3 only, with ML-KEM in the key exchange
+  (X25519MLKEM768, SecP384r1MLKEM1024 or SecP256r1MLKEM768). A session
+  recorded today is safe from a future quantum computer only if its key
+  exchange was post-quantum. `restate-proxy --features` gives the groups as
+  `post_quantum_tls`.
 - **HTTP/1.1 only.** Persistent connections are expected: a client sends its
   requests one after another on one connection (curl, given many URLs at
   once, does). No pipelining: one request in flight per connection.
@@ -595,7 +604,14 @@ byte for byte what it was before its rekey, and its kept copy is removed.
 The kept key packets are the RSA-wrapped session keys the rekey exists to be
 rid of. Once the rekeyed repository has been read back with the
 post-quantum key (`restate check --decrypt-with NAME.sec`), remove the
-directory.
+directory with `restate rekey --drop-undo STAGING/CLIENT/rekey-undo REPO`,
+or a `rekey` job with `drop_undo`. It refuses while any file of the
+repository still has a key wrapped to OpenPGP, because then the rekey is not
+finished, or was undone in part, and the journal may still be needed. It
+removes the kept copy of each file that is rekeyed now, or was pruned since,
+and then the directory. Its `--json` has `repository`, `undo`, `files`,
+`bytes` (the size of what was kept), `pruned`, `failed`, `removed` (the
+directory itself) and `stopped`.
 
 ## Status codes
 

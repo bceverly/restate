@@ -82,7 +82,8 @@ static bool make_cert(const char *dir, const char *name, const char *cn)
 
 enum serve {
     SERVE_ECHO,                 /* read a line, write it back, close properly */
-    SERVE_CUT                   /* the handshake, then the socket closed under it */
+    SERVE_CUT,                  /* the handshake, then the socket closed under it */
+    SERVE_PQ                    /* as ECHO, with a post-quantum key exchange required */
 };
 
 /*
@@ -108,6 +109,11 @@ int test_tls_serve(char **args)
     (void)signal(SIGPIPE, SIG_IGN);
     rs_buf_init(&err);
     cfg = rs_tls_server_config(args[1], args[2], &err);
+    if (cfg && strcmp(args[3], "pq") == 0 && !rs_tls_require_post_quantum(cfg, &err))
+    {
+        rs_tls_config_free(cfg);
+        cfg = NULL;
+    }
     t = cfg ? rs_tls_accept(cfg, fd, &err) : NULL;
     if (t && strcmp(args[3], "cut") == 0)
     {
@@ -145,7 +151,10 @@ static pid_t serve(const char *crt, const char *key, int fd, int other, enum ser
     {
         char  number[16];
         char *args[] = {(char *)rs_test_argv0, "--tls-serve", number, (char *)crt, (char *)key,
-                        how == SERVE_CUT ? "cut" : "echo", NULL};
+                        how == SERVE_CUT  ? "cut"
+                        : how == SERVE_PQ ? "pq"
+                                          : "echo",
+                        NULL};
 
         (void)close(other);
         (void)snprintf(number, sizeof number, "%d", fd);
@@ -263,6 +272,54 @@ static void handshakes(const char *dir)
     CHECK_CONTAINS(err.data, "TLS handshake");
     (void)close(fd);
     CHECK(reap(pid) != 0);
+
+    TEST_CASE("tls: a post-quantum key exchange, by default, and when it is required");
+    t = dial(crt, key, client, "localhost", SERVE_ECHO, &pid, &fd, &err);
+    CHECK(t && rs_tls_post_quantum(t));
+    CHECK_STR(t ? rs_tls_group(t) : "", "X25519MLKEM768");
+    if (t)
+    {
+        rs_tls_close(t);
+    }
+    (void)close(fd);
+    (void)reap(pid);
+    t = dial(crt, key, client, "localhost", SERVE_PQ, &pid, &fd, &err);
+    CHECK(t && rs_tls_post_quantum(t) && strcmp(rs_tls_version(t), "TLSv1.3") == 0);
+    if (t)
+    {
+        CHECK(rs_tls_write(t, "pq\n", 3));
+        CHECK_INT(rs_tls_read(t, buf, sizeof buf), 3);
+        rs_tls_close(t);
+    }
+    (void)close(fd);
+    CHECK_INT(reap(pid), 0);
+
+    TEST_CASE("tls: a classical client, served unless post-quantum is required");
+    {
+        struct rs_tls_config *classical = rs_tls_client_config(crt, &err);
+
+        CHECK(classical && rs_tls_set_groups(classical, "X25519", &err));
+        rs_buf_reset(&err);
+        CHECK(classical && !rs_tls_set_groups(classical, "NoSuchGroup", &err));
+        CHECK_CONTAINS(err.data ? err.data : "", "NoSuchGroup");
+        t = classical ? dial(crt, key, classical, "localhost", SERVE_ECHO, &pid, &fd, &err)
+                      : NULL;
+        CHECK(t && !rs_tls_post_quantum(t));
+        CHECK_STR(t ? rs_tls_group(t) : "", "x25519");
+        if (t)
+        {
+            rs_tls_close(t);
+        }
+        (void)close(fd);
+        (void)reap(pid);
+        rs_buf_reset(&err);
+        t = classical ? dial(crt, key, classical, "localhost", SERVE_PQ, &pid, &fd, &err) : NULL;
+        CHECK(t == NULL);
+        CHECK_CONTAINS(err.data ? err.data : "", "TLS handshake");
+        (void)close(fd);
+        CHECK(reap(pid) != 0);
+        rs_tls_config_free(classical);
+    }
 
     TEST_CASE("tls: each configuration is for its own side");
     rs_buf_reset(&err);

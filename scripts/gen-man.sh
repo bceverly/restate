@@ -2097,6 +2097,29 @@ cryptography is the OpenSSL restate is built with
 names it). The keys given are all of one kind: a file sealed to an RSA key as
 well would be no safer than RSA. Images are still encrypted to OpenPGP keys.
 .PP
+.B Post-quantum signatures.
+An OpenPGP signature could be forged by the same quantum computer.
+.B restate keygen \-\-signing
+.I NAME
+makes a signing key of restate's own:
+.IR NAME .sec
+(mode 0600) to sign with, given to
+.BR \-\-sign\-with ,
+and
+.IR NAME .pub
+to give
+.BR \-\-trusted\-key .
+Each signature is an ML-DSA-87 one and an Ed448 one over the same message,
+good only if both are, so it holds while either does. It is kept where an
+OpenPGP signature is,
+.I index.sig
+and
+.IR restate/index.sig ,
+and needs no gpg or gpgv to make or check. A restate before 5.2 refuses a
+snapshot signed so as unverified.
+.BR autoinstall 's
+installer takes OpenPGP keys only.
+.PP
 An encrypted repository moves to post-quantum keys as it moves to any new
 key: give the new public key alone from then on. Before the first file sealed
 that way goes in, its
@@ -2164,6 +2187,11 @@ puts back what the proxy kept in
 .RI ( STAGING / CLIENT /rekey\-undo):
 each file has its old key packets again, byte for byte as it was. Undoing
 needs no key.
+.B \-\-drop\-undo
+.I DIR
+removes it once the rekey is done and the repository has been read back
+with the new key: it holds the session keys wrapped to the old ones. It
+refuses while any file still has a key wrapped to OpenPGP, and needs no key.
 .PP
 A key given with
 .B \-\-decrypt\-with

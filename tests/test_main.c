@@ -403,6 +403,7 @@ int main(int argc, char **argv)
     RUN(sha256);
     RUN(crypto);
     RUN(seal);
+    RUN(sign);
     RUN(glob);
     RUN(rules);
     RUN(json);

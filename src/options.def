@@ -47,7 +47,8 @@ RS_OPT(OPT_ENCRYPT_TO, "encrypt-to", required_argument, "KEYFILE",
        "to seal to")
 RS_OPT(OPT_SIGN_WITH, "sign-with", required_argument, "KEYFILE",
        "capture, sign, export: sign the image or snapshot with the OpenPGP secret key in "
-       "KEYFILE (gpg --export-secret-keys)")
+       "KEYFILE (gpg --export-secret-keys), or the post-quantum signing key in KEYFILE "
+       "(restate keygen --signing's NAME.sec), which needs no gpg")
 RS_OPT(OPT_DECRYPT_WITH, "decrypt-with", required_argument, "KEYFILE",
        "decrypt with the OpenPGP secret key in KEYFILE (gpg --export-secret-keys), imported "
        "into a GnuPG home made for the run and removed after, rather than with this user's "
@@ -55,8 +56,9 @@ RS_OPT(OPT_DECRYPT_WITH, "decrypt-with", required_argument, "KEYFILE",
        "repeatable, for snapshots encrypted to different keys (see ENCRYPTION)")
 RS_OPT(OPT_TRUSTED_KEY, "trusted-key", required_argument, "KEYFILE",
        "restore, verify, diff, status, list, export: accept an image or snapshot only if it is "
-       "signed by the OpenPGP public key in KEYFILE (gpg --export); autoinstall: have the "
-       "restore check that; repeatable")
+       "signed by the OpenPGP public key in KEYFILE (gpg --export), or by the post-quantum "
+       "signing key in KEYFILE (restate keygen --signing's NAME.pub); autoinstall: have the "
+       "restore check that (OpenPGP keys only); repeatable")
 RS_OPT(OPT_ALLOW_UNVERIFIED, "allow-unverified", no_argument, NULL,
        "restore: restore an image that is unsigned, or not signed by a --trusted-key, "
        "warning of it; by default it is refused")
@@ -264,6 +266,12 @@ RS_OPT(OPT_TMPDIR, "tmpdir",          required_argument, "DIR",
 RS_OPT(OPT_UNDO, "undo",              required_argument, "DIR",
        "rekey, on the storage host: put back what rekeys through restate-proxy replaced, "
        "which it keeps in DIR (STAGING/CLIENT/rekey-undo); needs no key")
+RS_OPT(OPT_DROP_UNDO, "drop-undo",    required_argument, "DIR",
+       "rekey, on the storage host: remove the undo journal DIR once the rekey is done, "
+       "which it refuses while any file still has a key wrapped to OpenPGP; needs no key")
+RS_OPT(OPT_SIGNING, "signing",        no_argument,       NULL,
+       "keygen: make a post-quantum signing key pair (ML-DSA-87 with Ed448) instead: "
+       "NAME.sec to sign with (--sign-with), NAME.pub to trust (--trusted-key)")
 RS_OPT(OPT_PASSPHRASE_FD, "passphrase-fd", required_argument, "N",
        "read the passphrase of the secret key --sign-with or --decrypt-with gives, or that "
        "decrypts, from file "

@@ -456,6 +456,18 @@ void rs_pgp_set_passphrase(const char *text)
     }
 }
 
+/* The descriptor `fd`, which gpg is to inherit, as its --*-fd options take
+ * it: a number, which on Windows is a handle's, the handle given to gpg as
+ * well as its standard three (rs_win_child_fd). */
+static char *fd_arg(int fd)
+{
+#ifdef _WIN32
+    return rs_win_child_fd(fd);
+#else
+    return rs_xasprintf("%d", fd);
+#endif
+}
+
 /*
  * The passphrase, for one gpg to read: a pipe with it in, whose reading end
  * the child inherits and the caller closes once gpg has started. -1 if there
@@ -501,7 +513,7 @@ static void passphrase_args(char **argv, size_t *a, int fd)
     argv[(*a)++] = rs_xstrdup("--pinentry-mode");
     argv[(*a)++] = rs_xstrdup("loopback");
     argv[(*a)++] = rs_xstrdup("--passphrase-fd");
-    argv[(*a)++] = rs_xasprintf("%d", fd);
+    argv[(*a)++] = fd_arg(fd);
 }
 
 /* The GnuPG home rs_pgp_use_secret_key made, which every gpg decrypting
@@ -684,7 +696,7 @@ bool rs_pgp_session_key(const unsigned char *head, size_t len, unsigned char *ou
             passphrase_args(argv, &a, pfd);
         }
         argv[a++] = rs_xstrdup("--status-fd");
-        argv[a++] = rs_xasprintf("%d", sp[1]);
+        argv[a++] = fd_arg(sp[1]);
         argv[a++] = rs_xstrdup("--show-session-key");
         argv[a++] = rs_xstrdup("--decrypt");
         argv[a] = NULL;
@@ -844,7 +856,7 @@ bool rs_pgp_decrypt_session(int in_fd, const unsigned char *session, size_t len,
          * of AEAD's (tag 20) there for armor, and finds none: it is told. */
         argv[a++] = rs_xstrdup("--no-armor");
         argv[a++] = rs_xstrdup("--override-session-key-fd");
-        argv[a++] = rs_xasprintf("%d", kfd);
+        argv[a++] = fd_arg(kfd);
         argv[a++] = rs_xstrdup("--decrypt");
         argv[a] = NULL;
         ok = make_pipe(p, err);

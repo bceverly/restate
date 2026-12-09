@@ -38,7 +38,8 @@ RS_CMD(CMD_INIT,     "init",     "DIR",        1,  1,
 RS_CMD(CMD_KEYGEN,   "keygen",   "NAME",       1,  1,
        "make a post-quantum key pair (ML-KEM-1024 with X448) for an encrypted repository: "
        "NAME.pub to encrypt to (--encrypt-to), NAME.sec, made 0600, to decrypt with "
-       "(--decrypt-with); neither may be there already")
+       "(--decrypt-with); neither may be there already. With --signing, a signing key pair "
+       "(ML-DSA-87 with Ed448) instead")
 RS_CMD(CMD_SNAPSHOTS, "snapshots", "REPO",     1,  1,
        "list the snapshots in a repository, oldest first; REPO::NAME names one wherever "
        "an image can be named, and REPO alone its newest")

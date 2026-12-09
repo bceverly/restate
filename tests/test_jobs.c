@@ -149,6 +149,14 @@ static void other_jobs(void)
     refused("command = protect\nrepository = /r\ngroup = ../x\n", "group: not");
     refused("command = protect\nrepository = /r\ndry_run = true\n", "dry_run");
     refused("command = capture\nrepository = /r\ngroup = backup\n", "group");
+    CHECK(parse(&job, "command = rekey\nrepository = /r\n"
+                      "drop_undo = /srv/staging/c/rekey-undo\n", &why));
+    free(why);
+    CHECK(job.opts.command == CMD_REKEY && job.opts.nargs == 1);
+    CHECK_STR(job.opts.drop_undo ? job.opts.drop_undo : "", "/srv/staging/c/rekey-undo");
+    refused("command = rekey\nrepository = /r\ndrop_undo = rekey-undo\n",
+            "drop_undo: not an absolute path");
+    refused("command = prune\nrepository = /r\ndrop_undo = /u\n", "drop_undo");
 
     TEST_CASE("jobs: estimate needs no repository");
     CHECK(parse(&job, "command = estimate\nroot = /srv\nall = true\n", &why));
@@ -486,7 +494,7 @@ static void bad_jobs(void)
 
         CHECK(n > 30);
         CHECK_STR(keys[0], "command");
-        CHECK_STR(keys[n - 1], "repository_pin_sha256");
+        CHECK_STR(keys[n - 1], "drop_undo");
     }
 }
 

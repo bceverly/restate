@@ -1045,6 +1045,15 @@ static void say_failed(const struct rs_remote *rm, const struct req *q, const ch
     {
         rs_buf_addf(err, "%s: the proxy did not answer (%s)", what,
                     curl_said.len ? curl_said.data : "curl failed");
+        /* The handshake (35): a proxy run with --post-quantum-tls require
+         * refuses a client that cannot agree on ML-KEM, which curl says only
+         * as an SSL error. */
+        if (strstr(curl_said.data ? curl_said.data : "", "curl: (35)"))
+        {
+            rs_buf_addstr(err, "; the TLS handshake failed, which it does if the proxy "
+                               "requires a post-quantum key exchange (X25519MLKEM768) and "
+                               "this machine's curl cannot make one");
+        }
         errno = EIO;
         return;
     }

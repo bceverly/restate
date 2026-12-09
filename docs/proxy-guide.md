@@ -125,8 +125,8 @@ directory again within a few seconds of a change, and on `SIGHUP`
   key, so a taken-over machine can seal its files only to that key. What a
   rekey replaces is kept in `STAGING/CLIENT/rekey-undo`, so `restate rekey
   --undo` can put it back. Remove `rekey` from the grant when the rekey is
-  done, and remove that directory once the repository has been read back
-  with the new key.
+  done, and remove that directory with `restate rekey --drop-undo` once
+  the repository has been read back with the new key.
 - **Changing its token.** Add the new token's `token_sha256` line beside the
   old one, give the client the new token, and remove the old line: no run
   fails in between.
@@ -139,6 +139,14 @@ directory again within a few seconds of a change, and on `SIGHUP`
   late out of the working day's link, `bandwidth = 20MiB/s` is the rest.
   A host that stores for others can hold each to a quota with
   `--quota-hook` ([proxy-protocol.md](proxy-protocol.md#the-quota-hook)).
+- **A post-quantum key exchange.** The proxy prefers X25519MLKEM768, which
+  a client whose curl uses OpenSSL 3.5 or later agrees on. One that cannot
+  is served with a classical key exchange and logged as `tls-classical
+  peer=ADDRESS`. Once no client is, `--post-quantum-tls require`
+  (`RESTATE_PROXY_OPTS="--post-quantum-tls require"` in
+  `/etc/default/restate-proxy`, or `/etc/sysconfig/restate-proxy`) refuses
+  any that would be, so what is recorded off the network today cannot be
+  read once a quantum computer can break the classical exchange.
 - **Grants a program manages.** `label` is free text the proxy ignores: a
   program that writes grants marks its own with it, so that it removes only
   the ones it wrote.

@@ -158,6 +158,7 @@ enum key_id {
     KEY_REPOSITORY_TOKEN_FILE,
     KEY_REPOSITORY_CA_FILE,
     KEY_REPOSITORY_PIN_SHA256,
+    KEY_DROP_UNDO,
     KEY_COUNT
 };
 
@@ -246,6 +247,7 @@ static const struct key {
     [KEY_REPOSITORY_TOKEN_FILE] = { "repository_token_file", K_PATH, false, J_ANY & ~J_ESTIMATE },
     [KEY_REPOSITORY_CA_FILE] = { "repository_ca_file", K_PATH, false, J_ANY & ~J_ESTIMATE },
     [KEY_REPOSITORY_PIN_SHA256] = { "repository_pin_sha256", K_PIN, true, J_ANY & ~J_ESTIMATE },
+    [KEY_DROP_UNDO] = { "drop_undo", K_PATH, false, J_REKEY },
 };
 
 const char *const *rs_job_keys(size_t *n)
@@ -652,6 +654,9 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_REPOSITORY_PIN_SHA256:
         add(&o->repository_pins, &o->nrepository_pins, v);
+        break;
+    case KEY_DROP_UNDO:
+        o->drop_undo = v;
         break;
     case KEY_TRUSTED_KEY:
         add(&o->trusted, &o->ntrusted, v);
@@ -1253,7 +1258,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->create || o->json ||
                 o->nincludes || o->tmpdir || o->one_fs || o->no_hash || o->group ||
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
-                o->repository_ca_file || o->nrepository_pins || o->undo;
+                o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
+                o->signing;
 
     return !said;
 }

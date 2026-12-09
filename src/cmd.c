@@ -54,6 +54,7 @@
 #include "scan.h"
 #include "seal.h"
 #include "self.h"
+#include "sign.h"
 #include "snap.h"
 #include "sources.h"
 #include "tar.h"
@@ -1810,6 +1811,24 @@ static bool signing_possible(const char *keyfile)
 {
     int fd;
 
+    /* restate's own signing keys need nothing but restate. */
+    if (rs_sign_file_kind(keyfile) != RS_SIGN_NOT_OURS)
+    {
+        struct rs_buf err;
+        char          id[17];
+        bool          ok;
+
+        rs_buf_init(&err);
+        ok = rs_sign_file_kind(keyfile) == RS_SIGN_SECRET && rs_sign_key_id(keyfile, id, &err);
+        if (!ok)
+        {
+            rs_error("--sign-with %s", err.len ? err.data
+                                               : "is a public key, which cannot sign: give "
+                                                 "its .sec");
+        }
+        rs_buf_free(&err);
+        return ok;
+    }
     if (!rs_program_path(RS_PROG_GPG) || !rs_program_path(RS_PROG_GPGV))
     {
         rs_error("--sign-with needs gpg and gpgv, and %s is not installed (or not owned by root)",
@@ -1869,9 +1888,12 @@ static int trust_check(const struct rs_options *o, const char *path, bool requir
     for (i = 0; i < o->ntrusted; i++)
     {
         struct rs_buf key;
+        char          id[17];
 
         rs_buf_init(&key);
-        good = rs_pgp_key_bytes(o->trusted[i], &key, &why);
+        good = rs_sign_file_kind(o->trusted[i]) != RS_SIGN_NOT_OURS
+                   ? rs_sign_key_id(o->trusted[i], id, &why)
+                   : rs_pgp_key_bytes(o->trusted[i], &key, &why);
         rs_buf_free(&key);
         if (!good)
         {
@@ -1880,15 +1902,7 @@ static int trust_check(const struct rs_options *o, const char *path, bool requir
             return RESTATE_EXIT_TROUBLE;
         }
     }
-    if (!rs_program_path(RS_PROG_GPGV))
-    {
-        rs_buf_addstr(&why, "gpgv, which checks signatures, is not installed (or not owned by "
-                            "root)");
-        good = false;
-    } else
-    {
-        good = rs_image_trusted(path, o->trusted, o->ntrusted, &tr->signer, tr->digest, &why);
-    }
+    good = rs_image_trusted(path, o->trusted, o->ntrusted, &tr->signer, tr->digest, &why);
     if (good)
     {
         tr->checked = true;
@@ -2060,7 +2074,7 @@ int rs_cmd_sign(const struct rs_options *o)
             rs_buf_addf(&err, "%s: %s", data, strerror(errno));
         }
     }
-    ok = ok && rs_pgp_sign(o->sign_with, data, &sig, &signer, &err) &&
+    ok = ok && rs_sign_with(o->sign_with, data, &sig, &signer, &err) &&
          rs_image_add_signature(path, sig.data, sig.len, &err);
     free(data);
     rs_pgp_home_remove(dir);
@@ -2693,7 +2707,30 @@ int rs_cmd_keygen(const struct rs_options *o)
     int             status = RESTATE_EXIT_OK;
 
     rs_buf_init(&err);
-    if (!rs_seal_keygen(o->args[0], id, &err))
+    if (o->signing)
+    {
+        if (!rs_sign_keygen(o->args[0], id, &err))
+        {
+            rs_error("keygen: %s", err.data);
+            status = RESTATE_EXIT_TROUBLE;
+        } else
+        {
+            struct rs_jval *k = rs_jobj_add(rs_result(), "keygen");
+
+            rs_jval_set_object(k);
+            rs_jobj_str(k, "id", id);
+            rs_jobj_str(k, "signature", RS_SIGN_ALG);
+            rs_jobj_str(k, "public", pub);
+            rs_jobj_str(k, "secret", sec);
+            if (!o->quiet)
+            {
+                (void)fprintf(stderr, "restate: made the post-quantum signing key %s (%s): "
+                              "sign with %s (--sign-with), and trust %s (--trusted-key) "
+                              "wherever what it signs is checked; keep %s somewhere safe\n",
+                              id, RS_SIGN_ALG, sec, pub, sec);
+            }
+        }
+    } else if (!rs_seal_keygen(o->args[0], id, &err))
     {
         rs_error("keygen: %s", err.data);
         status = RESTATE_EXIT_TROUBLE;
@@ -2736,7 +2773,10 @@ static void said_signer(const struct rs_options *o, const struct rs_repo *r, con
     memset(s, 0, sizeof(*s));
     if (sig->len > 0)
     {
-        (void)rs_pgp_sig_issuer((const unsigned char *)sig->data, sig->len, s->issuer);
+        if (!rs_sign_issuer(sig->data, sig->len, s->issuer))
+        {
+            (void)rs_pgp_sig_issuer((const unsigned char *)sig->data, sig->len, s->issuer);
+        }
     }
     if (o->ntrusted > 0)
     {
@@ -3152,19 +3192,48 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     }
 }
 
+/* What rekey --undo or --drop-undo did, as members of `j`. */
+static void undo_json(struct rs_jval *j, const struct rs_options *o,
+                      const struct rs_repo_rekeyed *k)
+{
+    rs_jobj_str(j, "repository", o->args[0]);
+    rs_jobj_str(j, "undo", o->drop_undo ? o->drop_undo : o->undo);
+    rs_jobj_u64(j, "files", k->files);
+    rs_jobj_u64(j, "bytes", k->bytes);
+    if (!o->drop_undo)
+    {
+        rs_jobj_u64(j, "already", k->already);
+    }
+    rs_jobj_u64(j, "pruned", k->left);
+    rs_jobj_u64(j, "failed", k->failed);
+    if (o->drop_undo)
+    {
+        rs_jobj_bool(j, "removed", k->removed);
+    }
+    rs_jobj_bool(j, "stopped", k->stopped);
+}
+
 /* restate rekey --undo DIR REPO: what rekeys through restate-proxy replaced,
- * put back. */
+ * put back -- or, --drop-undo DIR, what they kept let go of, the rekey done. */
 static int rekey_undo(const struct rs_options *o)
 {
     struct rs_repo_rekeyed k;
     struct rs_repo        *r;
     struct rs_buf          err;
+    const char            *dir = o->drop_undo ? o->drop_undo : o->undo;
+    const char            *verb = o->drop_undo ? "let go of" : "put back";
     time_t                 began = time(NULL);
     size_t                 i;
     int                    status;
     bool                   busy;
     bool                   ok;
 
+    if (o->drop_undo && o->undo)
+    {
+        rs_error("rekey: --undo puts back what --drop-undo lets go of; give one of them");
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
     rs_buf_init(&err);
     r = rs_repo_open(o->args[0], RS_REPO_PRUNE, &busy, &err);
     if (!r)
@@ -3177,24 +3246,30 @@ static int rekey_undo(const struct rs_options *o)
     }
     hold_stops();
     rs_repo_set_stop(r, interrupted);
-    ok = rs_repo_rekey_undo(r, o->undo, &k, &err);
+    ok = o->drop_undo ? rs_repo_rekey_drop_undo(r, dir, &k, &err)
+                      : rs_repo_rekey_undo(r, dir, &k, &err);
     rs_repo_close(r);
-    if (!ok)
+    if (ok)
+    {
+        undo_json(rs_result(), o, &k);
+    } else
     {
         rs_error("%s", err.data);
     }
     for (i = 0; ok && i < k.nfailures; i++)
     {
-        rs_warn("could not put back %s", k.failures[i]);
+        rs_warn("could not %s %s", o->drop_undo ? "let go of what was kept of" : "put back",
+                k.failures[i]);
     }
     if (ok && k.failed > k.nfailures)
     {
-        rs_warn("and %zu more that could not be put back", k.failed - k.nfailures);
+        rs_warn("and %zu more that could not be %s", k.failed - k.nfailures,
+                o->drop_undo ? "let go of" : "put back");
     }
     if (ok && k.stopped)
     {
-        rs_error("rekey --undo: stopped by %s; what was put back is kept, and the next one "
-                 "goes on from there", stop_signal());
+        rs_error("rekey %s: stopped by %s; what was %s is, and the next one goes on from there",
+                 o->drop_undo ? "--drop-undo" : "--undo", stop_signal(), verb);
     }
     if (ok && o->json)
     {
@@ -3203,14 +3278,7 @@ static int rekey_undo(const struct rs_options *o)
 
         memset(&doc, 0, sizeof(doc));
         rs_jval_set_object(&doc);
-        rs_jobj_str(&doc, "repository", o->args[0]);
-        rs_jobj_str(&doc, "undo", o->undo);
-        rs_jobj_u64(&doc, "files", k.files);
-        rs_jobj_u64(&doc, "bytes", k.bytes);
-        rs_jobj_u64(&doc, "already", k.already);
-        rs_jobj_u64(&doc, "pruned", k.left);
-        rs_jobj_u64(&doc, "failed", k.failed);
-        rs_jobj_bool(&doc, "stopped", k.stopped);
+        undo_json(&doc, o, &k);
         rs_buf_init(&text);
         rs_json_write(&text, &doc, 2, 0);
         rs_buf_addstr(&text, "\n");
@@ -3223,16 +3291,26 @@ static int rekey_undo(const struct rs_options *o)
 
         rs_buf_init(&size);
         human_size(&size, k.bytes);
-        (void)fprintf(stderr, "restate: put back %zu files (%s) as they were before their "
-                      "rekey; %zu were already, %zu were pruned since\n", k.files, size.data,
-                      k.already, k.left);
+        if (o->drop_undo)
+        {
+            (void)fprintf(stderr, "restate: let go of what %zu rekeyed files (%s kept) had "
+                          "before their rekey, and %zu pruned since; %s\n", k.files, size.data,
+                          k.left, k.removed ? "the undo journal is removed"
+                                            : "the undo journal's directory is kept, as "
+                                              "something is left in it");
+        } else
+        {
+            (void)fprintf(stderr, "restate: put back %zu files (%s) as they were before their "
+                          "rekey; %zu were already, %zu were pruned since\n", k.files, size.data,
+                          k.already, k.left);
+        }
         rs_buf_free(&size);
     }
     status = !ok                         ? RESTATE_EXIT_TROUBLE
              : k.stopped || k.failed > 0 ? RESTATE_EXIT_INCOMPLETE
                                          : RESTATE_EXIT_OK;
-    log_outcome(o, status, began, "repository=%s undo=%s files=%zu failed=%zu", o->args[0],
-                o->undo, k.files, k.failed);
+    log_outcome(o, status, began, "repository=%s undo=%s %s=%zu failed=%zu", o->args[0], dir,
+                o->drop_undo ? "dropped" : "files", k.files, k.failed);
     rs_repo_rekeyed_free(&k);
     rs_buf_free(&err);
     return status;
@@ -3249,7 +3327,7 @@ int rs_cmd_rekey(const struct rs_options *o)
     bool                   busy;
     bool                   ok;
 
-    if (o->undo)
+    if (o->undo || o->drop_undo)
     {
         return rekey_undo(o);
     }
@@ -4403,6 +4481,17 @@ int rs_cmd_features(const struct rs_options *o)
          * keys, and rekeyed files read back (seal.h's RS_SEAL_OPENPGP). */
         rs_jobj_bool(e, "rekey", true);
         rs_jobj_str(e, "library", rs_crypto_library());
+    }
+    /* How a snapshot or image can be signed: with an OpenPGP key, through
+     * gpg and gpgv; and, from 5.2, with restate's own post-quantum signing
+     * keys (restate keygen --signing), which need nothing but restate. */
+    {
+        struct rs_jval *s = rs_jobj_add(&doc, "signatures");
+
+        rs_jval_set_object(s);
+        rs_jobj_bool(s, "openpgp",
+                     rs_program_path(RS_PROG_GPG) != NULL && rs_program_path(RS_PROG_GPGV) != NULL);
+        rs_jobj_str(s, "post_quantum", RS_SIGN_ALG);
     }
     list = rs_jobj_add(&doc, "commands");
     rs_jval_set_array(list);
@@ -7100,6 +7189,17 @@ static bool trust_for(const struct rs_options *o, bool knows, bool installer, ch
         rs_buf_init(&err);
         for (i = 0; i < o->ntrusted; i++)
         {
+            if (rs_sign_file_kind(o->trusted[i]) != RS_SIGN_NOT_OURS)
+            {
+                rs_error("--trusted-key %s: the installer's restore takes OpenPGP keys only, "
+                         "which it is given as one keyring; sign what it restores with an "
+                         "OpenPGP key, or give the installer no --trusted-key and check the "
+                         "snapshot with restate verify first",
+                         o->trusted[i]);
+                rs_buf_free(&err);
+                rs_buf_free(&keys);
+                return false;
+            }
             if (!rs_pgp_key_bytes(o->trusted[i], &keys, &err))
             {
                 rs_error("--trusted-key %s", err.data);

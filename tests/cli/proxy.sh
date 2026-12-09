@@ -85,6 +85,7 @@ contains "$OUT" '"grant_keys": [' "--features names the grant keys"
 contains "$OUT" '"once"' "--features has once"
 contains "$OUT" '"snapshot"' "--features has snapshot"
 contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
+contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
     ok
@@ -824,6 +825,19 @@ EOF
       expect 0 "the repository is whole again, with the old key" -- \
         env GNUPGHOME="$WORK/gnupg" "$RESTATE" check edst
       rm -rf edst.before
+      # The journal let go of, once the rekey is done: refused before then.
+      expect 2 "rekey --drop-undo while files are still wrapped to OpenPGP" -- \
+        "$RESTATE" rekey --drop-undo "$WORK/staging/en01/rekey-undo" edst
+      contains "$ERR" "still have keys wrapped to OpenPGP" "is refused, saying why"
+      expect 0 "rekey through the proxy, again" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey -q --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      expect 0 "rekey --drop-undo once it is done" -- \
+        "$RESTATE" rekey --drop-undo "$WORK/staging/en01/rekey-undo" --json edst
+      contains "$OUT" "\"files\": $NFILES," "lets go of what every file had"
+      contains "$OUT" '"removed": true' "says the journal is removed"
+      if [ ! -e staging/en01/rekey-undo ]; then ok; else fail "and the journal is gone"; fi
+      expect 0 "the repository is whole, with the post-quantum key alone" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqk.sec edst
       GNUPGHOME="$WORK/gnupg" gpgconf --kill gpg-agent 2> /dev/null || true
       GNUPGHOME="$WORK/gnupg-empty" gpgconf --kill gpg-agent 2> /dev/null || true
     else
@@ -1281,6 +1295,36 @@ EOF
   exec 3>&-
   ask /v1/
   is 200 "and then there is room again"
+  stop
+
+  # The key exchange: post-quantum preferred, a classical client named in
+  # the log; post-quantum required, a classical client refused.
+  expect 2 "--post-quantum-tls with a mode it does not have" -- \
+    "$BIN" --serve --post-quantum-tls always
+  contains "$ERR" "is not prefer or require" "says what the modes are"
+  start
+  ask --curves X25519 /v1/
+  if [ "$CODE" = 200 ]; then
+    ok
+    contains "$(cat server.log)" "tls-classical peer=127.0.0.1" "a classical client is named"
+    stop
+    start --post-quantum-tls require
+    ask --curves X25519 /v1/
+    if [ "$CODE" != 200 ]; then ok; else fail "a classical client, post-quantum required"; fi
+    contains "$(cat server.log)" "tls-refused" "is refused"
+    ask --tlsv1.2 --tls-max 1.2 /v1/
+    if [ "$CODE" != 200 ]; then ok; else fail "TLS 1.2, post-quantum required"; fi
+    ask --curves X25519MLKEM768 /v1/
+    if [ "$CODE" = 200 ]; then
+      ok
+      if ! grep -q tls-classical server.log; then ok; else fail "a post-quantum one is not named"; fi
+    else
+      printf '  - a post-quantum client not tried: this curl cannot (%s)\n' \
+        "$(curl -V | head -n 1 | sed 's/.*\(OpenSSL[^ ]*\|LibreSSL[^ ]*\|GnuTLS[^ ]*\).*/\1/')"
+    fi
+  else
+    printf '  - post-quantum TLS not tried: this curl cannot choose its key exchange\n'
+  fi
   stop
 else
   printf '  - --serve not run: it needs curl and openssl(1)\n'

@@ -374,7 +374,9 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
     HANDLE                       opened[3];
     SIZE_T                       size = 0;
     LPPROC_THREAD_ATTRIBUTE_LIST list = NULL;
-    HANDLE                       unique[3]; /* the list points at it: kept to the end */
+    HANDLE                       unique[3 + RS_WIN_CHILD_FDS]; /* the list points at it */
+    intptr_t                     extra[RS_WIN_CHILD_FDS];
+    size_t                       nextra;
     wchar_t                     *wcmd;
     wchar_t                     *wexe;
     wchar_t                     *wenv;
@@ -412,13 +414,20 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
     {
         h[i] = std_handle(actions, (int)i, &opened[i]);
     }
+    /* And the descriptors rs_win_child_fd named, by their own handles,
+     * whose numbers the program was told: inheritable until it starts. */
+    nextra = rs_win_take_child_fds(extra, RS_WIN_CHILD_FDS);
+    for (i = 0; i < nextra; i++)
+    {
+        (void)SetHandleInformation((HANDLE)extra[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
     memset(&si, 0, sizeof(si));
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = h[0];
     si.StartupInfo.hStdOutput = h[1];
     si.StartupInfo.hStdError = h[2];
-    /* Only those three inherited, whatever else is inheritable. */
+    /* Only those inherited, whatever else is inheritable. */
     (void)InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     list = rs_xmalloc(size);
     if (InitializeProcThreadAttributeList(list, 1, 0, &size))
@@ -438,6 +447,10 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
             {
                 unique[nunique++] = h[i];
             }
+        }
+        for (i = 0; i < nextra; i++)
+        {
+            unique[nunique++] = (HANDLE)extra[i];
         }
         if (nunique > 0 &&
             UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unique,
@@ -464,6 +477,10 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
     if (!ok)
     {
         e = errno_now();
+    }
+    for (i = 0; i < nextra; i++)
+    {
+        (void)SetHandleInformation((HANDLE)extra[i], HANDLE_FLAG_INHERIT, 0);
     }
     if (si.lpAttributeList)
     {

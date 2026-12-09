@@ -339,6 +339,39 @@ const char *rs_tls_version(const struct rs_tls *t)
     return SSL_get_version(t->ssl);
 }
 
+const char *rs_tls_group(const struct rs_tls *t)
+{
+    const char *g = SSL_get0_group_name(t->ssl);
+
+    return g ? g : "";
+}
+
+bool rs_tls_post_quantum(const struct rs_tls *t)
+{
+    return strstr(rs_tls_group(t), "MLKEM") != NULL;
+}
+
+bool rs_tls_set_groups(struct rs_tls_config *cfg, const char *groups, struct rs_buf *err)
+{
+    if (SSL_CTX_set1_groups_list(cfg->ctx, groups) != 1)
+    {
+        why(err, groups);
+        return false;
+    }
+    return true;
+}
+
+bool rs_tls_require_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err)
+{
+    /* TLS 1.2 has no post-quantum key exchange at all. */
+    if (SSL_CTX_set_min_proto_version(cfg->ctx, TLS1_3_VERSION) != 1)
+    {
+        why(err, "TLS: post-quantum key exchange");
+        return false;
+    }
+    return rs_tls_set_groups(cfg, RS_TLS_POST_QUANTUM_GROUPS, err);
+}
+
 void rs_tls_close(struct rs_tls *t)
 {
     if (!t)

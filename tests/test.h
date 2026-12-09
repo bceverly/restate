@@ -93,6 +93,7 @@ void test_util(void);
 void test_sha256(void);
 void test_crypto(void);
 void test_seal(void);
+void test_sign(void);
 void test_md5(void);
 void test_blake2b(void);
 void test_sha1(void);

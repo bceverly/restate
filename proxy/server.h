@@ -41,6 +41,7 @@
 #ifndef RESTATE_SERVER_H
 #define RESTATE_SERVER_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -65,6 +66,7 @@ struct rs_proxy_options {
     const char        *staging;         /* NULL: RS_PROXY_STAGING */
     uint64_t           max_staging;     /* bytes; 0: RS_PROXY_MAX_STAGING */
     const char        *quota_hook;      /* the program asked before what stores more; NULL: none */
+    bool               post_quantum_tls; /* --post-quantum-tls require */
 };
 
 /* Runs the server until it is told to stop: the exit status. */

@@ -2136,6 +2136,52 @@ static void test_rekey(const char *top)
         rs_buf_reset(&err);
         CHECK(r && !rs_repo_rekey_undo(r, "/nonexistent/undo", &k, &err));
         rs_repo_rekeyed_free(&k);
+
+        TEST_CASE("repo: rekey --drop-undo, refused until the rekey is done");
+        for (i = 0; r && i < 2; i++)
+        {
+            char         *from = rs_xasprintf("%s/%s", repo, files[i]);
+            unsigned char hdr[32768];
+            FILE         *f = fopen(from, "rb");
+            size_t        got = f ? fread(hdr, 1, hlen, f) : 0;
+
+            if (f)
+            {
+                (void)fclose(f);
+            }
+            CHECK(got == hlen);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 201);
+            free(from);
+        }
+        rs_buf_reset(&err);
+        CHECK(r && !rs_repo_rekey_drop_undo(r, undo, &k, &err));
+        CHECK_CONTAINS(err.data ? err.data : "", "still have keys wrapped to OpenPGP");
+        rs_repo_rekeyed_free(&k);
+        cmd = rs_xasprintf("%s/%s", undo, files[0]);
+        CHECK(access(cmd, F_OK) == 0);
+        free(cmd);
+
+        TEST_CASE("repo: rekey --drop-undo removes the journal once every file is rekeyed");
+        /* The rest rekeyed as the local rekey did them, and a file kept of
+         * one pruned since. */
+        cmd = rs_xasprintf("cp -R '%s/packs' '%s/snapshots' '%s/' && cp '%s'/chunk-key* '%s/' "
+                           "&& cp '%s/%s' '%s/packs/gone.tar.gz'",
+                           repo, repo, proxied, repo, proxied, undo, files[1], undo);
+        CHECK(system(cmd) == 0);
+        free(cmd);
+        rs_buf_reset(&err);
+        CHECK(r && rs_repo_rekey_drop_undo(r, undo, &k, &err));
+        CHECK_STR(err.data ? err.data : "", "");
+        CHECK_INT((int)k.files, 2);
+        CHECK_INT((int)k.left, 1);
+        CHECK_INT((int)k.failed, 0);
+        CHECK(k.bytes > 0);
+        CHECK(k.removed);
+        CHECK(access(undo, F_OK) != 0);
+        rs_repo_rekeyed_free(&k);
+        rs_buf_reset(&err);
+        CHECK(r && !rs_repo_rekey_drop_undo(r, undo, &k, &err));
+        rs_repo_rekeyed_free(&k);
         if (r)
         {
             rs_repo_close(r);

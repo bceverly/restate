@@ -84,7 +84,9 @@ enum {
     OPT_REPOSITORY_TOKEN_FILE,
     OPT_REPOSITORY_CA_FILE,
     OPT_REPOSITORY_PIN_SHA256,
-    OPT_UNDO
+    OPT_UNDO,
+    OPT_DROP_UNDO,
+    OPT_SIGNING
 };
 
 enum rs_command {
@@ -185,6 +187,8 @@ struct rs_options {
     const char     *progress_file;  /* --progress-file FILE */
     const char     *tmpdir;         /* --tmpdir DIR */
     const char     *undo;           /* --undo DIR: rekey */
+    const char     *drop_undo;      /* --drop-undo DIR: rekey */
+    bool            signing;        /* --signing: keygen */
     /* A repository behind restate-proxy: --repository-token-file and the
      * rest, or a job's keys of those names. */
     const char     *repository_token_file;

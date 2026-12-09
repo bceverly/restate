@@ -19,7 +19,9 @@
 #include "pgp.h"
 #include "progress.h"
 #include "repo.h"
+#include "run.h"
 #include "sha256.h"
+#include "sign.h"
 
 static bool write_all(int fd, const void *data, size_t n)
 {
@@ -618,7 +620,7 @@ static bool sign_range(int fd, uint64_t offset, uint64_t len, const char *keyfil
         return false;
     }
     data = rs_xasprintf("%s/index", dir);
-    ok = copy_out(fd, offset, len, data, err) && rs_pgp_sign(keyfile, data, sig, signer, err);
+    ok = copy_out(fd, offset, len, data, err) && rs_sign_with(keyfile, data, sig, signer, err);
     free(data);
     rs_pgp_home_remove(dir);
     return ok;
@@ -1699,6 +1701,24 @@ bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
         rs_buf_free(&index_part);
         return false;
     }
+    /* restate's own post-quantum signature, checked here; an OpenPGP one
+     * by gpgv. */
+    if (rs_sign_detect(sig.data, sig.len))
+    {
+        ok = rs_sign_check(trusted, n, index_part.data, index_part.len, sig.data, sig.len,
+                           signer, why);
+        rs_buf_free(&index_part);
+        rs_buf_free(&sig);
+        return ok;
+    }
+    if (!rs_program_path(RS_PROG_GPGV))
+    {
+        rs_buf_addstr(why, "gpgv, which checks signatures, is not installed (or not owned by "
+                           "root)");
+        rs_buf_free(&index_part);
+        rs_buf_free(&sig);
+        return false;
+    }
     home = rs_pgp_home(why);
     if (!home)
     {
@@ -1729,6 +1749,10 @@ bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
         }
         for (i = 0; ok && i < n; i++)
         {
+            if (rs_sign_file_kind(trusted[i]) != RS_SIGN_NOT_OURS)
+            {
+                continue;
+            }
             rings[nrings] = rs_xasprintf("%s/trusted%zu.gpg", home, i);
             ok = rs_pgp_keyring(trusted[i], rings[nrings], why);
             nrings++;

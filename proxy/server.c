@@ -931,6 +931,13 @@ static int serve_child(struct rs_tls_config *tls, int fd, int ipc, const char *p
         return 1;
     }
     rs_buf_free(&err);
+    /* A client whose key exchange is classical, named: the one to upgrade
+     * before --post-quantum-tls require, which would refuse it. */
+    if (!rs_tls_post_quantum(t))
+    {
+        say("tls-classical peer=%s version=%s group=%s", peer, rs_tls_version(t),
+            rs_tls_group(t)[0] ? rs_tls_group(t) : "none");
+    }
     k->fd = ipc;
     sessions.ctx = k;
     sessions.open = ask_open;
@@ -1606,6 +1613,11 @@ int rs_proxy_run(const struct rs_proxy_options *o)
         return RESTATE_EXIT_TROUBLE;
     }
     tls = rs_tls_server_config(o->cert, o->key, &err);
+    if (tls && o->post_quantum_tls && !rs_tls_require_post_quantum(tls, &err))
+    {
+        rs_tls_config_free(tls);
+        tls = NULL;
+    }
     if (!tls)
     {
         say("%s", err.data ? err.data : "TLS");

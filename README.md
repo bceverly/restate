@@ -294,7 +294,9 @@ Commands:
   keygen NAME             make a post-quantum key pair (ML-KEM-1024 with X448)
                           for an encrypted repository: NAME.pub to encrypt to
                           (--encrypt-to), NAME.sec, made 0600, to decrypt with
-                          (--decrypt-with); neither may be there already
+                          (--decrypt-with); neither may be there already. With
+                          --signing, a signing key pair (ML-DSA-87 with Ed448)
+                          instead
   snapshots REPO          list the snapshots in a repository, oldest first;
                           REPO::NAME names one wherever an image can be named,
                           and REPO alone its newest
@@ -416,7 +418,9 @@ Options:
       --sign-with=KEYFILE
                           capture, sign, export: sign the image or snapshot
                           with the OpenPGP secret key in KEYFILE (gpg
-                          --export-secret-keys)
+                          --export-secret-keys), or the post-quantum signing
+                          key in KEYFILE (restate keygen --signing's NAME.sec),
+                          which needs no gpg
       --decrypt-with=KEYFILE
                           decrypt with the OpenPGP secret key in KEYFILE (gpg
                           --export-secret-keys), imported into a GnuPG home
@@ -428,8 +432,10 @@ Options:
       --trusted-key=KEYFILE
                           restore, verify, diff, status, list, export: accept
                           an image or snapshot only if it is signed by the
-                          OpenPGP public key in KEYFILE (gpg --export);
-                          autoinstall: have the restore check that; repeatable
+                          OpenPGP public key in KEYFILE (gpg --export), or by
+                          the post-quantum signing key in KEYFILE (restate
+                          keygen --signing's NAME.pub); autoinstall: have the
+                          restore check that (OpenPGP keys only); repeatable
       --allow-unverified  restore: restore an image that is unsigned, or not
                           signed by a --trusted-key, warning of it; by default
                           it is refused
@@ -668,6 +674,13 @@ Options:
       --undo=DIR          rekey, on the storage host: put back what rekeys
                           through restate-proxy replaced, which it keeps in DIR
                           (STAGING/CLIENT/rekey-undo); needs no key
+      --drop-undo=DIR     rekey, on the storage host: remove the undo journal
+                          DIR once the rekey is done, which it refuses while
+                          any file still has a key wrapped to OpenPGP; needs no
+                          key
+      --signing           keygen: make a post-quantum signing key pair
+                          (ML-DSA-87 with Ed448) instead: NAME.sec to sign with
+                          (--sign-with), NAME.pub to trust (--trusted-key)
       --passphrase-fd=N   read the passphrase of the secret key --sign-with or
                           --decrypt-with gives, or that decrypts, from file
                           descriptor N rather than asking for it (see
@@ -1900,8 +1913,10 @@ sealed to any key the grant does not name. It keeps each file's old key
 packets in `STAGING/CLIENT/rekey-undo` before it puts the header in their
 place. On the storage host, `restate rekey --undo DIR REPO` puts every kept
 file back, byte for byte as it was. Once the rekeyed repository has been read
-back with the new key, remove that directory: it still holds the session keys
-wrapped to the old ones.
+back with the new key, remove that directory with `restate rekey --drop-undo
+DIR REPO` (or a `rekey` job's `drop_undo`): it still holds the session keys
+wrapped to the old ones. It refuses while any file is still wrapped to
+OpenPGP.
 
 A key given with `--decrypt-with` is imported into a GnuPG home of restate's
 own, and libgcrypt 1.12.0 (Ubuntu 26.04's) cannot use an imported cv25519
@@ -2425,6 +2440,27 @@ $ restate snapshots --trusted-key backup-signing.pub /srv/restate/web01
 20261011T030000Z  web01  455634 files, 156.2 GiB; 156.2 GiB new; signed by Backups <backup@example.com> (76FC5D5D87ADCE70D3AF872FAECD3F3F70FF0A48)
 20261012T030000Z  web01  455640 files, 156.3 GiB; 412.0 MiB new; not signed
 ```
+
+**Post-quantum signatures.** An OpenPGP signature is RSA or elliptic-curve
+cryptography, which a large enough quantum computer could forge. `restate
+keygen --signing NAME` makes a signing key of restate's own instead, which
+needs no gpg:
+
+```console
+$ restate keygen --signing backup-signing
+restate: made the post-quantum signing key B8C60F5D3A9728C1 (ML-DSA-87+Ed448): ...
+$ sudo restate capture -o /srv/restate/web01 --sign-with backup-signing.sec
+$ restate restore --trusted-key backup-signing.pub --root /mnt /srv/restate/web01
+```
+
+Each signature is two over the same message, an ML-DSA-87 one and an Ed448
+one, and it is good only if both are: it holds while either does. It goes
+where an OpenPGP signature would (`index.sig`, `restate/index.sig`), so
+restate-proxy, `copy` and `export` carry it unchanged. `--trusted-key` takes
+`NAME.pub` beside OpenPGP keys, and `restate snapshots` names the key by its
+id and checks it as it checks an OpenPGP one. A restate before 5.2 cannot
+read the signature and refuses the snapshot as unverified, as it should.
+`autoinstall`'s installer takes OpenPGP keys only.
 
 ## Classes and rules
 

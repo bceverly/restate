@@ -480,6 +480,7 @@ struct fdinfo {
     char *path;
     bool  cloexec;
     bool  nonblock;
+    bool  child;    /* given to the next program started: rs_win_child_fd */
 };
 static struct fdinfo fds[MAX_FDS];
 static SRWLOCK       fds_lock = SRWLOCK_INIT;
@@ -509,6 +510,7 @@ static void forget(int fd)
     fds[fd].path = NULL;
     fds[fd].cloexec = false;
     fds[fd].nonblock = false;
+    fds[fd].child = false;
     ReleaseSRWLockExclusive(&fds_lock);
 }
 
@@ -1566,14 +1568,24 @@ int rs_win_mkdirat(int dirfd, const char *path, unsigned int mode)
     return r;
 }
 
+/* How often, and how long apart, a rename another program stands in the way
+ * of is tried: a virus scanner or the search indexer, which opens what was
+ * just written -- a directory with a file in it open cannot be renamed --
+ * and lets go of it a moment later. */
+#define RENAME_TRIES 40
+#define RENAME_NAP_MS 50
+
 int rs_win_rename(const char *from, const char *to)
 {
     wchar_t *a = native(from);
     wchar_t *b = native(to);
     BOOL     ok = FALSE;
+    int      tries;
 
-    if (a && b)
+    for (tries = 0; a && b && !ok; tries++)
     {
+        DWORD e;
+
         ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
         if (!ok && GetLastError() == ERROR_ACCESS_DENIED)
         {
@@ -1591,6 +1603,18 @@ int rs_win_rename(const char *from, const char *to)
                 ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
             }
         }
+        if (ok)
+        {
+            break;
+        }
+        e = GetLastError();
+        if ((e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION) ||
+            tries + 1 >= RENAME_TRIES || GetFileAttributesW(a) == INVALID_FILE_ATTRIBUTES)
+        {
+            SetLastError(e);
+            break;
+        }
+        Sleep(RENAME_NAP_MS);
     }
     free(a);
     free(b);
@@ -2781,6 +2805,42 @@ int rs_win_pipe(int p[2])
     remember(p[0], NULL, 0);
     remember(p[1], NULL, 0);
     return 0;
+}
+
+char *rs_win_child_fd(int fd)
+{
+    intptr_t h = _get_osfhandle(fd);
+
+    if (fd >= 0 && fd < MAX_FDS && h != -1 && h != -2)
+    {
+        AcquireSRWLockExclusive(&fds_lock);
+        fds[fd].child = true;
+        ReleaseSRWLockExclusive(&fds_lock);
+    }
+    return rs_xasprintf("%lld", (long long)h);
+}
+
+size_t rs_win_take_child_fds(intptr_t *out, size_t max)
+{
+    size_t n = 0;
+    int    fd;
+
+    AcquireSRWLockExclusive(&fds_lock);
+    for (fd = 3; fd < MAX_FDS; fd++)
+    {
+        if (fds[fd].child)
+        {
+            intptr_t h = _get_osfhandle(fd);
+
+            fds[fd].child = false;
+            if (n < max && h != -1 && h != -2)
+            {
+                out[n++] = h;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&fds_lock);
+    return n;
 }
 
 int rs_win_isatty(int fd)

@@ -635,6 +635,17 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
             }
             o->undo = optarg;
             break;
+        case OPT_DROP_UNDO:
+            if (optarg[0] != '/')
+            {
+                rs_buf_addf(err, "--drop-undo: \"%s\" is not an absolute path", optarg);
+                return false;
+            }
+            o->drop_undo = optarg;
+            break;
+        case OPT_SIGNING:
+            o->signing = true;
+            break;
         case OPT_TMPDIR:
             if (optarg[0] != '/')
             {

@@ -454,6 +454,7 @@ struct rs_repo_rekeyed {
     int64_t  oldest;     /* a dry run's: the oldest and newest written, or 0 */
     int64_t  newest;
     bool     stopped;    /* by a signal: a rerun goes on from there */
+    bool     removed;    /* --drop-undo's: the journal's directory, emptied */
 };
 
 /*
@@ -482,6 +483,19 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
  */
 bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
                         struct rs_buf *err);
+
+/*
+ * The undo journal `undo` that rekeys through restate-proxy kept let go of
+ * (restate rekey --drop-undo, on the storage host), once the rekey is done:
+ * refused, with why, while any file of the repository still has its key
+ * wrapped to OpenPGP. What was kept of each file now rekeyed, or pruned
+ * since, is removed; of one that is not rekeyed now it is kept, and counted
+ * failed. Counted into `out`: `files` and their `bytes` kept, `left` (pruned),
+ * `failed`; `removed` if the journal's directory itself was removed,
+ * nothing being left in it. Opened RS_REPO_PRUNE.
+ */
+bool rs_repo_rekey_drop_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
+                             struct rs_buf *err);
 
 /*
  * Rekeys the repository -- or, `dry_run`, counts what it would, by age as of

@@ -76,7 +76,7 @@ sign an image or snapshot already written, with \-\-sign\-with: so a capture run
 make an empty repository at DIR: captures into it (\-o DIR) are kept as snapshots, each file's content stored once, and only what changed is read
 .TP
 \fBkeygen\fR \fINAME\fR
-make a post\-quantum key pair (ML\-KEM\-1024 with X448) for an encrypted repository: NAME.pub to encrypt to (\-\-encrypt\-to), NAME.sec, made 0600, to decrypt with (\-\-decrypt\-with); neither may be there already
+make a post\-quantum key pair (ML\-KEM\-1024 with X448) for an encrypted repository: NAME.pub to encrypt to (\-\-encrypt\-to), NAME.sec, made 0600, to decrypt with (\-\-decrypt\-with); neither may be there already. With \-\-signing, a signing key pair (ML\-DSA\-87 with Ed448) instead
 .TP
 \fBsnapshots\fR \fIREPO\fR
 list the snapshots in a repository, oldest first; REPO::NAME names one wherever an image can be named, and REPO alone its newest
@@ -170,13 +170,13 @@ capture: keep the content of baseline files too, not only their digests
 capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time. Into a repository, KEYFILE may instead be a post\-quantum key (restate keygen's NAME.pub), which needs no gpg; the keys given are all of one kind. rekey: the post\-quantum keys to seal to
 .TP
 \-\-sign\-with=KEYFILE
-capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys)
+capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), or the post\-quantum signing key in KEYFILE (restate keygen \-\-signing's NAME.sec), which needs no gpg
 .TP
 \-\-decrypt\-with=KEYFILE
 decrypt with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), imported into a GnuPG home made for the run and removed after, rather than with this user's own, or with the post\-quantum secret key in KEYFILE (restate keygen's NAME.sec); repeatable, for snapshots encrypted to different keys (see ENCRYPTION)
 .TP
 \-\-trusted\-key=KEYFILE
-restore, verify, diff, status, list, export: accept an image or snapshot only if it is signed by the OpenPGP public key in KEYFILE (gpg \-\-export); autoinstall: have the restore check that; repeatable
+restore, verify, diff, status, list, export: accept an image or snapshot only if it is signed by the OpenPGP public key in KEYFILE (gpg \-\-export), or by the post\-quantum signing key in KEYFILE (restate keygen \-\-signing's NAME.pub); autoinstall: have the restore check that (OpenPGP keys only); repeatable
 .TP
 \-\-allow\-unverified
 restore: restore an image that is unsigned, or not signed by a \-\-trusted\-key, warning of it; by default it is refused
@@ -363,6 +363,12 @@ capture, export: stage the image being written in DIR rather than beside it, so 
 .TP
 \fB\-\-undo\fR=\fIDIR\fR
 rekey, on the storage host: put back what rekeys through restate\-proxy replaced, which it keeps in DIR (STAGING/CLIENT/rekey\-undo); needs no key
+.TP
+\-\-drop\-undo=DIR
+rekey, on the storage host: remove the undo journal DIR once the rekey is done, which it refuses while any file still has a key wrapped to OpenPGP; needs no key
+.TP
+\fB\-\-signing\fR
+keygen: make a post\-quantum signing key pair (ML\-DSA\-87 with Ed448) instead: NAME.sec to sign with (\-\-sign\-with), NAME.pub to trust (\-\-trusted\-key)
 .TP
 \-\-passphrase\-fd=N
 read the passphrase of the secret key \-\-sign\-with or \-\-decrypt\-with gives, or that decrypts, from file descriptor N rather than asking for it (see ENCRYPTION)
@@ -2309,6 +2315,29 @@ cryptography is the OpenSSL restate is built with
 names it). The keys given are all of one kind: a file sealed to an RSA key as
 well would be no safer than RSA. Images are still encrypted to OpenPGP keys.
 .PP
+.B Post-quantum signatures.
+An OpenPGP signature could be forged by the same quantum computer.
+.B restate keygen \-\-signing
+.I NAME
+makes a signing key of restate's own:
+.IR NAME .sec
+(mode 0600) to sign with, given to
+.BR \-\-sign\-with ,
+and
+.IR NAME .pub
+to give
+.BR \-\-trusted\-key .
+Each signature is an ML-DSA-87 one and an Ed448 one over the same message,
+good only if both are, so it holds while either does. It is kept where an
+OpenPGP signature is,
+.I index.sig
+and
+.IR restate/index.sig ,
+and needs no gpg or gpgv to make or check. A restate before 5.2 refuses a
+snapshot signed so as unverified.
+.BR autoinstall 's
+installer takes OpenPGP keys only.
+.PP
 An encrypted repository moves to post-quantum keys as it moves to any new
 key: give the new public key alone from then on. Before the first file sealed
 that way goes in, its
@@ -2376,6 +2405,11 @@ puts back what the proxy kept in
 .RI ( STAGING / CLIENT /rekey\-undo):
 each file has its old key packets again, byte for byte as it was. Undoing
 needs no key.
+.B \-\-drop\-undo
+.I DIR
+removes it once the rekey is done and the repository has been read back
+with the new key: it holds the session keys wrapped to the old ones. It
+refuses while any file still has a key wrapped to OpenPGP, and needs no key.
 .PP
 A key given with
 .B \-\-decrypt\-with

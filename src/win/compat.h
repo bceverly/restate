@@ -250,6 +250,15 @@ int     rs_win_flock(int fd, int op);
 int     rs_win_fchflags(int fd, unsigned long flags);
 #define fchflags(fd, f) rs_win_fchflags(fd, f)
 int     rs_win_pipe(int p[2]);
+/* The descriptor `fd` given to the next program started (posix_spawn) as
+ * well as its standard three, and what to name it to that program by: on
+ * Windows a program such as gpg takes a handle's number where POSIX's takes
+ * a descriptor's (--status-fd N). Freed by the caller. */
+char   *rs_win_child_fd(int fd);
+#define RS_WIN_CHILD_FDS 8    /* the most given one program */
+/* The handles rs_win_child_fd named since the last program was started,
+ * into `out` (up to `max`), each then forgotten: for posix_spawn. */
+size_t  rs_win_take_child_fds(intptr_t *out, size_t max);
 int     rs_win_isatty(int fd);
 FILE   *rs_win_tmpfile(void);
 

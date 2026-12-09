@@ -51,6 +51,19 @@ struct rs_tls_config *rs_tls_client_config(const char *ca_file, struct rs_buf *e
 void rs_tls_config_free(struct rs_tls_config *cfg);
 
 /*
+ * A server's configuration made to agree on its keys only by a post-quantum
+ * key exchange: TLS 1.3 alone, with ML-KEM in each group it offers
+ * (RS_TLS_POST_QUANTUM_GROUPS). A client that cannot is refused in the
+ * handshake. Without it the library's own preference holds: hybrid ML-KEM
+ * first, a classical group for a client without it. False, why in `err`.
+ */
+#define RS_TLS_POST_QUANTUM_GROUPS "X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768"
+bool rs_tls_require_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err);
+/* The key exchange groups `cfg` offers or takes, OpenSSL's list ("X25519"),
+ * in place of the library's own: false, why in `err`, if it knows none. */
+bool rs_tls_set_groups(struct rs_tls_config *cfg, const char *groups, struct rs_buf *err);
+
+/*
  * The handshake on the connected socket `fd`, as its server or as a client
  * of the server named `name`. NULL, and why in `err`, if it fails.
  */
@@ -69,6 +82,10 @@ bool rs_tls_write(struct rs_tls *t, const void *buf, size_t len);
  * protocol. */
 const char *rs_tls_version(const struct rs_tls *t);
 const char *rs_tls_alpn(const struct rs_tls *t);
+/* The key exchange agreed, "X25519MLKEM768" say, or "" if it says none; and
+ * whether it is a post-quantum one. */
+const char *rs_tls_group(const struct rs_tls *t);
+bool        rs_tls_post_quantum(const struct rs_tls *t);
 
 /* Says so to the peer and frees `t`; the socket is the caller's to close. */
 void rs_tls_close(struct rs_tls *t);

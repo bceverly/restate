@@ -28,6 +28,7 @@ struct fake {
     const char *repo;
     bool        busy;       /* sessions are refused, 423 */
     bool        silent;     /* nothing is answered, as with no proxy there */
+    bool        handshake;  /* the TLS handshake refused, curl's 35 */
     int         unreached;  /* the next runs that cannot connect, curl's 7 */
     int         drop_first; /* the next runs whose first request cannot */
     bool        cut;        /* ...and is cut off in its body instead, curl's 55 */
@@ -146,6 +147,7 @@ static void fake_set(struct fake *f, bool busy, bool silent)
 {
     f->busy = busy;
     f->silent = silent;
+    f->handshake = false;
 }
 
 /* What the fake answers a pack's commit from now on: 0 for as it should. */
@@ -402,6 +404,13 @@ static int fake_curl(const char *conf, void *ctx)
     {
         free(text);
         return 7;
+    }
+    if (f->handshake)
+    {
+        rs_remote_transport_said("curl: (35) TLS connect error: error:0A000410:SSL "
+                                 "routines::ssl/tls alert handshake failure");
+        free(text);
+        return 35;
     }
     for (line = text; line && *line; line = next)
     {
@@ -1024,6 +1033,20 @@ static void remote_sessions(void)
     /* Asked again for a minute first, and then given up on. */
     CHECK_INT(f.runs, 7);
     CHECK_INT(paused, 60);
+    rs_remote_free(rm);
+
+    /* A handshake refused -- a proxy that requires a post-quantum key
+     * exchange, which this curl cannot make -- said to be. */
+    rs_buf_reset(&err);
+    fake_set(&f, false, false);
+    f.handshake = true;
+    f.runs = 0;
+    paused = 0;
+    rm = rs_remote_new(URL);
+    CHECK(!rs_remote_begin(rm, RS_REMOTE_LOOK, &busy, &err));
+    CHECK_CONTAINS(err.data, "the TLS handshake failed");
+    CHECK_CONTAINS(err.data, "post-quantum key exchange");
+    CHECK_INT(f.runs, 1);
     rs_remote_free(rm);
 
     /* A proxy unreachable for a moment -- a lapsed ARP entry on a busy

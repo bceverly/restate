@@ -41,6 +41,7 @@
 #include "remote.h"
 #include "seal.h"
 #include "sha256.h"
+#include "sign.h"
 #include "store.h"
 #include "tar.h"
 
@@ -4212,11 +4213,11 @@ bool rs_repo_writer_finish(struct rs_repo_writer *w, const struct rs_index *ix,
                 struct rs_buf sig;
                 char         *sigpath = rs_xasprintf("%s/index.sig", tmp);
 
-                /* gpg signs the file as it is stored, where it is. */
+                /* Signed as it is stored, where it is. */
                 char *where = rs_store_path(w->r->st, path);
 
                 rs_buf_init(&sig);
-                ok = rs_pgp_sign(sign_with, where, &sig, &out->signer, err) &&
+                ok = rs_sign_with(sign_with, where, &sig, &out->signer, err) &&
                      rs_store_write_new(w->r->st, sigpath, sig.data, sig.len, err);
                 rs_buf_free(&sig);
                 free(sigpath);
@@ -7899,39 +7900,41 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
     rs_buf_free(&why);
 }
 
-bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
-                        struct rs_buf *err)
-{
-    struct rs_store     *u;
-    struct rs_store_stat us;
-    char               **top;
-    size_t               ntop = 0;
-    size_t               i;
+static void drop_one(const struct rs_repo *r, const struct rs_store *u, const char *name,
+                     struct rs_repo_rekeyed *out);
 
-    memset(out, 0, sizeof(*out));
-    if (rs_store_remote(r->st))
+/* Each file kept in `u` -- named as the repository's files are: the
+ * chunking keys at its top, packs/NAME.EXT, snapshots/NAME/FILE -- put back,
+ * or with `drop` let go of, and each directory there emptied of them
+ * removed. */
+/* One file kept by a rekey through restate-proxy put back, or let go of. */
+static void undo_file(struct rs_repo *r, const struct rs_store *u, const char *name, bool drop,
+                      struct rs_repo_rekeyed *out)
+{
+    if (drop)
     {
-        rs_buf_addf(err, "%s: a rekey is undone on the storage host, not through restate-proxy",
-                    r->dir);
-        return false;
-    }
-    u = rs_store_local(undo);
-    if (rs_store_stat(u, "", &us) != 0 || us.kind != RS_STORE_DIR)
+        drop_one(r, u, name, out);
+    } else
     {
-        rs_buf_addf(err, "%s: %s", undo, errno ? strerror(errno) : "not a directory");
-        rs_store_free(u);
-        return false;
+        undo_one(r, u, name, out);
     }
+}
+
+static void undo_walk(struct rs_repo *r, const struct rs_store *u, bool drop,
+                      struct rs_repo_rekeyed *out)
+{
+    char **top;
+    size_t ntop = 0;
+    size_t i;
+
     rekey_tidy(r->st, "packs");
     rekey_tidy(r->st, "");
-    /* What a rekey keeps is named as the repository's files are: the
-     * chunking keys at its top, packs/NAME.EXT, snapshots/NAME/FILE. */
     top = rs_store_list(u, "", rs_store_keep_all, NULL, &ntop);
     for (i = 0; i < ntop && !stopping(r); i++)
     {
         if (strcmp(top[i], "chunk-key") == 0 || strncmp(top[i], "chunk-key.", 10) == 0)
         {
-            undo_one(r, u, top[i], out);
+            undo_file(r, u, top[i], drop, out);
         } else if (strcmp(top[i], "packs") == 0 || strcmp(top[i], "snapshots") == 0)
         {
             size_t m = 0;
@@ -7944,7 +7947,7 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
 
                 if (strcmp(top[i], "packs") == 0)
                 {
-                    undo_one(r, u, path, out);
+                    undo_file(r, u, path, drop, out);
                 } else
                 {
                     size_t k;
@@ -7956,7 +7959,7 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
                     {
                         char *file = rs_xasprintf("%s/%s", path, files[k]);
 
-                        undo_one(r, u, file, out);
+                        undo_file(r, u, file, drop, out);
                         free(file);
                     }
                     rs_repo_free_names(files, nf);
@@ -7970,8 +7973,130 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
     }
     rs_repo_free_names(top, ntop);
     out->stopped = stopping(r);
+}
+
+/* The directory `undo` as a store, for rs_repo_rekey_undo and _drop_undo:
+ * NULL, with why, for a repository behind restate-proxy -- `what` is done on
+ * the storage host -- or if `undo` is not a directory. */
+static struct rs_store *undo_store(const struct rs_repo *r, const char *undo, const char *what,
+                                   struct rs_buf *err)
+{
+    struct rs_store     *u;
+    struct rs_store_stat us;
+
+    if (rs_store_remote(r->st))
+    {
+        rs_buf_addf(err, "%s: %s on the storage host, not through restate-proxy", r->dir, what);
+        return NULL;
+    }
+    u = rs_store_local(undo);
+    if (rs_store_stat(u, "", &us) != 0 || us.kind != RS_STORE_DIR)
+    {
+        rs_buf_addf(err, "%s: %s", undo, errno ? strerror(errno) : "not a directory");
+        rs_store_free(u);
+        return NULL;
+    }
+    return u;
+}
+
+bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
+                        struct rs_buf *err)
+{
+    struct rs_store *u;
+
+    memset(out, 0, sizeof(*out));
+    u = undo_store(r, undo, "a rekey is undone", err);
+    if (!u)
+    {
+        return false;
+    }
+    undo_walk(r, u, false, out);
     rs_store_free(u);
     return true;
+}
+
+/* One file kept by a rekey through restate-proxy, `name`, let go of: the
+ * repository's file is a rekeyed one, or pruned since. */
+static void drop_one(const struct rs_repo *r, const struct rs_store *u, const char *name,
+                     struct rs_repo_rekeyed *out)
+{
+    struct rs_store_stat kept;
+    unsigned char        head[16];
+    ssize_t              got = -1;
+    bool                 there = rs_store_stat(r->st, name, &kept) == 0;
+
+    if (there)
+    {
+        got = rs_store_peek(r->st, name, head, sizeof(head));
+    }
+    if (there && (got <= 0 || !rs_seal_detect(head, (size_t)got)))
+    {
+        /* Not rekeyed now: what was kept is what would put it back. */
+        out->failed++;
+        if (out->nfailures < RS_REKEY_FAILURES_SHOWN)
+        {
+            out->failures[out->nfailures++] =
+                rs_xasprintf("%s: it is not a rekeyed file now; what was kept of it stays", name);
+        }
+        return;
+    }
+    if (rs_store_stat(u, name, &kept) == 0)
+    {
+        out->bytes += kept.size;
+    }
+    if (rs_store_remove(u, name, false) != 0)
+    {
+        out->failed++;
+        if (out->nfailures < RS_REKEY_FAILURES_SHOWN)
+        {
+            out->failures[out->nfailures++] = rs_xasprintf("%s: %s", name, strerror(errno));
+        }
+        return;
+    }
+    if (there)
+    {
+        out->files++;
+    } else
+    {
+        out->left++;
+    }
+}
+
+bool rs_repo_rekey_drop_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
+                             struct rs_buf *err)
+{
+    struct rs_repo_rekeyed rest;
+    struct rs_store       *u;
+    bool                   ok;
+
+    memset(out, 0, sizeof(*out));
+    u = undo_store(r, undo, "a rekey's undo journal is removed", err);
+    if (!u)
+    {
+        return false;
+    }
+    /* Never while a file is still wrapped to an OpenPGP key: a rekey not
+     * finished, or undone in part, is one the journal may yet be needed
+     * for. */
+    ok = rs_repo_rekey(r, NULL, 0, true, 0, &rest, err);
+    if (ok && rest.files > 0)
+    {
+        rs_buf_addf(err, "%s: %zu of its files still have keys wrapped to OpenPGP; the undo "
+                    "journal is kept until the rekey is finished", r->dir, rest.files);
+        ok = false;
+    }
+    rs_repo_rekeyed_free(&rest);
+    if (ok)
+    {
+        undo_walk(r, u, true, out);
+        /* The journal itself, once nothing is left in it. */
+        if (!out->stopped && out->failed == 0)
+        {
+            out->removed = rmdir(undo) == 0;
+        }
+    }
+    rs_store_free(u);
+    return ok;
 }
 
 void rs_repo_rekeyed_free(struct rs_repo_rekeyed *k)

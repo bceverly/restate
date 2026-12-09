@@ -334,23 +334,23 @@ key is wrapped to an RSA key: what a future quantum computer breaks, and a
 repository kept for years off-site is exactly what is harvested now to be
 decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
 
-1. **The library** (built): the pinned OpenSSL 3.5 LTS, statically, on
+1. **The library** (released in 5.0.0.2): the pinned OpenSSL 3.5 LTS, statically, on
    every platform (third_party/openssl.pin, scripts/openssl.sh), which
    restate-proxy's TLS moves to as well; `restate --version` runs an
    ML-KEM-1024 + X448 self-test, which every package's check reads. Kept
    current by .github/workflows/third-party.yml: a pull request for each
    new 3.5.x, and a release of it on its own by severity.
-2. **The format, `restate keygen` and new repositories** (built, for 5.1):
-   each file's key
-   wrapped with hybrid ML-KEM-1024 + X448 (OpenSSL's X448MLKEM1024), the
+2. **The format, `restate keygen` and new repositories** (released in
+   5.1.0.0): each file's key wrapped with hybrid ML-KEM-1024 + X448 (OpenSSL's X448MLKEM1024), the
    data in AES-256-GCM segments, no gpg; `--encrypt-to` and `--decrypt-with`
    tell the new keys from OpenPGP ones by content; a new marker line, so an
    older restate refuses the repository rather than misread it -- added by
    restate-proxy too, as it takes the first sealed file in. `du` says each
    key's kind and how the files are wrapped (`openpgp`, `mixed`,
    `post-quantum`), and `features --json` says `encryption.post_quantum`.
-3. **`restate rekey`** (built for 5.1: on a repository's own storage, and
-   through restate-proxy with a `rekey` grant): each old file's RSA-wrapped session key
+3. **`restate rekey`** (released in 5.1.0.0, and 5.1.0.3 for gpg 2.3's
+   AEAD packets, EL9's: on a repository's own storage, and through
+   restate-proxy with a `rekey` grant): each old file's RSA-wrapped session key
    unwrapped and wrapped again, the OpenPGP data packet kept as it is and read
    with gpg given the key through a pipe (`--override-session-key-fd`);
    resumable, `--dry-run` saying what is left and how old it is, in 30-day
@@ -361,11 +361,24 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    never on the storage, and kilobytes, not the repository, over the network.
    The grant names the keys a header may be sealed to, and the proxy keeps
    what it replaces for `restate rekey --undo` on the storage host.
-4. **SysManage's half:** the key format, a capability it can read, and a
-   count of files by wrapping per repository.
+4. **SysManage's half** (restate's side done; the formats handed over): the
+   key format, a capability it can read, and a count of files by wrapping
+   per repository. SysManage asks the storage admin before it removes a
+   proxy's rekey undo journal, once the repository checks clean with the
+   new key, and removes it when told to.
 
-ML-DSA signatures beside the OpenPGP ones, and restate-proxy's TLS requiring
-X25519MLKEM768, come after.
+5. **Post-quantum signatures** (built, for 5.2): `restate keygen --signing`
+   makes an ML-DSA-87 + Ed448 signing key; `--sign-with` and
+   `--trusted-key` take it beside OpenPGP keys, and its signature goes where
+   an OpenPGP one does (`index.sig`), so the proxy, `copy` and `export` carry
+   it unchanged. `restate features --json` says `signatures.post_quantum`.
+   Left: `autoinstall`'s installer still takes OpenPGP keys only.
+6. **Post-quantum TLS to the proxy** (built, for 5.2): restate-proxy prefers
+   X25519MLKEM768 and logs `tls-classical` for each client that made a
+   classical key exchange; `--post-quantum-tls require` refuses those (TLS
+   1.3 with ML-KEM only). restate says, when a handshake fails, that the
+   proxy may require it. A client's curl needs OpenSSL 3.5 or later for it;
+   Windows' Schannel curl is not yet known to.
 
 ## Done — 0.1
 

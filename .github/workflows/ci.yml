@@ -263,7 +263,10 @@ jobs:
               $(scripts/openssl.sh --cflags) \
               -DRESTATE_VERSION="\"$(cat VERSION)-$ARCH\"" -o "cross-$ARCH/restate" src/*.c \
               $(scripts/openssl.sh --libs)
-            make clean'
+            # make clean keeps the OpenSSL build, which is for this
+            # processor: the runner, in the same checkout, builds its own.
+            make clean
+            rm -rf .openssl'
 
       - name: What one writes, the other reads
         run: |
@@ -567,7 +570,7 @@ jobs:
       - name: Unit tests
         shell: pwsh
         env:
-          RS_TESTS: accounts,arch,baseline,blake2b,bsd,bsdsheet,chflags,clones,cmd,crypto,deflate,diff,fda,glob,index,json,md5,meta,opts,pgp,pkgdb,progress,rebuild,request,rules,sha1,sha256,snapshots,sources,util,xattr
+          RS_TESTS: accounts,arch,baseline,blake2b,bsd,bsdsheet,chflags,clones,cmd,crypto,deflate,diff,fda,glob,index,json,md5,meta,opts,pgp,pkgdb,progress,rebuild,request,rules,sha1,sha256,sign,snapshots,sources,util,xattr
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\rs-unit" | Out-Null
           $env:TMPDIR = "$env:RUNNER_TEMP\rs-unit"
