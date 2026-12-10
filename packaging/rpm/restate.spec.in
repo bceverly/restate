@@ -170,6 +170,10 @@ exit 0
 %files
 %license LICENSE
 %license %{_datadir}/doc/restate/LICENSE.OpenSSL
+# openSUSE keeps documents in doc/packages, so nothing else owns this one.
+%if 0%{?suse_version}
+%dir %{_datadir}/doc/restate
+%endif
 %doc README.md
 %{_sbindir}/restate
 %{_mandir}/man8/restate.8*
@@ -185,6 +189,10 @@ exit 0
 %files proxy
 %license LICENSE
 %license %{_datadir}/doc/restate-proxy/LICENSE.OpenSSL
+# openSUSE keeps documents in doc/packages, so nothing else owns this one.
+%if 0%{?suse_version}
+%dir %{_datadir}/doc/restate-proxy
+%endif
 %{_sbindir}/restate-proxy
 %{_mandir}/man8/restate-proxy.8*
 %dir %{_sysconfdir}/restate

@@ -353,12 +353,17 @@ bool rs_tls_post_quantum(const struct rs_tls *t)
 
 bool rs_tls_set_groups(struct rs_tls_config *cfg, const char *groups, struct rs_buf *err)
 {
-    if (SSL_CTX_set1_groups_list(cfg->ctx, groups) != 1)
+    /* A copy: OpenSSL's macro casts its argument to char *, which
+     * -Wcast-qual refuses for a const one. */
+    char *list = rs_xstrdup(groups);
+    bool  ok = SSL_CTX_set1_groups_list(cfg->ctx, list) == 1;
+
+    free(list);
+    if (!ok)
     {
         why(err, groups);
-        return false;
     }
-    return true;
+    return ok;
 }
 
 bool rs_tls_require_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err)

@@ -740,17 +740,25 @@ bool rs_pgp_session_key(const unsigned char *head, size_t len, unsigned char *ou
     if (ok && !key)
     {
         char *id = status.data ? status_word(status.data, "[GNUPG:] NO_SECKEY ") : NULL;
+        char *to = !id && status.data ? status_word(status.data, "[GNUPG:] ENC_TO ") : NULL;
 
         if (id)
         {
             rs_buf_addf(err, "encrypted to %s, and its secret key is not in %s, or its "
                         "passphrase was not given", id, rs_pgp_key_place());
+        } else if (to)
+        {
+            /* gpg 2.2 says no NO_SECKEY when --quiet, only whom it is to. */
+            rs_buf_addf(err, "encrypted to %s, and gpg did not give its session key: its "
+                        "secret key is not in %s, its passphrase was not given, or the "
+                        "message is damaged", to, rs_pgp_key_place());
         } else
         {
             rs_buf_addstr(err, "gpg did not give its session key: not a message to a key "
                           "held here, or one that is damaged");
         }
         free(id);
+        free(to);
         ok = false;
     }
     if (key)
