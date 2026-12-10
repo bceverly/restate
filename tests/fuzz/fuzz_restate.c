@@ -119,6 +119,19 @@
 #include "token.h"
 #include "util.h"
 
+/* An invariant failed: which one, then abort(), which both engines take as a
+ * crash. The line is said first because the compiler folds every abort()
+ * into one call, so a stack trace cannot tell the checks apart. */
+#define FUZZ_FAIL() fuzz_fail(__LINE__)
+
+static void fuzz_fail(int line) RESTATE_NORETURN;
+
+static void fuzz_fail(int line)
+{
+    (void)fprintf(stderr, "fuzz_restate.c:%d: an invariant failed\n", line);
+    abort();
+}
+
 /* Patterns and paths longer than this say nothing a shorter one does not, and
  * the matcher is O(pattern x path), so cap them to keep the run fast. */
 #define GLOB_MAX 2048
@@ -172,16 +185,16 @@ static void fuzz_pkgdb(const char *text, size_t len)
         if (n == 0 || f > &db.files[i] || &db.files[i] >= f + n ||
             !rs_path_is_clean(db.files[i].path))
         {
-            abort();
+            FUZZ_FAIL();
         }
         (void)rs_pkgdb_package(&db, f, &blen);
         if (blen == 0 || blen > strlen(db.names[f->pkg]))
         {
-            abort();
+            FUZZ_FAIL();
         }
         if (rs_pkgdigest_size(db.files[i].digest_kind) > sizeof(db.files[i].digest))
         {
-            abort();
+            FUZZ_FAIL();
         }
         (void)rs_pkgdb_scoped(&db, db.files[i].path);
         other = rs_xasprintf("/usr%s", db.files[i].path);
@@ -221,7 +234,7 @@ static void fuzz_live(const char *text, size_t len)
     }
     if (rs_live_parse_status(parts[0], &uid, &ppid) && ppid < 0)
     {
-        abort();
+        FUZZ_FAIL();
     }
     (void)rs_live_parse_fdflags(parts[1], &flags);
     {
@@ -234,7 +247,7 @@ static void fuzz_live(const char *text, size_t len)
             (kind[0] == '\0' || kind[0] == '.' || strchr(kind, '/') || strchr(kind, '\n') ||
              name[0] == '\0' || strchr(name, '\n')))
         {
-            abort();
+            FUZZ_FAIL();
         }
         free(kind);
         free(name);
@@ -250,7 +263,7 @@ static void fuzz_live(const char *text, size_t len)
         {
             if (m[k].path[0] != '/' || !rs_mount_remote_type(m[k].type))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         rs_mounts_free(m, n);
@@ -258,7 +271,7 @@ static void fuzz_live(const char *text, size_t len)
     db = rs_live_mongo_dbpath(parts[2]);
     if (db && (db[0] == '\0' || strchr(db, '\n')))
     {
-        abort();
+        FUZZ_FAIL();
     }
     free(db);
     if (p > end)
@@ -273,7 +286,7 @@ static void fuzz_live(const char *text, size_t len)
     /* One argument per NUL, and one more if the last is not terminated. */
     if (argc != nuls + (end > p && end[-1] != '\0' ? 1 : 0))
     {
-        abort();
+        FUZZ_FAIL();
     }
     for (i = 0; i < argc; i++)
     {
@@ -303,7 +316,7 @@ static void fuzz_openpgp(const char *text, size_t len)
     /* No more than there is room for, each 16 upper-case hex digits, once. */
     if (n > 4)
     {
-        abort();
+        FUZZ_FAIL();
     }
     /* A signature's issuer: a key ID, a v4 or a v6 fingerprint, in hex, or
      * nothing at all. */
@@ -315,20 +328,20 @@ static void fuzz_openpgp(const char *text, size_t len)
         if (named != (il > 0) || (il != 0 && il != 16 && il != 40 && il != 64) ||
             strspn(iss, "0123456789ABCDEF") != il)
         {
-            abort();
+            FUZZ_FAIL();
         }
     }
     for (i = 0; i < n; i++)
     {
         if (strlen(ids[i]) != 16 || strspn(ids[i], "0123456789ABCDEF") != 16)
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (k = 0; k < i; k++)
         {
             if (strcmp(ids[i], ids[k]) == 0)
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     }
@@ -336,7 +349,7 @@ static void fuzz_openpgp(const char *text, size_t len)
     rs_buf_init(&out);
     if (rs_pgp_dearmor(text, len, &out) && out.len > len)
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_buf_free(&out);
     rs_buf_init(&why);
@@ -346,16 +359,16 @@ static void fuzz_openpgp(const char *text, size_t len)
         if (strlen(signer.fpr) != 40 || strspn(signer.fpr, "0123456789ABCDEFabcdef") != 40 ||
             why.len != 0 || strlen(signer.who) >= sizeof(signer.who))
         {
-            abort();
+            FUZZ_FAIL();
         }
     } else if (why.len == 0)
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_buf_free(&why);
     if (rs_sources_valid_until(s, &when) && when < 0)
     {
-        abort();
+        FUZZ_FAIL();
     }
     free(s);
 }
@@ -370,7 +383,7 @@ static void apt_entry(void *ctx, const struct rs_baseline_entry *e)
     (void)ctx;
     if (!e->name || !e->version || !e->arch || !e->filename || !all_hex(e->sha256, 64))
     {
-        abort();
+        FUZZ_FAIL();
     }
 }
 
@@ -390,7 +403,7 @@ static void fuzz_clones(const char *text, size_t len)
         {
             if (!rs_identity_name_ok(c.items[i].name) || (!c.items[i].mac && !c.items[i].serial))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     }
@@ -400,7 +413,7 @@ static void fuzz_clones(const char *text, size_t len)
     (void)rs_identity_hosts(text, len, "web1", "web1", &out);
     if (out.len != len || (len > 0 && memcmp(out.data, text, len) != 0))
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_buf_reset(&out);
     (void)rs_identity_hosts(text, len, "a", "longer-name", &out);
@@ -424,39 +437,39 @@ static void fuzz_jobs(const char *text, size_t len)
         if (o->command == CMD_NONE ||
             (o->command == CMD_CAPTURE && (!o->output || o->output[0] != '/')))
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (i = 0; i < o->nargs; i++)
         {
             if (!o->args[i] || o->args[i][0] != '/')
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         for (i = 0; i < o->nrules_files; i++)
         {
             if (o->rules_files[i][0] != '/' || strstr(o->rules_files[i], "/../"))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         for (i = 0; i < o->nquiesce_with; i++)
         {
             if (strchr(o->quiesce_with[i], '/'))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     } else if (!err.data || !*err.data)
     {
-        abort();   /* a job refused says why */
+        FUZZ_FAIL();   /* a job refused says why */
     } else
     {
         /* Where a refused job reports: a path that is a path, if any. */
         rs_job_reporting(text, len, &job);
         if (job.opts.result && job.opts.result[0] != '/')
         {
-            abort();
+            FUZZ_FAIL();
         }
     }
     rs_job_free(&job);
@@ -494,23 +507,23 @@ static void fuzz_storage(const char *text, size_t len)
     {
         if (n == 0 || at[0].member != 1 || at[0].offset != 0)
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (i = 1; i < n; i++)
         {
             if (at[i].member <= at[i - 1].member || at[i].offset <= at[i - 1].offset)
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         free(at);
     } else if (at || n)
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (rs_repo_parse_sum(parts[0], lens[0], hex, &size) && !all_hex(hex, 64))
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (rs_repo_parse_pack_list(parts[1], lens[1], &names, &n))
     {
@@ -518,7 +531,7 @@ static void fuzz_storage(const char *text, size_t len)
         {
             if (!rs_repo_name_valid(names[i]) || (i > 0 && strcmp(names[i - 1], names[i]) >= 0))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         rs_repo_free_names(names, n);
@@ -531,7 +544,7 @@ static void fuzz_storage(const char *text, size_t len)
                 strstr(rec.entries[i].path, "..") ||
                 (i > 0 && strcmp(rec.entries[i - 1].path, rec.entries[i].path) >= 0))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         rs_repo_record_free(&rec);
@@ -570,20 +583,20 @@ static void fuzz_apt(const char *text, size_t len)
     rs_buf_init(&out);
     if (rs_sources_signed_part(parts[0], lens[0], &out) && out.len > lens[0])
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_buf_free(&out);
     if (rs_baseline_release_entry(copy[0], "main/binary-amd64/Packages.gz", sha, &size) &&
         !all_hex(sha, 64))
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_baseline_parse_packages(parts[1], lens[1], apt_entry, NULL);
     if (rs_baseline_label(copy[2], &uri, &suite, &comp))
     {
         if (uri[0] == '\0' || strchr(uri, ' ') || strchr(comp, '/'))
         {
-            abort();
+            FUZZ_FAIL();
         }
         free(uri);
         free(suite);
@@ -593,7 +606,7 @@ static void fuzz_apt(const char *text, size_t len)
     if (rs_baseline_snapshot_uri(copy[3], "20261010T000000Z", &out) &&
         !rs_starts_with(out.data, "https://snapshot."))
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_buf_free(&out);
     /* The origin's text read as apt's credentials, against sources that
@@ -613,20 +626,20 @@ static void fuzz_apt(const char *text, size_t len)
         rs_json_init(&jp, sources, sizeof(sources) - 1, &jerr);
         if (!rs_json_value(&jp, &apt))
         {
-            abort();
+            FUZZ_FAIL();
         }
         rs_buf_free(&jerr);
         rs_buf_init(&out);
         if (rs_baseline_netrc(copy[2], &apt, &out) != (out.len > 0))
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (line = out.data; line && *line; line = strchr(line, '\n') + 1)
         {
             if (!rs_starts_with(line, "machine a.example login ") &&
                 !rs_starts_with(line, "machine esm.ubuntu.com login "))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         rs_buf_free(&out);
@@ -635,7 +648,7 @@ static void fuzz_apt(const char *text, size_t len)
     deb = rs_baseline_deb_name(copy[2], copy[3], "amd64");
     if (deb && (strchr(deb, '/') || strlen(deb) < 5 || strcmp(deb + strlen(deb) - 4, ".deb") != 0))
     {
-        abort();
+        FUZZ_FAIL();
     }
     free(deb);
     for (i = 0; i < 4; i++)
@@ -670,7 +683,7 @@ static void fuzz_repo(const char *text, size_t len)
             if ((i > 0 && m[i].member <= m[i - 1].member) ||
                 (m[i].live && !rs_sha256_valid_hex(m[i].hash)))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         for (i = 0; i < x.nlists; i++)
@@ -680,19 +693,19 @@ static void fuzz_repo(const char *text, size_t len)
             if (x.lists[i].n < 2 || x.lists[i].first + x.lists[i].n > x.nchunks ||
                 !rs_sha256_valid_hex(x.lists[i].hash))
             {
-                abort();
+                FUZZ_FAIL();
             }
             for (c = 0; c < x.lists[i].n; c++)
             {
                 if (!rs_sha256_valid_hex(x.chunks[x.lists[i].first + c]))
                 {
-                    abort();
+                    FUZZ_FAIL();
                 }
             }
         }
     } else if (x.members || x.nmembers || x.lists || x.nlists || x.chunks || x.nchunks)
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_repo_idx_free(&x);
     /* A chunk ends inside what it was given, and no later than its maximum. */
@@ -700,17 +713,17 @@ static void fuzz_repo(const char *text, size_t len)
     if (cut > len || cut > RS_REPO_CHUNK_MAX || (len > 0 && cut == 0) ||
         (len <= RS_REPO_CHUNK_MIN && cut != len))
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (rs_repo_parse_marker(copy, &version, &encrypted, &newer))
     {
         if ((version != 1 && version != 2) || newer || (version == 1 && encrypted))
         {
-            abort();
+            FUZZ_FAIL();
         }
     } else if (version != 0 || encrypted)
     {
-        abort();
+        FUZZ_FAIL();
     }
     n = 0;
     for (line = copy; line; line = next)
@@ -735,7 +748,7 @@ static void fuzz_repo(const char *text, size_t len)
         /* What is not a time is never dropped. */
         if (!kept[i] && strlen(names[i]) < 9)
         {
-            abort();
+            FUZZ_FAIL();
         }
         (void)rs_repo_name_valid(names[i]);
     }
@@ -1020,7 +1033,7 @@ static void fuzz_ingest(const char *text, size_t len)
     if (!ok && entries_in(file) != 0)
     {
         /* Refused, and something of it left in the repository. */
-        abort();
+        FUZZ_FAIL();
     }
     free(file);
     rs_repo_close(r);
@@ -1033,7 +1046,7 @@ static void fuzz_ingest(const char *text, size_t len)
         r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
         if (!r || !rs_repo_check(r, NULL, &c, &err) || c.packs_bad != 0)
         {
-            abort();
+            FUZZ_FAIL();
         }
         rs_repo_checked_free(&c);
         rs_repo_close(r);
@@ -1047,7 +1060,7 @@ static void fuzz_ingest(const char *text, size_t len)
         file = rs_xasprintf("%s/snapshots", repo);
         if (!ok && entries_in(file) != 0)
         {
-            abort();
+            FUZZ_FAIL();
         }
         free(file);
         names = rs_repo_snapshots(r, &n);
@@ -1055,7 +1068,7 @@ static void fuzz_ingest(const char *text, size_t len)
         {
             /* Taken, and not a snapshot the repository lists; or not taken
              * and listed. */
-            abort();
+            FUZZ_FAIL();
         }
         rs_repo_free_names(names, n);
         rs_repo_close(r);
@@ -1108,13 +1121,13 @@ static void fuzz_grant(const char *text, size_t len)
             g.ntokens < 1 || g.ntokens > RS_GRANT_TOKENS ||
             (g.label && strlen(g.label) > RS_GRANT_LABEL_MAX))
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (i = 0; g.label && g.label[i]; i++)
         {
             if ((unsigned char)g.label[i] < 0x20)
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         if (rs_grant_admits(&g, token, tlen, 0))
@@ -1124,7 +1137,7 @@ static void fuzz_grant(const char *text, size_t len)
 
             if (!rs_token_valid(token, tlen))
             {
-                abort();
+                FUZZ_FAIL();
             }
             rs_token_digest(token, tlen, d);
             for (i = 0; i < g.ntokens; i++)
@@ -1133,22 +1146,22 @@ static void fuzz_grant(const char *text, size_t len)
             }
             if (!found)
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     } else if (err.len == 0)
     {
         /* Refused, it says why. */
-        abort();
+        FUZZ_FAIL();
     }
     if (rs_token_valid(token, tlen) &&
         (tlen != RS_TOKEN_LEN || memcmp(token, RS_TOKEN_PREFIX, 4) != 0))
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (rs_grant_parse_time(token, tlen, &when) && when < 0)
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_grant_free(&g);
     rs_buf_free(&err);
@@ -1169,28 +1182,28 @@ static void route_holds(const char *target)
         (r.endpoint == RS_EP_HELLO && r.client) || (sessioned != (r.session[0] != '\0')) ||
         (r.session[0] && strlen(r.session) != RS_SESSION_LEN))
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (r.endpoint == RS_EP_FILE || r.endpoint == RS_EP_UPLOAD)
     {
         if (!r.name || r.kind == RS_FK_NONE || rs_file_kind_of(r.name) != r.kind ||
             (r.endpoint == RS_EP_UPLOAD && rs_upload_max(r.kind) == 0))
         {
-            abort();
+            FUZZ_FAIL();
         }
     } else if (r.kind != RS_FK_NONE)
     {
-        abort();
+        FUZZ_FAIL();
     }
     if (r.name && (r.name[0] == '/' || strstr(r.name, "..") == r.name ||
                    strstr(r.name, "/..") || strstr(r.name, "//") || strstr(r.name, "/.")))
     {
-        abort();
+        FUZZ_FAIL();
     }
     if ((r.endpoint == RS_EP_LIST || r.endpoint == RS_EP_FILE || r.endpoint == RS_EP_UPLOAD ||
          r.endpoint == RS_EP_COMMIT) != (r.name != NULL))
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_route_free(&r);
 }
@@ -1215,17 +1228,17 @@ static void fuzz_request(const char *text, size_t len)
              req.range_last < req.range_first) ||
             (req.token && req.token_malformed))
         {
-            abort();
+            FUZZ_FAIL();
         }
         /* The same from the head alone, and nothing yet from less. */
         if (rs_request_parse(text, n, &again, &why) != rc)
         {
-            abort();
+            FUZZ_FAIL();
         }
         rs_request_free(&again);
         if (rs_request_parse(text, n - 1, &again, &why) != 0)
         {
-            abort();
+            FUZZ_FAIL();
         }
         rs_request_free(&again);
         route_holds(req.target);
@@ -1235,19 +1248,19 @@ static void fuzz_request(const char *text, size_t len)
 
         if (len >= RS_REQUEST_HEAD_MAX)
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (i = 0; i + 3 < len; i++)
         {
             if (memcmp(text + i, "\r\n\r\n", 4) == 0)
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     } else if ((rc != -400 && rc != -411 && rc != -417 && rc != -431 && rc != -505) || !why ||
                !*why)
     {
-        abort();
+        FUZZ_FAIL();
     }
     rs_request_free(&req);
     {
@@ -1286,18 +1299,18 @@ static void fuzz_index(const char *text, size_t len)
             rs_buf_reset(&err);
             if (!rs_index_parse(&back, copy, n, "back", &err))
             {
-                abort();   /* we wrote something we cannot read */
+                FUZZ_FAIL();   /* we wrote something we cannot read */
             }
             if (back.count != ix.count)
             {
-                abort();
+                FUZZ_FAIL();
             }
             if (sink)
             {
                 if (!rs_diff_write(&ix, &back, sink, &st) ||
                     st.added || st.deleted || st.modified)
                 {
-                    abort();   /* the round trip lost something */
+                    FUZZ_FAIL();   /* the round trip lost something */
                 }
                 (void)fclose(sink);
             }
@@ -1338,7 +1351,7 @@ static void fuzz_index(const char *text, size_t len)
                     if (c[k].name[0] == '\0' || strchr(c[k].name, '/') ||
                         (c[k].entry && strcmp(strrchr(c[k].entry->path, '/') + 1, c[k].name) != 0))
                     {
-                        abort();
+                        FUZZ_FAIL();
                     }
                 }
                 rs_index_children_free(c, nkids);
@@ -1374,7 +1387,7 @@ static void fuzz_rules(const char *text, size_t len)
 
             if (which >= (long)rs.count || (which >= 0 && rs.rules[which].cls != cls))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
     }
@@ -1419,7 +1432,7 @@ static void fuzz_follow(const char *path, const char *target)
 
     if (!rs_glob_match(lit, path))
     {
-        abort();
+        FUZZ_FAIL();
     }
     free(lit);
     rs_index_init(&ix);
@@ -1439,7 +1452,7 @@ static void fuzz_follow(const char *path, const char *target)
         {
             if (f.pattern || f.nthrough != 0)
             {
-                abort();
+                FUZZ_FAIL();
             }
             continue;
         }
@@ -1447,13 +1460,13 @@ static void fuzz_follow(const char *path, const char *target)
          * anchored. */
         if (f.pattern[0] != '/' || f.nthrough != 1 || strcmp(f.through[0], path) != 0)
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (k = 0; k < f.nthrough; k++)
         {
             if (!rs_index_find(&ix, f.through[k]))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         (void)rs_restore_matches(&ix, f.pattern);
@@ -1498,7 +1511,7 @@ static void fuzz_glob(const char *text, size_t len)
         free(copy);
         if (covered != (matched || ancestor))
         {
-            abort();
+            FUZZ_FAIL();
         }
         if (matched && rs_path_is_clean(path) && strcmp(path, "/") != 0 && reaches(pattern))
         {
@@ -1514,7 +1527,7 @@ static void fuzz_glob(const char *text, size_t len)
                 slash[top ? 1 : 0] = '\0';
                 if (!rs_glob_below(pattern, dir))
                 {
-                    abort();
+                    FUZZ_FAIL();
                 }
                 if (top)
                 {
@@ -1605,7 +1618,7 @@ static void fuzz_time(const char *text, size_t len)
         rs_time_format(&t, back);
         if (!rs_time_parse(back, &again) || !rs_time_equal(&t, &again))
         {
-            abort();
+            FUZZ_FAIL();
         }
     }
     free(s);
@@ -1624,7 +1637,7 @@ static void fuzz_base64(const char *text, size_t len)
         /* Decoding then encoding may only normalize unused padding bits. */
         if (enc.len != len)
         {
-            abort();
+            FUZZ_FAIL();
         }
     }
     rs_buf_free(&raw);
@@ -1656,7 +1669,7 @@ static void fuzz_lvm(const char *text, size_t len)
             /* Deeper than JSON allows is the one legitimate refusal. */
             if (!strstr(jerr.data ? jerr.data : "", "nested too deeply"))
             {
-                abort();
+                FUZZ_FAIL();
             }
         }
         rs_jval_free(&back);
@@ -1697,7 +1710,7 @@ static void fuzz_sums(const char *data, size_t len)
         if (strchr(name, '/') || strstr(name, "..") || strncmp(name, "ubuntu-26.04", 12) != 0 ||
             !rs_sha256_valid_hex(hash))
         {
-            abort();
+            FUZZ_FAIL();
         }
     }
     free(name);
@@ -1824,7 +1837,7 @@ static void fuzz_package_report(const char *text, size_t len)
 
         if (!report_word_ok(managers->keys[m]))
         {
-            abort();
+            FUZZ_FAIL();
         }
         for (k = 0; k < states->n; k++)
         {
@@ -1832,7 +1845,7 @@ static void fuzz_package_report(const char *text, size_t len)
 
             if (!report_word_ok(states->keys[k]) || list->type != RS_JARRAY)
             {
-                abort();
+                FUZZ_FAIL();
             }
             for (i = 0; i < list->n; i++)
             {
@@ -1842,7 +1855,7 @@ static void fuzz_package_report(const char *text, size_t len)
                 if (!report_word_ok(rs_jobject_str(&list->items[i], "name")) ||
                     (rec && !report_word_ok(rec)) || (ins && !report_word_ok(ins)))
                 {
-                    abort();
+                    FUZZ_FAIL();
                 }
             }
         }

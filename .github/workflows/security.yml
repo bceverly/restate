@@ -93,6 +93,9 @@ jobs:
             .fuzz/findings/
           retention-days: 30
           if-no-files-found: ignore
+          # Every path is under a dot directory, which upload-artifact
+          # leaves out unless told: without this, nothing is ever kept.
+          include-hidden-files: true
 
   # ==========================================================================
   # A long fuzz run, coverage-guided. Short on a push; fifteen minutes on the
@@ -127,3 +130,6 @@ jobs:
             .fuzz/*.log
           retention-days: 30
           if-no-files-found: ignore
+          # Every path is under a dot directory, which upload-artifact
+          # leaves out unless told: without this, nothing is ever kept.
+          include-hidden-files: true

@@ -834,6 +834,9 @@ jobs:
             .sanitize.failed/
           retention-days: 14
           if-no-files-found: ignore
+          # Every path is under a dot directory, which upload-artifact
+          # leaves out unless told: without this, nothing is ever kept.
+          include-hidden-files: true
 
   # ==========================================================================
   coverage:
@@ -875,6 +878,9 @@ jobs:
             .coverage/index*.html
           retention-days: 14
           if-no-files-found: ignore
+          # Every path is under a dot directory, which upload-artifact
+          # leaves out unless told: without this, nothing is ever kept.
+          include-hidden-files: true
 
   # ==========================================================================
   # The one check branch protection requires of this workflow: it passes only

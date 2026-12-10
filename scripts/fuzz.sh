@@ -37,6 +37,16 @@ ok()   { printf '  \033[92m✓\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[91m✗\033[0m %s\n' "$*"; }
 note() { printf '    \033[2m%s\033[0m\n' "$*"; }
 
+# The failing input itself, in base64, so that a CI log is enough to replay
+# it: `base64 -d > crash.bin` of the line. Up to the -max_len of a run.
+show_input() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  note "$(basename "$f"), $(wc -c < "$f" | tr -d ' ') bytes, in base64 (replay: base64 -d > crash.bin):"
+  base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/      /'
+  echo
+}
+
 printf '\n\033[1mFuzzing\033[0m \033[2m(%ss)\033[0m\n' "$FUZZ_SECONDS"
 
 mkdir -p "$WORK/corpus"
@@ -190,9 +200,12 @@ if command -v clang > /dev/null 2>&1 && [ "${FUZZ_ENGINE:-auto}" != "builtin" ];
     fi
     bad "libFuzzer found a crash"
     note "the failing input is under $WORK/findings/"
+    for f in "$WORK"/findings/crash-* "$WORK"/findings/timeout-* "$WORK"/findings/oom-*; do
+      show_input "$f"
+    done
     # The ERROR line and the frames beneath it, not the shadow-byte legend at
     # the end of the report, which is the same boilerplate every time.
-    awk '/ERROR: (Address|Leak|Memory)Sanitizer|runtime error:|deadly signal/ { p = 1 }
+    awk '/an invariant failed|ERROR: (Address|Leak|Memory)Sanitizer|runtime error:|deadly signal/ { p = 1 }
          /Shadow bytes around/ || /^SUMMARY:/ { p = 0 }
          p' "$WORK/libfuzzer.log" | head -40 | sed 's/^/      /'
     grep -m1 'SUMMARY:' "$WORK/libfuzzer.log" | sed 's/^/      /' || true
@@ -220,9 +233,20 @@ ok "built the built-in mutation target"
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:symbolize=1"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 
+# The seeds alone: what libFuzzer added to the corpus (named by their SHA-1)
+# can be tens of thousands of files, past what one command line can hold.
+SEEDS=()
+for f in "$WORK"/corpus/*; do
+  name="${f##*/}"
+  if [ "${#name}" -eq 40 ] && [ -z "${name//[0-9a-f]/}" ]; then
+    continue
+  fi
+  SEEDS+=("$f")
+done
+
 rm -f "$WORK/crash.bin"
 if "$WORK/fuzz-builtin" --seconds="$FUZZ_SECONDS" --seed="$FUZZ_SEED" \
-     --crash-file="$WORK/crash.bin" "$WORK"/corpus/*; then
+     --crash-file="$WORK/crash.bin" "${SEEDS[@]}"; then
   ok "no crashes"
   exit 0
 fi
@@ -230,6 +254,7 @@ fi
 bad "the fuzzer found a crash"
 if [ -f "$WORK/crash.bin" ]; then
   note "the failing input is $WORK/crash.bin"
+  show_input "$WORK/crash.bin"
   note "reproduce it with: $WORK/fuzz-builtin --replay=$WORK/crash.bin"
 fi
 exit 1
