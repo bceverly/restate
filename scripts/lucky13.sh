@@ -161,18 +161,22 @@ fi
 
 # ---------------------------------------------------------------------------
 section "4. remote file inclusion (CWE-98)"
-# restate loads no code and opens no connection itself. Its downloads are
-# curl's (run.c's rs_curl): `restate installer fetch`, HTTPS only, nothing it
-# fetches used until its signature has been checked against a pinned key; and
-# --fetch-sources, apt's indexes the way apt fetches them, plain http too,
-# believed only once gpgv has checked their signatures.
+# restate loads no code. The one connection it opens itself is to a
+# restate-proxy, from its HTTPS client, src/https.c: TLS only, the proxy's
+# certificate checked, so that the key exchange is OpenSSL 3.5's post-quantum
+# one on every system. Its downloads are curl's (run.c's rs_curl): `restate
+# installer fetch`, HTTPS only, nothing it fetches used until its signature
+# has been checked against a pinned key; and --fetch-sources, apt's indexes
+# the way apt fetches them, plain http too, believed only once gpgv has
+# checked their signatures.
 #
 # restate-proxy is a server, and listens: socket and getaddrinfo are allowed
-# in its listener, proxy/server.c, and nowhere else -- not in restate, not in
-# the code that serves a connection, and never connect or dlopen.
+# in its listener, proxy/server.c, and nowhere else -- not in the code that
+# serves a connection, and never connect or dlopen.
 HITS="$(grep_source '\b(dlopen|dlsym|socket|connect|getaddrinfo|curl_)[[:space:]]*\(' |
-        grep -vE '^[0-9]+:proxy/server\.c: .*\b(socket|getaddrinfo)[[:space:]]*\(' || true)"
-no_hits "no dynamic loading, and no networking but restate-proxy's listener" \
+        grep -vE '^[0-9]+:proxy/server\.c: .*\b(socket|getaddrinfo)[[:space:]]*\(' |
+        grep -vE '^[0-9]+:src/https\.c: .*\b(socket|connect|getaddrinfo)[[:space:]]*\(' || true)"
+no_hits "no dynamic loading, and no networking but restate-proxy's listener and restate's client of it" \
   "dynamic loading or networking found" "$HITS"
 if grep -q '"=https"' src/run.c && grep -q '"--proto-redir"' src/run.c \
    && grep -q '"-q"' src/run.c && ! grep -q 'plain_http = true' src/installer.c; then

@@ -890,13 +890,13 @@ static int committer(int fd, int ipc, const struct rs_grant *g, const char *stag
 
 /* What a connection's process holds of its binding. */
 struct binding {
-    int         conn_fd;        /* the connection, which the committer closes */
-    int         ipc_fd;         /* the listener's pair, likewise */
-    const char *staging;        /* the proxy's: STAGING */
-    char       *client_staging; /* STAGING/CLIENT, once bound */
-    pid_t       committer;
-    int         fd;             /* the committer's end, -1 while there is none */
-    struct rs_tls *tls;         /* the connection's TLS, for its key exchange */
+    int            conn_fd;        /* the connection, which the committer closes */
+    int            ipc_fd;         /* the listener's pair, likewise */
+    const char    *staging;        /* the proxy's: STAGING */
+    char          *client_staging; /* STAGING/CLIENT, once bound */
+    pid_t          committer;
+    int            fd;             /* the committer's end, -1 while there is none */
+    struct rs_tls *tls;            /* the connection's TLS, for its key exchange */
     const char    *peer;
 };
 

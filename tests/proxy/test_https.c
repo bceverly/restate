@@ -44,8 +44,8 @@ static bool read_head(struct reader *r, char *head, size_t size)
 {
     for (;;)
     {
-        char *end = NULL;
-        long  n;
+        char  *end = NULL;
+        long   n;
         size_t i;
 
         for (i = 0; i + 3 < r->have; i++)
@@ -384,7 +384,7 @@ static char *read_file(const char *path)
 
 /* `len` bytes as DIR/NAME. */
 static void write_n(const char *dir, const char *name, const char *data, size_t len,
-                            unsigned mode)
+                    unsigned mode)
 {
     char *path = rs_xasprintf("%s/%s", dir, name);
     int   fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)mode);
@@ -519,8 +519,10 @@ static void against(const char *dir, const char *crt, const char *key, const cha
     rs_buf_init(&r.said);
     r.dir = rs_xstrdup(dir);
     r.o.ca_file = crt;
-    r.o.connect_timeout = 10;
-    r.o.io_timeout = 10;
+    /* Generous: none of these tests is of a timeout, and a VM just started
+     * (CI's) can be slow to its first handshake. */
+    r.o.connect_timeout = 120;
+    r.o.io_timeout = 120;
     r.port = start(crt, key, "plain", &pid);
     CHECK(r.port > 0);
     if (r.port == 0)
@@ -530,6 +532,8 @@ static void against(const char *dir, const char *crt, const char *key, const cha
 
     TEST_CASE("https: a GET, its head and body each in its file");
     CHECK_INT(get(&r, "localhost", "/hello"), 0);
+    /* What the client said, if anything: the reason when it fails. */
+    CHECK_STR(r.said.data ? r.said.data : "", "");
     CHECK_INT(r.first, 0);
     text = body(&r, "o");
     CHECK_STR(text, "hello");

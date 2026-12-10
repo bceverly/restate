@@ -80,10 +80,10 @@ bool rs_tls_seen_note(struct rs_tls_seen **s, size_t *n, const char *client, int
  * not one. */
 static bool take_line(const char *line, size_t len, struct rs_tls_seen **s, size_t *n)
 {
-    char  copy[256];
-    char *word[5];
-    char *at = copy;
-    char *end = NULL;
+    char      copy[256];
+    char     *word[5];
+    char     *at = copy;
+    char     *end = NULL;
     long long when;
     size_t    k;
 

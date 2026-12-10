@@ -16,8 +16,8 @@
  * writable by no one else: a setting that can lift the requirement of a
  * post-quantum key exchange is not one anybody may write.
  */
-#ifndef RESTATE_PROXY_CONF_H
-#define RESTATE_PROXY_CONF_H
+#ifndef RESTATE_CONF_H
+#define RESTATE_CONF_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -47,4 +47,4 @@ bool rs_proxy_conf_parse(const char *text, size_t len, struct rs_proxy_conf *out
  * not safely owned, or is not good. */
 bool rs_proxy_conf_read(const char *path, struct rs_proxy_conf *out, struct rs_buf *err);
 
-#endif /* RESTATE_PROXY_CONF_H */
+#endif /* RESTATE_CONF_H */

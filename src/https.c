@@ -2,21 +2,6 @@
  * Copyright (c) 2026 Bryan C. Everly
  * SPDX-License-Identifier: BSD-2-Clause
  */
-#ifdef _WIN32
-/* Windows' headers, winsock2.h first: windows.h would bring the old
- * winsock.h. compat.h, included before everything, has a gethostname() and
- * a struct pollfd of its own, which winsock2.h declares too: its are kept
- * out of the way, as this file uses neither. */
-#undef gethostname
-#define pollfd rs_winsock_pollfd
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <wincrypt.h>
-#undef pollfd
-#endif
-
 #include "https.h"
 
 #include <errno.h>
@@ -30,7 +15,22 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+/* Windows' headers, winsock2.h first: windows.h would bring the old
+ * winsock.h. compat.h, included before everything, has a gethostname() and
+ * a struct pollfd of its own, which winsock2.h declares too: its are kept
+ * out of the way, as this file uses neither. */
+#undef gethostname
+#define pollfd rs_winsock_pollfd
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+
+#include <windows.h>
+
+#include <wincrypt.h>
+#include <ws2tcpip.h>
+#undef pollfd
+#else
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -262,19 +262,20 @@ static void fail(struct run *r, int code, const char *fmt, ...) RESTATE_PRINTF(3
 static void fail(struct run *r, int code, const char *fmt, ...)
 {
     va_list ap;
-    char    line[1024];
+    char   *line;
 
     if (r->failed)
     {
         return;
     }
     va_start(ap, fmt);
-    (void)vsnprintf(line, sizeof(line), fmt, ap);
+    line = rs_xvasprintf(fmt, ap);
     va_end(ap);
     r->failed = true;
     *r->first_code = code;
     rs_buf_reset(r->said);
     rs_buf_addf(r->said, "(%d) %s", code, line);
+    free(line);
 }
 
 /* OpenSSL's reason for what just failed, or `otherwise`. */
@@ -291,11 +292,11 @@ static const char *ssl_reason(const char *otherwise)
 /* ------------------------------------------------------------------------- */
 
 struct target {
-    char host[256];     /* without an IPv6 address's brackets */
-    char port[8];
-    char authority[272];/* as the Host header has it: [v6]:port, name:port */
-    bool ip;            /* the host is an address, not a name */
-    const char *path;   /* in the URL: "/v1/..." */
+    char        host[256];      /* without an IPv6 address's brackets */
+    char        port[8];
+    char        authority[272]; /* as the Host header has it: [v6]:port, name:port */
+    bool        ip;             /* the host is an address, not a name */
+    const char *path;           /* in the URL: "/v1/..." */
 };
 
 static bool parse_hostport(const char *s, size_t len, struct target *t, const char *dflt)
@@ -942,10 +943,10 @@ static int read_head(struct conn *c, struct rs_buf *head)
 /* What a head says: its status, its Content-Length (-1: none), and
  * whether the connection ends after it. */
 struct head {
-    int  status;
+    int       status;
     long long length;
-    bool close;
-    bool chunked;
+    bool      close;
+    bool      chunked;
 };
 
 static bool header_is(const char *line, size_t len, const char *name, const char **value)
@@ -1351,10 +1352,13 @@ static bool system_cas(SSL_CTX *ctx)
     }
     for (i = 0; i < sizeof(files) / sizeof(files[0]); i++)
     {
-        if (access(files[i], R_OK) == 0 && SSL_CTX_load_verify_locations(ctx, files[i], NULL) == 1)
+        /* Each tried, not first looked for: one that is not there fails,
+         * and what it left in OpenSSL's errors is not the handshake's. */
+        if (SSL_CTX_load_verify_locations(ctx, files[i], NULL) == 1)
         {
             return true;
         }
+        ERR_clear_error();
     }
     ERR_clear_error();
     return SSL_CTX_load_verify_locations(ctx, NULL, "/etc/ssl/certs") == 1;

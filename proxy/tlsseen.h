@@ -13,8 +13,8 @@
  * ("X25519MLKEM768", "x25519") or "none". It is the listener's alone; a line
  * that is not one is passed over as it is read.
  */
-#ifndef RESTATE_PROXY_TLSSEEN_H
-#define RESTATE_PROXY_TLSSEEN_H
+#ifndef RESTATE_TLSSEEN_H
+#define RESTATE_TLSSEEN_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -55,4 +55,4 @@ bool rs_tls_seen_note(struct rs_tls_seen **s, size_t *n, const char *client, int
 /* What --tls-clients says of them: a line each, or JSON, schema 1. */
 void rs_tls_seen_report(const struct rs_tls_seen *s, size_t n, bool json, struct rs_buf *out);
 
-#endif /* RESTATE_PROXY_TLSSEEN_H */
+#endif /* RESTATE_TLSSEEN_H */
