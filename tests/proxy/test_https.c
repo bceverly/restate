@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -293,8 +294,66 @@ static bool tunnel(int fd)
 }
 
 /*
+ * Listening on 127.0.0.1 and, where there is one, ::1, on one port:
+ * "localhost" is either, and ::1 first on some systems (NetBSD), where a port
+ * free on 127.0.0.1 can be another program's on ::1 -- which would answer
+ * the client. A port taken on ::1 is given up for another. lfd[1] is -1
+ * without IPv6. False if not even 127.0.0.1 could be had.
+ */
+static bool listen_both(int lfd[2], unsigned *port)
+{
+    int tries;
+
+    for (tries = 0; tries < 100; tries++)
+    {
+        struct sockaddr_in  sa;
+        struct sockaddr_in6 sa6;
+        socklen_t           len = sizeof(sa);
+        int                 e;
+
+        lfd[0] = socket(AF_INET, SOCK_STREAM, 0);
+        lfd[1] = -1;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (lfd[0] < 0 || bind(lfd[0], (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+            listen(lfd[0], 8) != 0 || getsockname(lfd[0], (struct sockaddr *)&sa, &len) != 0)
+        {
+            if (lfd[0] >= 0)
+            {
+                (void)close(lfd[0]);
+            }
+            return false;
+        }
+        *port = ntohs(sa.sin_port);
+        lfd[1] = socket(AF_INET6, SOCK_STREAM, 0);
+        if (lfd[1] < 0)
+        {
+            return true;
+        }
+        memset(&sa6, 0, sizeof(sa6));
+        sa6.sin6_family = AF_INET6;
+        sa6.sin6_addr = in6addr_loopback;
+        sa6.sin6_port = sa.sin_port;
+        if (bind(lfd[1], (struct sockaddr *)&sa6, sizeof(sa6)) == 0 && listen(lfd[1], 8) == 0)
+        {
+            return true;
+        }
+        e = errno;
+        (void)close(lfd[1]);
+        lfd[1] = -1;
+        if (e != EADDRINUSE)
+        {
+            return true; /* no ::1 here: 127.0.0.1 alone */
+        }
+        (void)close(lfd[0]);
+    }
+    return false;
+}
+
+/*
  * The server, as `unittests --https-serve FD CERT KEY HOW`: listening on
- * 127.0.0.1, its port written to FD, and each connection served in turn
+ * localhost (listen_both), its port written to FD, and each connection served in turn
  * until one asks /quit. HOW is "plain" or "pq", which requires a
  * post-quantum key exchange. 0 if it ended as asked.
  */
@@ -302,10 +361,9 @@ int test_https_serve(char **args)
 {
     struct rs_tls_config *cfg;
     struct rs_buf         err;
-    struct sockaddr_in    sa;
-    socklen_t             len = sizeof(sa);
     int                   report = atoi(args[0]);
-    int                   lfd = socket(AF_INET, SOCK_STREAM, 0);
+    int                   lfd[2] = {-1, -1};
+    unsigned              lport = 0;
     unsigned              conn = 0;
     bool                  go_on = true;
     char                  port[16];
@@ -318,24 +376,30 @@ int test_https_serve(char **args)
         rs_tls_config_free(cfg);
         cfg = NULL;
     }
-    memset(&sa, 0, sizeof(sa));
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (!cfg || lfd < 0 || bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
-        listen(lfd, 8) != 0 || getsockname(lfd, (struct sockaddr *)&sa, &len) != 0)
+    if (!cfg || !listen_both(lfd, &lport))
     {
         rs_buf_free(&err);
         rs_tls_config_free(cfg);
         return 1;
     }
-    (void)snprintf(port, sizeof(port), "%u\n", (unsigned)ntohs(sa.sin_port));
+    (void)snprintf(port, sizeof(port), "%u\n", lport);
     (void)!write(report, port, strlen(port));
     (void)close(report);
     while (go_on)
     {
-        int            fd = accept(lfd, NULL, NULL);
+        struct pollfd  p[2];
+        nfds_t         np = lfd[1] >= 0 ? 2 : 1;
+        int            fd = -1;
         struct rs_tls *t;
 
+        p[0].fd = lfd[0];
+        p[1].fd = lfd[1];
+        p[0].events = p[1].events = POLLIN;
+        p[0].revents = p[1].revents = 0;
+        if (poll(p, np, -1) > 0)
+        {
+            fd = accept((p[0].revents & POLLIN) ? lfd[0] : lfd[1], NULL, NULL);
+        }
         if (fd < 0)
         {
             continue;
@@ -350,7 +414,11 @@ int test_https_serve(char **args)
         }
         (void)close(fd);
     }
-    (void)close(lfd);
+    (void)close(lfd[0]);
+    if (lfd[1] >= 0)
+    {
+        (void)close(lfd[1]);
+    }
     rs_buf_free(&err);
     rs_tls_config_free(cfg);
     return 0;
