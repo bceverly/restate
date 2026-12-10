@@ -498,7 +498,9 @@ enum rs_file_kind rs_file_kind_of(const char *name)
         enum rs_file_kind k;
     } snap_files[] = { { "index.json.gz", RS_FK_INDEX }, { "index.sig", RS_FK_INDEX_SIG },
                        { "kit", RS_FK_KIT }, { "info", RS_FK_INFO },
-                       { "packs", RS_FK_PACK_LIST } };
+                       { "packs", RS_FK_PACK_LIST },
+                       /* A snapshot's second, post-quantum signature (5.4). */
+                       { RS_REPO_SIG_PQ, RS_FK_INDEX_SIG } };
     size_t i;
 
     if (strcmp(name, "restate-repository") == 0)

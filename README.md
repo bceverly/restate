@@ -420,7 +420,9 @@ Options:
                           with the OpenPGP secret key in KEYFILE (gpg
                           --export-secret-keys), or the post-quantum signing
                           key in KEYFILE (restate keygen --signing's NAME.sec),
-                          which needs no gpg
+                          which needs no gpg. Given twice, one key of each
+                          kind, it signs twice: OpenPGP in index.sig,
+                          post-quantum in index.sig.pq
       --decrypt-with=KEYFILE
                           decrypt with the OpenPGP secret key in KEYFILE (gpg
                           --export-secret-keys), imported into a GnuPG home
@@ -2461,6 +2463,43 @@ restate-proxy, `copy` and `export` carry it unchanged. `--trusted-key` takes
 id and checks it as it checks an OpenPGP one. A restate before 5.2 cannot
 read the signature and refuses the snapshot as unverified, as it should.
 `autoinstall`'s installer takes OpenPGP keys only.
+
+**Signing twice.** To move to post-quantum signatures while older restates
+still check what is signed, give `--sign-with` twice, an OpenPGP key and a
+post-quantum one (5.4):
+
+```console
+$ sudo restate capture -o /srv/restate/web01 --sign-with backup-signing.key \
+    --sign-with backup-signing.sec
+restate: signed by Backups <backup@example.com> (...)
+restate: and by backup-signing (...)
+```
+
+The OpenPGP signature goes in `index.sig` as ever, the post-quantum one
+beside it in `index.sig.pq` (an image's `restate/index.sig.pq`, its last
+member), and both are over the same index. A restate before 5.4 passes the
+second file over and checks the first, so it restores and verifies what is
+signed twice against the OpenPGP key alone. From 5.4, each signature is
+judged against the `--trusted-key` keys of its kind: every one judged has to
+be good -- a bad one is not outvoted by the other -- and at least one has to
+be judged. So `--trusted-key backup-signing.pub` alone, once every machine
+that restores is on 5.4, holds what is signed twice to the post-quantum
+signature, and a snapshot with no `index.sig.pq` is then refused, unless its
+`index.sig` is itself post-quantum.
+
+`restate sign --sign-with backup-signing.sec REPO::NAME` adds the
+post-quantum signature to a snapshot or image that has only an OpenPGP one,
+which is how what was signed before is brought along; given both keys, it
+signs an unsigned one twice. `restate snapshots` says a snapshot is signed
+twice, and `--json` lists each signature in `signatures` (`file`, `kind`
+`openpgp` or `post_quantum`, `issuer`, and with `--trusted-key` `trusted`,
+`signer`, `signer_name`); where there are two, `issuer` and `signer` beside
+it describe the post-quantum one. `restate features --json` says
+`"dual": true` under `signatures`.
+
+A repository's storage host and restate-proxy have to be on 5.4 before a
+machine signs twice into it: an older one does not take, copy or prune the
+second file (`restate-proxy --features` says `"dual_signatures": true`).
 
 ## Classes and rules
 

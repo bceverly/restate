@@ -120,7 +120,7 @@ static bool snap(struct rs_repo *r, const char *tree, const char *created,
         ix.version = rs_xstrdup("x");
         ix.content = rs_xstrdup("state");
         ix.hashed = true;
-        ok = rs_repo_writer_finish(w, &ix, NULL, &done, &err);
+        ok = rs_repo_writer_finish(w, &ix, NULL, NULL, &done, &err);
         *name = ok ? done.name : NULL;
     }
     CHECK_STR(err.data ? err.data : "", "");

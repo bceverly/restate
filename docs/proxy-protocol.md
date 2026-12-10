@@ -94,6 +94,7 @@ A repository's files are named in requests exactly as they are named in it:
 | `packs/NAME.seek`                  | where its segments begin, if it has any      |
 | `snapshots/NAME/index.json.gz`     | a snapshot's index                           |
 | `snapshots/NAME/index.sig`         | its signature, if it is signed               |
+| `snapshots/NAME/index.sig.pq`      | its second, post-quantum signature (5.4)     |
 | `snapshots/NAME/kit`               | the paths in its kit                         |
 | `snapshots/NAME/info`              | its summary                                  |
 | `snapshots/NAME/packs`             | the packs it needs                           |
@@ -474,7 +475,7 @@ read (`413`):
 | `packs/NAME.sum`               | 4 KiB            |
 | `packs/NAME.seek`              | 16 MiB           |
 | `snapshots/NAME/index.json.gz` | 2 GiB - 1 byte   |
-| `snapshots/NAME/index.sig`     | 64 KiB           |
+| `snapshots/NAME/index.sig`, `index.sig.pq` | 64 KiB |
 | `snapshots/NAME/kit`, `info`   | 256 MiB          |
 | `snapshots/NAME/packs`         | 16 MiB           |
 | `chunk-key`, `chunk-key.NAME`  | 4 KiB            |
@@ -712,7 +713,9 @@ Everything that would remove, replace or rename something already in the
 repository -- prune, repack, sign on a snapshot already there, protect --
 is refused against a proxy, and run on the storage host.
 `capture --sign-with` signs the index before it is uploaded, on the client,
-where it is staged. A snapshot whose name turns out to be taken as it is
+where it is staged; given twice, the second signature, `index.sig.pq`, is sent
+with the rest, which a proxy before 5.4 refuses (`404`): `restate-proxy
+--features` says `"dual_signatures": true` where it is taken. A snapshot whose name turns out to be taken as it is
 committed (`409 name-taken`) is made again under the next name -- its index
 and summary name it -- and sent again.
 

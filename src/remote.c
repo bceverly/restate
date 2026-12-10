@@ -2303,6 +2303,15 @@ static int send_batch(struct rs_remote *rm, struct req *q, size_t n, bool taken_
 
             say_failed(rm, &q[i], what, &err);
             free(what);
+            /* A snapshot's second signature, which a proxy before 5.4 has no
+             * route for: say what to do, not only that it was not found. */
+            if (q[i].answered && q[i].ans.status == 404 && ends_with(q[i].name, "/index.sig.pq"))
+            {
+                rs_buf_addstr(&err, "; that is the snapshot's post-quantum signature, which a "
+                                    "restate-proxy before 5.4 does not take: upgrade the proxy "
+                                    "(restate-proxy --features says dual_signatures), or sign "
+                                    "with one key");
+            }
             if (q[i].answered && (q[i].ans.status == 423 || q[i].ans.status == 503))
             {
                 was_busy = true;
@@ -2378,7 +2387,7 @@ static int send_pack(struct rs_remote *rm, const char *stem)
 
 /* The files a snapshot's directory has, in the order they are sent. */
 static const char *const snapshot_files[] = { "index.json.gz", "index.sig", "kit", "info",
-                                              "packs" };
+                                              "packs", "index.sig.pq" };
 #define NSNAPSHOT_FILES (sizeof(snapshot_files) / sizeof(snapshot_files[0]))
 
 /* The stage's directory `dir`, and the files a snapshot's has in it, gone. */

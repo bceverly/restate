@@ -1846,6 +1846,49 @@ static bool signing_possible(const char *keyfile)
     return true;
 }
 
+/* The keys --sign-with gave, in the order they sign: `first` into index.sig
+ * (an image's restate/index.sig) -- the OpenPGP key, where two are given --
+ * and `second`, the post-quantum one, into index.sig.pq, or NULL. Their
+ * kinds are not checked: signing_keys_usable has. */
+static void signing_keys(const struct rs_options *o, const char **first, const char **second)
+{
+    *first = o->sign_with;
+    *second = NULL;
+    if (o->sign_with && o->sign_with_also)
+    {
+        bool pq = rs_sign_file_kind(o->sign_with) != RS_SIGN_NOT_OURS;
+
+        *first = pq ? o->sign_with_also : o->sign_with;
+        *second = pq ? o->sign_with : o->sign_with_also;
+    }
+}
+
+/* Whether every key --sign-with gave can sign, and two are one of each
+ * kind; said if not. */
+static bool signing_keys_usable(const struct rs_options *o)
+{
+    bool pq;
+
+    if (!o->sign_with)
+    {
+        return true;
+    }
+    if (!signing_possible(o->sign_with) ||
+        (o->sign_with_also && !signing_possible(o->sign_with_also)))
+    {
+        return false;
+    }
+    pq = rs_sign_file_kind(o->sign_with) != RS_SIGN_NOT_OURS;
+    if (o->sign_with_also && pq == (rs_sign_file_kind(o->sign_with_also) != RS_SIGN_NOT_OURS))
+    {
+        rs_error("--sign-with %s and %s are both %s keys: signing twice takes one OpenPGP key "
+                 "and one post-quantum key (restate keygen --signing)", o->sign_with,
+                 o->sign_with_also, pq ? "post-quantum" : "OpenPGP");
+        return false;
+    }
+    return true;
+}
+
 static void say_signer(const char *what, const struct rs_pgp_signer *s)
 {
     (void)fflush(stdout);
@@ -2018,15 +2061,42 @@ static bool remote_refused(const char *command, const char *repo, const char *wh
     return true;
 }
 
+/* Where `key` signs in rs_cmd_sign, into *second: true for the second
+ * signature's file (index.sig.pq), false for index.sig. A post-quantum key
+ * signs into index.sig only where it is the one signature -- as before 5.4
+ * -- and an OpenPGP key always does. False, with `why` set, if that place
+ * is taken. */
+static bool sign_place(const char *key, bool two, const struct rs_buf *sig,
+                       const struct rs_buf *sig_pq, bool *second, const char **why)
+{
+    bool pq = rs_sign_file_kind(key) != RS_SIGN_NOT_OURS;
+
+    *why = NULL;
+    *second = pq && (two || sig->len > 0);
+    if (!*second)
+    {
+        *why = sig->len > 0 ? "it is signed already" : NULL;
+    } else if (sig_pq->len > 0 || rs_sign_detect(sig->data, sig->len))
+    {
+        *why = "it is signed already with a post-quantum key";
+    }
+    return *why == NULL;
+}
+
 int rs_cmd_sign(const struct rs_options *o)
 {
     char                *path;
     struct rs_buf        index_part;
     struct rs_buf        sig;
+    struct rs_buf        sig_pq;
     struct rs_buf        err;
-    struct rs_pgp_signer signer;
+    struct rs_pgp_signer signer[2];
+    const char          *key[2];
+    bool                 second[2] = { false, false };
+    struct rs_jval      *list;
     char                *dir;
     char                *data = NULL;
+    size_t               k;
     bool                 ok;
 
     if (remote_refused("sign", o->args[0],
@@ -2041,19 +2111,29 @@ int rs_cmd_sign(const struct rs_options *o)
         rs_error("sign: give the secret key to sign with, --sign-with KEYFILE");
         return RESTATE_EXIT_TROUBLE;
     }
-    if (!signing_possible(o->sign_with))
+    if (!signing_keys_usable(o))
     {
         return RESTATE_EXIT_TROUBLE;
     }
+    signing_keys(o, &key[0], &key[1]);
+    memset(signer, 0, sizeof(signer));
     path = sign_ref(o->args[0]);
     rs_buf_init(&index_part);
     rs_buf_init(&sig);
+    rs_buf_init(&sig_pq);
     rs_buf_init(&err);
-    ok = rs_image_signed_bytes(path, &index_part, &sig, &err);
-    if (ok && sig.len > 0)
+    ok = rs_image_signed_bytes(path, &index_part, &sig, &err) &&
+         rs_image_signature_pq(path, &sig_pq, &err);
+    /* Every place checked before anything is signed: never half of it. */
+    for (k = 0; ok && k < 2 && key[k]; k++)
     {
-        rs_buf_addf(&err, "%s: it is signed already", path);
-        ok = false;
+        const char *why;
+
+        if (!sign_place(key[k], key[1] != NULL, &sig, &sig_pq, &second[k], &why))
+        {
+            rs_buf_addf(&err, "%s: %s", path, why);
+            ok = false;
+        }
     }
     rs_buf_reset(&sig);
     dir = ok ? rs_pgp_home(&err) : NULL;
@@ -2074,12 +2154,18 @@ int rs_cmd_sign(const struct rs_options *o)
             rs_buf_addf(&err, "%s: %s", data, strerror(errno));
         }
     }
-    ok = ok && rs_sign_with(o->sign_with, data, &sig, &signer, &err) &&
-         rs_image_add_signature(path, sig.data, sig.len, &err);
+    for (k = 0; ok && k < 2 && key[k]; k++)
+    {
+        rs_buf_reset(&sig);
+        ok = rs_sign_with(key[k], data, &sig, &signer[k], &err) &&
+             (second[k] ? rs_image_add_signature_pq(path, sig.data, sig.len, &err)
+                        : rs_image_add_signature(path, sig.data, sig.len, &err));
+    }
     free(data);
     rs_pgp_home_remove(dir);
     rs_buf_free(&index_part);
     rs_buf_free(&sig);
+    rs_buf_free(&sig_pq);
     if (!ok)
     {
         rs_error("%s", err.data);
@@ -2089,10 +2175,25 @@ int rs_cmd_sign(const struct rs_options *o)
     }
     rs_buf_free(&err);
     rs_jobj_str(rs_result(), "signed", path);
-    rs_jobj_str(rs_result(), "signer", signer.fpr);
-    if (!o->quiet)
+    /* Signed twice, "signer" is the post-quantum one, as the stronger: as
+     * snapshots --json says it. */
+    rs_jobj_str(rs_result(), "signer", key[1] ? signer[1].fpr : signer[0].fpr);
+    list = rs_jobj_add(rs_result(), "signatures");
+    rs_jval_set_array(list);
+    for (k = 0; k < 2 && key[k]; k++)
     {
-        say_signer("signed by", &signer);
+        struct rs_jval *j = rs_jarr_add(list);
+
+        rs_jval_set_object(j);
+        rs_jobj_str(j, "file", second[k] ? RS_REPO_SIG_PQ : "index.sig");
+        rs_jobj_str(j, "kind",
+                    rs_sign_file_kind(key[k]) != RS_SIGN_NOT_OURS ? "post_quantum" : "openpgp");
+        rs_jobj_str(j, "signer", signer[k].fpr);
+        rs_jobj_str(j, "signer_name", signer[k].who[0] ? signer[k].who : NULL);
+        if (!o->quiet)
+        {
+            say_signer(k == 0 ? "signed by" : "and by", &signer[k]);
+        }
     }
     free(path);
     return RESTATE_EXIT_OK;
@@ -2235,7 +2336,7 @@ static int capture_image(const struct rs_options *o, struct rs_scan_stats *st)
     }
     image.recipients = o->recipients;
     image.nrecipients = o->nrecipients;
-    image.sign_with = o->sign_with;
+    signing_keys(o, &image.sign_with, &image.sign_pq);
     memset(&sink, 0, sizeof(sink));
     sink.image = &image;
     if (!run_scan(o, o->root ? o->root : "/", true, &sink, &m, st, NULL))
@@ -2252,6 +2353,10 @@ static int capture_image(const struct rs_options *o, struct rs_scan_stats *st)
     } else if (o->sign_with && !o->quiet)
     {
         say_signer("signed by", &image.signer);
+        if (image.sign_pq)
+        {
+            say_signer("and by", &image.signer_pq);
+        }
     }
     rs_buf_free(&err);
     rs_index_free(&m);
@@ -2344,7 +2449,11 @@ static int capture_repo(const struct rs_options *o, struct rs_scan_stats *st, ch
         rs_repo_writer_abort(w);
     } else
     {
-        ok = rs_repo_writer_finish(w, &m, o->sign_with, &done, &err);
+        const char *first;
+        const char *second;
+
+        signing_keys(o, &first, &second);
+        ok = rs_repo_writer_finish(w, &m, first, second, &done, &err);
         if (!ok)
         {
             rs_error("%s", err.data);
@@ -2370,6 +2479,10 @@ static int capture_repo(const struct rs_options *o, struct rs_scan_stats *st, ch
             if (o->sign_with)
             {
                 say_signer("signed by", &done.signer);
+            }
+            if (o->sign_with_also)
+            {
+                say_signer("and by", &done.signer_pq);
             }
         }
         free(done.name);
@@ -2604,7 +2717,7 @@ int rs_cmd_capture(const struct rs_options *o)
     {
         status = RESTATE_EXIT_TROUBLE;
     }
-    if (status == RESTATE_EXIT_OK && o->sign_with && !signing_possible(o->sign_with))
+    if (status == RESTATE_EXIT_OK && !signing_keys_usable(o))
     {
         status = RESTATE_EXIT_TROUBLE;
     }
@@ -2765,19 +2878,36 @@ struct said_signer {
     bool                 checked;      /* --trusted-key was given */
     bool                 trusted;
     struct rs_pgp_signer signer;       /* when trusted */
+    struct rs_image_sigs sigs;         /* each signature: index.sig, index.sig.pq */
 };
 
+/* Who signed it: with two signatures, the post-quantum one says, as the
+ * stronger (and what "issuer" and "signer" then describe). */
 static void said_signer(const struct rs_options *o, const struct rs_repo *r, const char *name,
                         const struct rs_buf *sig, struct said_signer *s)
 {
+    struct rs_buf sig_pq;
+    struct rs_buf ignore;
+    size_t        i;
+
     memset(s, 0, sizeof(*s));
-    if (sig->len > 0)
+    rs_buf_init(&sig_pq);
+    rs_buf_init(&ignore);
+    (void)rs_repo_index_sig_pq(r, name, &sig_pq, &ignore);
+    for (i = 0; i < 2; i++)
     {
-        if (!rs_sign_issuer(sig->data, sig->len, s->issuer))
+        const struct rs_buf *one = i == 0 ? sig : &sig_pq;
+
+        s->sigs.sig[i].present = one->len > 0;
+        s->sigs.sig[i].post_quantum = rs_sign_detect(one->data, one->len);
+        if (one->len > 0 && !rs_sign_issuer(one->data, one->len, s->sigs.sig[i].issuer))
         {
-            (void)rs_pgp_sig_issuer((const unsigned char *)sig->data, sig->len, s->issuer);
+            (void)rs_pgp_sig_issuer((const unsigned char *)one->data, one->len,
+                                    s->sigs.sig[i].issuer);
         }
     }
+    (void)snprintf(s->issuer, sizeof(s->issuer), "%s",
+                   s->sigs.sig[1].present ? s->sigs.sig[1].issuer : s->sigs.sig[0].issuer);
     if (o->ntrusted > 0)
     {
         char         *ref = rs_xasprintf("%s" RS_REPO_SEP "%s", rs_repo_dir(r), name);
@@ -2786,11 +2916,14 @@ static void said_signer(const struct rs_options *o, const struct rs_repo *r, con
 
         rs_buf_init(&why);
         s->checked = true;
-        s->trusted = sig->len > 0 &&
-                     rs_image_trusted(ref, o->trusted, o->ntrusted, &s->signer, digest, &why);
+        s->trusted = (sig->len > 0 || sig_pq.len > 0) &&
+                     rs_image_trust(ref, o->trusted, o->ntrusted, &s->sigs, &s->signer, digest,
+                                    &why);
         rs_buf_free(&why);
         free(ref);
     }
+    rs_buf_free(&sig_pq);
+    rs_buf_free(&ignore);
 }
 
 static void signature_text(struct rs_buf *text, bool is_signed, const struct said_signer *s)
@@ -2810,6 +2943,10 @@ static void signature_text(struct rs_buf *text, bool is_signed, const struct sai
     {
         rs_buf_addf(text, "; signed%s%s", s->issuer[0] ? " by " : "", s->issuer);
     }
+    if (is_signed && s->sigs.sig[0].present && s->sigs.sig[1].present)
+    {
+        rs_buf_addstr(text, " (twice: OpenPGP and post-quantum)");
+    }
 }
 
 /* "issuer": the key the signature names, unchecked; with --trusted-key,
@@ -2828,6 +2965,38 @@ static void signature_json(struct rs_jval *j, const struct said_signer *s)
     {
         rs_jobj_str(j, "signer", s->signer.fpr);
         rs_jobj_str(j, "signer_name", s->signer.who[0] ? s->signer.who : NULL);
+    }
+    /* Each signature found, and what was made of it (5.4). */
+    if (s->sigs.sig[0].present || s->sigs.sig[1].present)
+    {
+        struct rs_jval *list = rs_jobj_add(j, "signatures");
+        size_t          i;
+
+        rs_jval_set_array(list);
+        for (i = 0; i < 2; i++)
+        {
+            const struct rs_image_sig *g = &s->sigs.sig[i];
+            struct rs_jval            *e;
+
+            if (!g->present)
+            {
+                continue;
+            }
+            e = rs_jarr_add(list);
+            rs_jval_set_object(e);
+            rs_jobj_str(e, "file", i == 0 ? "index.sig" : RS_REPO_SIG_PQ);
+            rs_jobj_str(e, "kind", g->post_quantum ? "post_quantum" : "openpgp");
+            rs_jobj_str(e, "issuer", g->issuer[0] ? g->issuer : NULL);
+            if (g->checked)
+            {
+                rs_jobj_bool(e, "trusted", g->good);
+            }
+            if (g->good)
+            {
+                rs_jobj_str(e, "signer", g->signer.fpr);
+                rs_jobj_str(e, "signer_name", g->signer.who[0] ? g->signer.who : NULL);
+            }
+        }
     }
 }
 
@@ -4484,7 +4653,9 @@ int rs_cmd_features(const struct rs_options *o)
     }
     /* How a snapshot or image can be signed: with an OpenPGP key, through
      * gpg and gpgv; and, from 5.2, with restate's own post-quantum signing
-     * keys (restate keygen --signing), which need nothing but restate. */
+     * keys (restate keygen --signing), which need nothing but restate; and,
+     * from 5.4, with one of each at once ("dual": --sign-with twice), the
+     * post-quantum signature in index.sig.pq beside the OpenPGP one. */
     {
         struct rs_jval *s = rs_jobj_add(&doc, "signatures");
 
@@ -4492,6 +4663,7 @@ int rs_cmd_features(const struct rs_options *o)
         rs_jobj_bool(s, "openpgp",
                      rs_program_path(RS_PROG_GPG) != NULL && rs_program_path(RS_PROG_GPGV) != NULL);
         rs_jobj_str(s, "post_quantum", RS_SIGN_ALG);
+        rs_jobj_bool(s, "dual", true);
     }
     /* How restate reaches a repository behind restate-proxy: from 5.3, with
      * its own HTTPS client, whose key exchange offers the hybrid
@@ -5327,8 +5499,7 @@ int rs_cmd_export(const struct rs_options *o)
         rs_error("export writes an image to a file: give one with -o FILE.tar");
         return RESTATE_EXIT_TROUBLE;
     }
-    if (!recipients_usable(o) || !image_keys_usable(o) ||
-        (o->sign_with && !signing_possible(o->sign_with)))
+    if (!recipients_usable(o) || !image_keys_usable(o) || !signing_keys_usable(o))
     {
         return RESTATE_EXIT_TROUBLE;
     }
@@ -5367,7 +5538,7 @@ int rs_cmd_export(const struct rs_options *o)
         {
             iw.recipients = o->recipients;
             iw.nrecipients = o->nrecipients;
-            iw.sign_with = o->sign_with;
+            signing_keys(o, &iw.sign_with, &iw.sign_pq);
             ok = rs_image_export(o->args[0], &ix, &iw, &err);
         }
         if (!ok)
@@ -5377,6 +5548,10 @@ int rs_cmd_export(const struct rs_options *o)
         } else if (o->sign_with && !o->quiet)
         {
             say_signer("signed by", &iw.signer);
+            if (iw.sign_pq)
+            {
+                say_signer("and by", &iw.signer_pq);
+            }
         }
     }
     rs_buf_free(&err);

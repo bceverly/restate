@@ -48,7 +48,8 @@ RS_OPT(OPT_ENCRYPT_TO, "encrypt-to", required_argument, "KEYFILE",
 RS_OPT(OPT_SIGN_WITH, "sign-with", required_argument, "KEYFILE",
        "capture, sign, export: sign the image or snapshot with the OpenPGP secret key in "
        "KEYFILE (gpg --export-secret-keys), or the post-quantum signing key in KEYFILE "
-       "(restate keygen --signing's NAME.sec), which needs no gpg")
+       "(restate keygen --signing's NAME.sec), which needs no gpg. Given twice, one key of "
+       "each kind, it signs twice: OpenPGP in index.sig, post-quantum in index.sig.pq")
 RS_OPT(OPT_DECRYPT_WITH, "decrypt-with", required_argument, "KEYFILE",
        "decrypt with the OpenPGP secret key in KEYFILE (gpg --export-secret-keys), imported "
        "into a GnuPG home made for the run and removed after, rather than with this user's "

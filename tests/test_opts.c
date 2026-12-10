@@ -61,6 +61,17 @@ void test_opts(void)
     CHECK_STR(o.args[1], "b");
     CHECK(o.quiet);
 
+    TEST_CASE("opts: --sign-with twice, for one key of each kind, and no more");
+    CHECK(parse_args(&o, &err, ARGS("capture", "--sign-with", "a.sec", "-o", "r")));
+    CHECK_STR(o.sign_with, "a.sec");
+    CHECK(o.sign_with_also == NULL);
+    CHECK(parse_args(&o, &err, ARGS("capture", "--sign-with", "a.sec", "--sign-with=b.sec")));
+    CHECK_STR(o.sign_with, "a.sec");
+    CHECK_STR(o.sign_with_also, "b.sec");
+    CHECK(!parse_args(&o, &err,
+                      ARGS("sign", "--sign-with", "a", "--sign-with", "b", "--sign-with", "c")));
+    CHECK_CONTAINS(err.data, "given more than twice");
+
     TEST_CASE("opts: rules files accumulate");
     CHECK(parse_args(&o, &err, ARGS("-N", "-R", "a.rules", "--rules=b.rules", "--os=freebsd",
                                     "rules")));

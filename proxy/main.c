@@ -163,7 +163,9 @@ static int features(void)
     {
         (void)printf("%s\"%s\"", i > 0 ? ", " : "", keys[i]);
     }
-    (void)printf("], \"tls_clients\": true}\n");
+    /* From 5.4, a snapshot's second, post-quantum signature (index.sig.pq) is
+     * taken with the rest of it: a restate dual-signing sends one. */
+    (void)printf("], \"tls_clients\": true, \"dual_signatures\": true}\n");
     return finish(RESTATE_EXIT_OK);
 }
 

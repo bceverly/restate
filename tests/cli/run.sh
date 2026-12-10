@@ -1429,6 +1429,100 @@ if usable gpg && usable gpgv && usable gpgconf; then
   contains "$OUT" '"trusted": true, "signer": "' "says each is signed, and by whom"
   lacks "$OUT" '"signed": false' "every one of them"
   contains "$OUT" '"signer_name": "restate test <signer@example.invalid>"' "and names the signer"
+
+  # Signed twice (5.4): an OpenPGP key and a post-quantum one at once, the
+  # OpenPGP signature in index.sig as ever, the post-quantum one beside it in
+  # index.sig.pq, which a restate before 5.4 passes over.
+  expect 0 "features says it signs twice" -- "$BIN" features --json
+  contains "$OUT" '"dual": true' "as dual"
+  expect 0 "init a repository to sign twice in" -- "$BIN" init -q dualrepo
+  expect 0 "capture --sign-with an OpenPGP key and a post-quantum key" -- \
+    "$BIN" capture -r rtree --os=linux --sign-with dskey.sec --sign-with signer.sec -o dualrepo
+  contains "$ERR" "signed by restate test <signer@example.invalid>" "says the OpenPGP signer"
+  contains "$ERR" "and by dskey" "and the post-quantum one"
+  dsnap="$(find dualrepo/snapshots -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  # shellcheck disable=SC2016
+  check "index.sig is the OpenPGP signature" \
+    eval '! head -c 19 "$dsnap/index.sig" | grep -q "restate-signature"'
+  # shellcheck disable=SC2016
+  check "index.sig.pq the post-quantum one" \
+    eval 'head -n 1 "$dsnap/index.sig.pq" | grep -x "restate-signature 1" > /dev/null'
+  mkdir -p dualout
+  expect 0 "restore --trusted-key both keys" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --trusted-key dskey.pub --root dualout dualrepo
+  contains "$ERR" "is signed by dskey" "names the post-quantum signer"
+  expect 0 "restore --trusted-key the OpenPGP key alone, as before 5.4" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --root dualout dualrepo
+  expect 0 "restore --trusted-key the post-quantum key alone, after the window" -- \
+    "$BIN" restore --dry-run --trusted-key dskey.pub --root dualout dualrepo
+  expect 4 "restore --trusted-key neither signer's" -- \
+    "$BIN" restore --dry-run --trusted-key other.pub --trusted-key dsother.pub --root dualout dualrepo
+  expect 0 "snapshots --json --trusted-key both" -- \
+    "$BIN" snapshots --json --trusted-key signer.pub --trusted-key dskey.pub dualrepo
+  contains "$OUT" '"file": "index.sig", "kind": "openpgp"' "lists the OpenPGP signature"
+  contains "$OUT" '"file": "index.sig.pq", "kind": "post_quantum"' "and the post-quantum one"
+  contains "$OUT" '"signer_name": "dskey"' "and names the post-quantum signer"
+  expect 0 "snapshots, the text" -- "$BIN" snapshots --trusted-key dskey.pub dualrepo
+  contains "$OUT" "(twice: OpenPGP and post-quantum)" "says it is signed twice"
+  expect 0 "copy it" -- "$BIN" copy -q dualrepo dualcopy
+  check "and the copy has both signatures" \
+    eval 'ls dualcopy/snapshots/*/index.sig.pq > /dev/null'
+  expect 0 "and holds with the post-quantum key alone" -- \
+    "$BIN" restore --dry-run --trusted-key dskey.pub --root dualout dualcopy
+  # A post-quantum signature that is bad is not outvoted by a good OpenPGP
+  # one -- but where only the OpenPGP key is trusted it is not judged.
+  chmod u+w "$dsnap" "$dsnap/index.sig.pq" 2> /dev/null
+  cp "$dsnap/index.sig.pq" dualsig.keep
+  sed 's/^time \([0-9]*\)$/time 1\1/' dualsig.keep > "$dsnap/index.sig.pq"
+  expect 4 "a bad post-quantum signature, both keys trusted" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --trusted-key dskey.pub --root dualout dualrepo
+  contains "$ERR" "its post-quantum signature: a bad signature" "is refused, saying which"
+  expect 0 "the OpenPGP key alone trusted, which does not judge it" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --root dualout dualrepo
+  cp dualsig.keep "$dsnap/index.sig.pq"
+  # Two keys of one kind, or three, are refused before anything is read.
+  expect 2 "--sign-with two post-quantum keys" -- \
+    "$BIN" capture -r rtree --os=linux --sign-with dskey.sec --sign-with dskey.sec -o dualrepo
+  contains "$ERR" "are both post-quantum keys" "is refused, saying why"
+  expect 2 "--sign-with three times" -- \
+    "$BIN" capture -r rtree --os=linux --sign-with dskey.sec --sign-with signer.sec \
+    --sign-with signer.sec -o dualrepo
+  contains "$ERR" "given more than twice" "is refused"
+  # sign: a post-quantum signature added to a snapshot signed with OpenPGP,
+  # which is how a repository's snapshots are brought into the window.
+  expect 0 "capture signed with OpenPGP alone" -- \
+    "$BIN" capture -q -r rtree --os=linux --sign-with signer.sec -o dualrepo
+  expect 0 "sign it with the post-quantum key too" -- \
+    "$BIN" sign -q --result "$WORK/dualsign.json" --sign-with dskey.sec dualrepo
+  contains "$(cat dualsign.json)" '"file": "index.sig.pq"' "into index.sig.pq"
+  expect 0 "and it holds with the post-quantum key alone" -- \
+    "$BIN" restore --dry-run --trusted-key dskey.pub --root dualout dualrepo
+  expect 2 "sign it with a post-quantum key again" -- "$BIN" sign --sign-with dsother.sec dualrepo
+  contains "$ERR" "signed already with a post-quantum key" "is refused"
+  expect 0 "capture unsigned" -- "$BIN" capture -q -r rtree --os=linux -o dualrepo
+  expect 0 "sign it with both keys at once" -- \
+    "$BIN" sign --sign-with signer.sec --sign-with dskey.sec dualrepo
+  expect 0 "and both hold" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --trusted-key dskey.pub --root dualout dualrepo
+  # An image signed twice: the second signature a member of its own, last.
+  expect 0 "capture an image signed twice" -- \
+    "$BIN" capture -q -r rtree --os=linux --sign-with signer.sec --sign-with dskey.sec -o dualimg.tar
+  check "its last member is the post-quantum signature" \
+    eval 'tar -tf dualimg.tar | tail -1 | grep -x restate/index.sig.pq > /dev/null'
+  expect 0 "restore it --trusted-key the post-quantum key alone" -- \
+    "$BIN" restore --dry-run --trusted-key dskey.pub --root dualout dualimg.tar
+  expect 0 "export a snapshot signed twice, signing twice" -- \
+    "$BIN" export --trusted-key dskey.pub --sign-with signer.sec --sign-with dskey.sec dualrepo \
+    -o dualexport.tar
+  expect 0 "and the export holds with either key" -- \
+    "$BIN" restore --dry-run --trusted-key signer.pub --root dualout dualexport.tar
+  cp rimg.tar duallater.tar
+  expect 0 "sign an image with OpenPGP, then post-quantum" -- \
+    "$BIN" sign -q --sign-with signer.sec duallater.tar
+  expect 0 "the post-quantum signature added after" -- \
+    "$BIN" sign -q --sign-with dskey.sec duallater.tar
+  expect 0 "and it holds with the post-quantum key alone" -- \
+    "$BIN" restore --dry-run --trusted-key dskey.pub --root dualout duallater.tar
   expect 0 "snapshots --trusted-key someone else's" -- \
     "$BIN" snapshots --trusted-key other.pub srepo
   contains "$OUT" "by no key trusted here" "says the signature is no trusted key's"

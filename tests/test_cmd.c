@@ -110,7 +110,7 @@ static char *snapshot_with_machine(const char *repo, const char *root, const cha
         ix.hashed = true;
         rs_json_init(&jp, machine, strlen(machine), &err);
         CHECK(rs_json_value(&jp, &ix.machine));
-        CHECK(rs_repo_writer_finish(w, &ix, NULL, &done, &err));
+        CHECK(rs_repo_writer_finish(w, &ix, NULL, NULL, &done, &err));
         name = done.name;
     }
     CHECK_STR(err.data ? err.data : "", "");

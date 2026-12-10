@@ -60,6 +60,10 @@
  * image signed, without decrypting anything. The last member, where `restate
  * sign` can add it to an image already written. */
 #define RS_IMAGE_SIG_PART   "restate/index.sig"
+/* An image signed twice (5.4): the OpenPGP signature in RS_IMAGE_SIG_PART,
+ * and restate's post-quantum one over the same bytes in a member after it,
+ * which a restate before 5.4 passes over, as it does any it does not know. */
+#define RS_IMAGE_SIG_PQ_PART "restate/index.sig.pq"
 
 /*
  * The kit carries the image's account files for restore to merge with the
@@ -96,7 +100,9 @@ struct rs_image_writer {
     }                   *spans;
     size_t               nspans;
     const char          *sign_with;    /* a secret key file, or NULL; see pgp.h */
+    const char          *sign_pq;      /* a second, post-quantum key, or NULL (sign.h) */
     struct rs_pgp_signer signer;       /* who signed it, once it is */
+    struct rs_pgp_signer signer_pq;    /* who signed RS_IMAGE_SIG_PQ_PART, if sign_pq did */
 };
 
 /* Stages the content of images being written in `dir` rather than beside
@@ -233,6 +239,39 @@ bool rs_image_signed_bytes(const char *path, struct rs_buf *index_part, struct r
 /* Adds the signature `sig` to the image at `path`, in place, as its last
  * member. Refused if it has one already. */
 bool rs_image_add_signature(const char *path, const void *sig, size_t len, struct rs_buf *err);
+
+/* The second, post-quantum signature of the image or snapshot at `path`
+ * (RS_IMAGE_SIG_PQ_PART, a snapshot's index.sig.pq) into `sig`, left empty
+ * if it has none; and adding one, refused if it has one already. */
+bool rs_image_signature_pq(const char *path, struct rs_buf *sig, struct rs_buf *err);
+bool rs_image_add_signature_pq(const char *path, const void *sig, size_t len,
+                               struct rs_buf *err);
+
+/* What was found of one of an image's or snapshot's signatures, and made of
+ * it: sig[0] its index.sig, sig[1] its index.sig.pq (5.4). */
+struct rs_image_sig {
+    bool                 present;
+    bool                 post_quantum;  /* restate's own (sign.h), not OpenPGP */
+    bool                 checked;       /* judged: a key of its kind was trusted */
+    bool                 good;
+    char                 issuer[65];    /* the key it names, unchecked; "" if none */
+    struct rs_pgp_signer signer;        /* who made it, when good */
+};
+struct rs_image_sigs {
+    struct rs_image_sig sig[2];
+};
+
+/*
+ * rs_image_trusted, saying of each signature what it found in `sigs` (NULL
+ * for none). Signed once, the signature is judged by the keys given as it
+ * always was. Signed twice, each signature is judged by the trusted keys of
+ * its kind if any are given, every one judged has to be good -- a bad one
+ * is not outvoted -- and at least one has to be judged; `signer` is then
+ * the post-quantum signer if that one was judged, else the OpenPGP one.
+ */
+bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
+                    struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
+                    char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why);
 
 /*
  * Whether the image at `path` is signed by one of the keys in the files

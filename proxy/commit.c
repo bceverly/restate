@@ -107,7 +107,8 @@ static void failed(const struct rs_repo_ingested *in, const char *why, const cha
 static void unstage(const char *staging, const char *name)
 {
     static const char *const pack_ext[] = { "tar.gz", "sum", "idx", "seek" };
-    static const char *const snap[] = { "index.json.gz", "index.sig", "kit", "info", "packs" };
+    static const char *const snap[] = { "index.json.gz", "index.sig", "kit", "info", "packs",
+                                        RS_REPO_SIG_PQ };
     struct rs_store         *st = rs_store_local(staging);
     size_t                   i;
 

@@ -372,6 +372,14 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    `--trusted-key` take it beside OpenPGP keys, and its signature goes where
    an OpenPGP one does (`index.sig`), so the proxy, `copy` and `export` carry
    it unchanged. `restate features --json` says `signatures.post_quantum`.
+   For 5.4, dual signing: `--sign-with` twice signs with an OpenPGP key into
+   `index.sig` and a post-quantum key into `index.sig.pq` (an image's
+   `restate/index.sig.pq`), which restates before 5.4 pass over; each
+   signature present is judged by the trusted keys of its kind, a bad one is
+   never outvoted, and at least one has to be judged. `restate sign` adds
+   the post-quantum signature to one signed with OpenPGP; `snapshots --json`
+   lists each in `signatures`; `features` says `signatures.dual`, and
+   `restate-proxy --features` `dual_signatures`.
    Left: `autoinstall`'s installer still takes OpenPGP keys only.
 6. **Post-quantum TLS to the proxy** (built, for 5.2): restate-proxy prefers
    X25519MLKEM768 and logs `tls-classical` for each client that made a

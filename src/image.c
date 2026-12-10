@@ -634,6 +634,7 @@ bool rs_image_finish(struct rs_image_writer *iw, const struct rs_index *ix,
     struct rs_time   mtime;
     struct part      parts[3];
     struct rs_buf    sig;
+    struct rs_buf    sig_pq;
     char            *tmp = NULL;
     char            *text;
     size_t           len = 0;
@@ -642,6 +643,7 @@ bool rs_image_finish(struct rs_image_writer *iw, const struct rs_index *ix,
     bool             ok = true;
 
     rs_buf_init(&sig);
+    rs_buf_init(&sig_pq);
     text = index_text(ix, &len);
     if (!text)
     {
@@ -701,8 +703,18 @@ bool rs_image_finish(struct rs_image_writer *iw, const struct rs_index *ix,
         {
             ok = sign_range(out, data_at, data_len, iw->sign_with, &sig, &iw->signer, err);
         }
+        if (ok && i == 0 && iw->sign_with && iw->sign_pq)
+        {
+            ok = sign_range(out, data_at, data_len, iw->sign_pq, &sig_pq, &iw->signer_pq, err);
+        }
     }
     if (ok && sig.len > 0 && !write_member(out, RS_IMAGE_SIG_PART, sig.data, sig.len, &mtime))
+    {
+        rs_buf_addf(err, "%s: %s", tmp, strerror(errno));
+        ok = false;
+    }
+    if (ok && sig_pq.len > 0 &&
+        !write_member(out, RS_IMAGE_SIG_PQ_PART, sig_pq.data, sig_pq.len, &mtime))
     {
         rs_buf_addf(err, "%s: %s", tmp, strerror(errno));
         ok = false;
@@ -736,6 +748,7 @@ bool rs_image_finish(struct rs_image_writer *iw, const struct rs_index *ix,
     free(tmp);
     free(text);
     rs_buf_free(&sig);
+    rs_buf_free(&sig_pq);
     rs_image_abort(iw);
     return ok;
 }
@@ -1512,11 +1525,11 @@ static bool member_data(struct rs_tar_reader *r, size_t max, struct rs_buf *out,
 /*
  * Walks the members of the image in parts open on `fd`: the first, which
  * must be the index part, read into `index_part`; the signature, if there is
- * one, into `sig`. Where the archive's members end is put in *end, which is
- * where another goes.
+ * one, into `sig`, and the second, post-quantum one into `sig_pq`. Where the
+ * archive's members end is put in *end, which is where another goes.
  */
 static bool walk_parts(int fd, const char *path, struct rs_buf *index_part, struct rs_buf *sig,
-                       off_t *end, struct rs_buf *err)
+                       struct rs_buf *sig_pq, off_t *end, struct rs_buf *err)
 {
     unsigned char        magic[RS_TAR_BLOCK];
     struct rs_tar_reader r;
@@ -1554,12 +1567,17 @@ static bool walk_parts(int fd, const char *path, struct rs_buf *index_part, stru
                 rs_buf_addf(err, "%s: its index: %s", path, why.data);
                 ok = false;
             }
-        } else if (strcmp(name, RS_IMAGE_SIG_PART) == 0)
+        } else if (strcmp(name, RS_IMAGE_SIG_PART) == 0 ||
+                   strcmp(name, RS_IMAGE_SIG_PQ_PART) == 0)
         {
-            rs_buf_reset(sig);
-            if (!member_data(&r, SIG_MAX, sig, &why))
+            bool           pq = strcmp(name, RS_IMAGE_SIG_PQ_PART) == 0;
+            struct rs_buf *into = pq ? sig_pq : sig;
+
+            rs_buf_reset(into);
+            if (!member_data(&r, SIG_MAX, into, &why))
             {
-                rs_buf_addf(err, "%s: its signature: %s", path, why.data);
+                rs_buf_addf(err, "%s: its %ssignature: %s", path, pq ? "post-quantum " : "",
+                            why.data);
                 ok = false;
             }
         } else if (lseek(fd, (off_t)(r.left + r.pad), SEEK_CUR) < 0)
@@ -1612,15 +1630,60 @@ bool rs_image_signed_bytes(const char *path, struct rs_buf *index_part, struct r
         rs_buf_addf(err, "%s: %s", path, strerror(errno));
         return false;
     }
-    ok = walk_parts(fd, path, index_part, sig, &end, err);
+    {
+        struct rs_buf ignore;
+
+        rs_buf_init(&ignore);
+        ok = walk_parts(fd, path, index_part, sig, &ignore, &end, err);
+        rs_buf_free(&ignore);
+    }
     (void)close(fd);
     return ok;
 }
 
-bool rs_image_add_signature(const char *path, const void *sig, size_t len, struct rs_buf *err)
+bool rs_image_signature_pq(const char *path, struct rs_buf *sig, struct rs_buf *err)
 {
+    struct rs_repo *repo;
+    char           *found;
+    int             snapshot = open_ref(path, &repo, &found, err);
+    struct rs_buf   index_part;
+    struct rs_buf   first;
+    int             fd;
+    off_t           end;
+    bool            ok;
+
+    rs_buf_reset(sig);
+    if (snapshot != 0)
+    {
+        ok = snapshot > 0 && rs_repo_index_sig_pq(repo, found, sig, err);
+        free(found);
+        rs_repo_close(repo);
+        return ok;
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+    {
+        rs_buf_addf(err, "%s: %s", path, strerror(errno));
+        return false;
+    }
+    rs_buf_init(&index_part);
+    rs_buf_init(&first);
+    ok = walk_parts(fd, path, &index_part, &first, sig, &end, err);
+    (void)close(fd);
+    rs_buf_free(&index_part);
+    rs_buf_free(&first);
+    return ok;
+}
+
+/* rs_image_add_signature, as the member `member` (RS_IMAGE_SIG_PART or
+ * RS_IMAGE_SIG_PQ_PART); a snapshot's, as index.sig or index.sig.pq. */
+static bool add_signature(const char *path, const char *member, const void *sig, size_t len,
+                          struct rs_buf *err)
+{
+    bool            pq = strcmp(member, RS_IMAGE_SIG_PQ_PART) == 0;
     struct rs_buf   index_part;
     struct rs_buf   old;
+    struct rs_buf   old_pq;
     struct rs_time  mtime;
     struct rs_repo *repo;
     char           *found;
@@ -1631,7 +1694,8 @@ bool rs_image_add_signature(const char *path, const void *sig, size_t len, struc
 
     if (snapshot != 0)
     {
-        ok = snapshot > 0 && rs_repo_add_signature(repo, found, sig, len, err);
+        ok = snapshot > 0 && (pq ? rs_repo_add_signature_pq(repo, found, sig, len, err)
+                                 : rs_repo_add_signature(repo, found, sig, len, err));
         free(found);
         rs_repo_close(repo);
         return ok;
@@ -1644,10 +1708,11 @@ bool rs_image_add_signature(const char *path, const void *sig, size_t len, struc
     }
     rs_buf_init(&index_part);
     rs_buf_init(&old);
-    ok = walk_parts(fd, path, &index_part, &old, &end, err);
-    if (ok && old.len > 0)
+    rs_buf_init(&old_pq);
+    ok = walk_parts(fd, path, &index_part, &old, &old_pq, &end, err);
+    if (ok && (pq ? old_pq.len : old.len) > 0)
     {
-        rs_buf_addf(err, "%s: it is signed already", path);
+        rs_buf_addf(err, "%s: it is signed already%s", path, pq ? " with a post-quantum key" : "");
         ok = false;
     }
     memset(&mtime, 0, sizeof(mtime));
@@ -1655,7 +1720,7 @@ bool rs_image_add_signature(const char *path, const void *sig, size_t len, struc
     mtime.set = true;
     /* Over the end-of-archive blocks: the signature, then a new end. */
     ok = ok && end > 0 && lseek(fd, end, SEEK_SET) == end &&
-         write_member(fd, RS_IMAGE_SIG_PART, sig, len, &mtime) && tar_end(fd) && fsync(fd) == 0;
+         write_member(fd, member, sig, len, &mtime) && tar_end(fd) && fsync(fd) == 0;
     if (!ok && err->len == 0)
     {
         rs_buf_addf(err, "%s: %s", path, strerror(errno));
@@ -1667,15 +1732,28 @@ bool rs_image_add_signature(const char *path, const void *sig, size_t len, struc
     }
     rs_buf_free(&index_part);
     rs_buf_free(&old);
+    rs_buf_free(&old_pq);
     return ok;
 }
 
-bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
-                      struct rs_pgp_signer *signer, char digest[RS_SHA256_HEX_SIZE],
-                      struct rs_buf *why)
+bool rs_image_add_signature(const char *path, const void *sig, size_t len, struct rs_buf *err)
 {
-    struct rs_buf index_part;
-    struct rs_buf sig;
+    return add_signature(path, RS_IMAGE_SIG_PART, sig, len, err);
+}
+
+bool rs_image_add_signature_pq(const char *path, const void *sig, size_t len,
+                               struct rs_buf *err)
+{
+    return add_signature(path, RS_IMAGE_SIG_PQ_PART, sig, len, err);
+}
+
+/* Whether `sig` is a good signature over `index_part` by one of the keys in
+ * `trusted`: restate's own post-quantum one checked here, an OpenPGP one by
+ * gpgv, against the trusted keys of its kind. */
+static bool check_signature(const struct rs_buf *index_part, const struct rs_buf *sig,
+                            const char *const *trusted, size_t n, struct rs_pgp_signer *signer,
+                            struct rs_buf *why)
+{
     struct rs_buf status;
     char         *home;
     char        **rings;
@@ -1683,47 +1761,20 @@ bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
     size_t        i;
     bool          ok;
 
-    memset(signer, 0, sizeof(*signer));
-    digest[0] = '\0';
-    rs_buf_init(&index_part);
-    rs_buf_init(&sig);
-    if (!rs_image_signed_bytes(path, &index_part, &sig, why))
+    if (rs_sign_detect(sig->data, sig->len))
     {
-        rs_buf_reset(why);
-        rs_buf_addstr(why, "it is not signed");
-        rs_buf_free(&index_part);
-        return false;
-    }
-    rs_sha256_hex(index_part.data ? index_part.data : "", index_part.len, digest);
-    if (sig.len == 0)
-    {
-        rs_buf_addstr(why, "it is not signed");
-        rs_buf_free(&index_part);
-        return false;
-    }
-    /* restate's own post-quantum signature, checked here; an OpenPGP one
-     * by gpgv. */
-    if (rs_sign_detect(sig.data, sig.len))
-    {
-        ok = rs_sign_check(trusted, n, index_part.data, index_part.len, sig.data, sig.len,
-                           signer, why);
-        rs_buf_free(&index_part);
-        rs_buf_free(&sig);
-        return ok;
+        return rs_sign_check(trusted, n, index_part->data, index_part->len, sig->data, sig->len,
+                             signer, why);
     }
     if (!rs_program_path(RS_PROG_GPGV))
     {
         rs_buf_addstr(why, "gpgv, which checks signatures, is not installed (or not owned by "
                            "root)");
-        rs_buf_free(&index_part);
-        rs_buf_free(&sig);
         return false;
     }
     home = rs_pgp_home(why);
     if (!home)
     {
-        rs_buf_free(&index_part);
-        rs_buf_free(&sig);
         return false;
     }
     rings = rs_xcalloc(n + 1, sizeof(*rings));
@@ -1733,8 +1784,8 @@ bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
         int   fd = open(data, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         int   sfd = open(sigfile, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 
-        ok = fd >= 0 && sfd >= 0 && write_all(fd, index_part.data, index_part.len) &&
-             write_all(sfd, sig.data, sig.len);
+        ok = fd >= 0 && sfd >= 0 && write_all(fd, index_part->data, index_part->len) &&
+             write_all(sfd, sig->data, sig->len);
         if (fd >= 0)
         {
             (void)close(fd);
@@ -1771,9 +1822,148 @@ bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
     }
     free(rings);
     rs_pgp_home_remove(home);
-    rs_buf_free(&index_part);
-    rs_buf_free(&sig);
     return ok;
+}
+
+/* Who `sig` says made it, unchecked, into `issuer` (65 bytes). */
+static void sig_issuer(const struct rs_buf *sig, char *issuer)
+{
+    issuer[0] = '\0';
+    if (sig->len > 0 && !rs_sign_issuer(sig->data, sig->len, issuer))
+    {
+        (void)rs_pgp_sig_issuer((const unsigned char *)sig->data, sig->len, issuer);
+    }
+}
+
+bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
+                    struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
+                    char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why)
+{
+    struct rs_image_sigs mine;
+    struct rs_buf        index_part;
+    struct rs_buf        sig[2];
+    bool                 judge[2];
+    bool                 trust_pgp = false;
+    bool                 trust_pq = false;
+    size_t               i;
+    bool                 ok;
+
+    sigs = sigs ? sigs : &mine;
+    memset(sigs, 0, sizeof(*sigs));
+    memset(signer, 0, sizeof(*signer));
+    digest[0] = '\0';
+    rs_buf_init(&index_part);
+    rs_buf_init(&sig[0]);
+    rs_buf_init(&sig[1]);
+    if (!rs_image_signed_bytes(path, &index_part, &sig[0], why))
+    {
+        rs_buf_reset(why);
+        rs_buf_addstr(why, "it is not signed");
+        rs_buf_free(&index_part);
+        return false;
+    }
+    rs_sha256_hex(index_part.data ? index_part.data : "", index_part.len, digest);
+    {
+        struct rs_buf ignore;
+
+        rs_buf_init(&ignore);
+        (void)rs_image_signature_pq(path, &sig[1], &ignore);
+        rs_buf_free(&ignore);
+    }
+    for (i = 0; i < 2; i++)
+    {
+        sigs->sig[i].present = sig[i].len > 0;
+        sigs->sig[i].post_quantum = sig[i].len > 0 && rs_sign_detect(sig[i].data, sig[i].len);
+        sig_issuer(&sig[i], sigs->sig[i].issuer);
+    }
+    if (sig[0].len == 0 && sig[1].len == 0)
+    {
+        rs_buf_addstr(why, "it is not signed");
+        rs_buf_free(&index_part);
+        return false;
+    }
+
+    /* Signed once, as every restate before 5.4 signs: that signature is
+     * judged against all the keys given, as it always was. */
+    if (sig[1].len == 0)
+    {
+        sigs->sig[0].checked = true;
+        ok = check_signature(&index_part, &sig[0], trusted, n, signer, why);
+        sigs->sig[0].good = ok;
+        sigs->sig[0].signer = *signer;
+        rs_buf_free(&index_part);
+        rs_buf_free(&sig[0]);
+        return ok;
+    }
+
+    /* Signed twice. Each signature is judged by the trusted keys of its
+     * kind, if any are given -- one of a kind none is given for is passed
+     * over -- and every one judged has to be good: a bad one, a tampered
+     * index, is not outvoted by the other. At least one has to be judged. */
+    for (i = 0; i < n; i++)
+    {
+        if (rs_sign_file_kind(trusted[i]) != RS_SIGN_NOT_OURS)
+        {
+            trust_pq = true;
+        } else
+        {
+            trust_pgp = true;
+        }
+    }
+    ok = true;
+    if (!sigs->sig[1].post_quantum)
+    {
+        rs_buf_addstr(why, "its second signature (index.sig.pq) is not a post-quantum one");
+        ok = false;
+    }
+    for (i = 0; ok && i < 2; i++)
+    {
+        judge[i] = sig[i].len > 0 && (sigs->sig[i].post_quantum ? trust_pq : trust_pgp);
+    }
+    if (ok && !judge[0] && !judge[1])
+    {
+        rs_buf_addstr(why, "it is signed by an OpenPGP key and a post-quantum key, and no key "
+                           "of either kind is trusted here");
+        ok = false;
+    }
+    for (i = 0; ok && i < 2; i++)
+    {
+        struct rs_buf one;
+
+        if (!judge[i])
+        {
+            continue;
+        }
+        rs_buf_init(&one);
+        sigs->sig[i].checked = true;
+        sigs->sig[i].good = check_signature(&index_part, &sig[i], trusted, n,
+                                            &sigs->sig[i].signer, &one);
+        if (!sigs->sig[i].good)
+        {
+            rs_buf_addf(why, "its %s signature: %s",
+                        sigs->sig[i].post_quantum ? "post-quantum" : "OpenPGP",
+                        one.data ? one.data : "not good");
+            ok = false;
+        }
+        rs_buf_free(&one);
+    }
+    if (ok)
+    {
+        /* Who signed it, as said: the post-quantum signer, where it was
+         * judged, as the stronger. */
+        *signer = sigs->sig[1].good ? sigs->sig[1].signer : sigs->sig[0].signer;
+    }
+    rs_buf_free(&index_part);
+    rs_buf_free(&sig[0]);
+    rs_buf_free(&sig[1]);
+    return ok;
+}
+
+bool rs_image_trusted(const char *path, const char *const *trusted, size_t n,
+                      struct rs_pgp_signer *signer, char digest[RS_SHA256_HEX_SIZE],
+                      struct rs_buf *why)
+{
+    return rs_image_trust(path, trusted, n, NULL, signer, digest, why);
 }
 
 bool rs_image_knows_trust(const char *version)

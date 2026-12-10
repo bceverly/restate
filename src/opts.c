@@ -353,7 +353,21 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
             o->recipients[o->nrecipients++] = optarg;
             break;
         case OPT_SIGN_WITH:
-            o->sign_with = optarg;
+            /* Twice at most: an OpenPGP key and a post-quantum one, each
+             * signature in a file of its own (rs_sign_pair sorts them). */
+            if (o->sign_with_also)
+            {
+                rs_buf_addstr(err, "--sign-with: given more than twice (one OpenPGP key and "
+                                   "one post-quantum key at most)");
+                return false;
+            }
+            if (o->sign_with)
+            {
+                o->sign_with_also = optarg;
+            } else
+            {
+                o->sign_with = optarg;
+            }
             break;
         case OPT_DECRYPT_WITH:
             o->decrypt_with = rs_xreallocarray(o->decrypt_with, o->ndecrypt_with + 1,

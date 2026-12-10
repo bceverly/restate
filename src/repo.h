@@ -203,6 +203,17 @@ bool rs_repo_load_index_cached(struct rs_repo *r, const char *name, struct rs_in
 /* Signs a snapshot that is not signed yet. */
 bool rs_repo_add_signature(struct rs_repo *r, const char *name, const void *sig, size_t len,
                            struct rs_buf *err);
+
+/* A snapshot signed twice (5.4) has its OpenPGP signature in index.sig, as
+ * any has, and its post-quantum one in a file of its own beside it, which a
+ * restate before 5.4 passes over: it goes on checking index.sig. */
+#define RS_REPO_SIG_PQ "index.sig.pq"
+/* That second signature, left empty if there is none. */
+bool rs_repo_index_sig_pq(const struct rs_repo *r, const char *name, struct rs_buf *sig,
+                          struct rs_buf *err);
+/* Adds it, to a snapshot that has none yet. */
+bool rs_repo_add_signature_pq(struct rs_repo *r, const char *name, const void *sig, size_t len,
+                              struct rs_buf *err);
 /* The paths in a snapshot's kit. */
 bool rs_repo_kit(const struct rs_repo *r, const char *name, char ***paths, size_t *n,
                  struct rs_buf *err);
@@ -222,6 +233,7 @@ struct rs_repo_written {
     uint64_t             objects;   /* files with content that was new */
     uint64_t             bytes;     /* the new content's size, before gzip */
     struct rs_pgp_signer signer;    /* who signed it, if it was */
+    struct rs_pgp_signer signer_pq; /* who signed index.sig.pq, if a second key did */
 };
 
 /* NULL, saying why, where the keys given (rs_repo_set_recipients) do not
@@ -237,10 +249,11 @@ bool rs_repo_store(void *ctx, struct rs_entry *e, int fd, const struct stat *st,
 /* Whether the repository holds content with the digest `hash`. */
 bool rs_repo_have(const void *ctx, const char hash[RS_SHA256_HEX_SIZE]);
 /* Writes the snapshot, signed with the secret key in `sign_with` if it is
- * not NULL, and releases the writer whatever happens. */
+ * not NULL -- and, if `sign_pq` is not NULL, with that post-quantum key too,
+ * into RS_REPO_SIG_PQ -- and releases the writer whatever happens. */
 bool rs_repo_writer_finish(struct rs_repo_writer *w, const struct rs_index *ix,
-                           const char *sign_with, struct rs_repo_written *out,
-                           struct rs_buf *err);
+                           const char *sign_with, const char *sign_pq,
+                           struct rs_repo_written *out, struct rs_buf *err);
 /* Discards everything written, and releases the writer. */
 void rs_repo_writer_abort(struct rs_repo_writer *w);
 

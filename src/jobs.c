@@ -187,7 +187,7 @@ static const struct key {
     [KEY_QUIESCE_WITH] = { "quiesce_with", K_NAME, true, J_CAPTURE },
     [KEY_HOOK_OPTION] = { "hook_option", K_SETTING, true, J_CAPTURE },
     [KEY_ENCRYPT_TO] = { "encrypt_to", K_PATH, true, J_CAPTURE | J_PRUNE | J_REKEY },
-    [KEY_SIGN_WITH] = { "sign_with", K_PATH, false, J_CAPTURE | J_SIGN },
+    [KEY_SIGN_WITH] = { "sign_with", K_PATH, true, J_CAPTURE | J_SIGN },
     [KEY_DECRYPT_WITH] = { "decrypt_with", K_PATH, true, J_DECRYPTS },
     [KEY_PASSPHRASE_FILE] = { "passphrase_file", K_PATH, false, J_DECRYPTS | J_SIGN },
     [KEY_TRUSTED_KEY] = { "trusted_key", K_PATH, true,
@@ -638,7 +638,13 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         add(&o->recipients, &o->nrecipients, v);
         break;
     case KEY_SIGN_WITH:
-        o->sign_with = v;
+        if (o->sign_with)
+        {
+            o->sign_with_also = v;
+        } else
+        {
+            o->sign_with = v;
+        }
         break;
     case KEY_DECRYPT_WITH:
         add(&o->decrypt_with, &o->ndecrypt_with, v);
@@ -1188,6 +1194,12 @@ bool rs_job_parse(const char *text, size_t len, const char *name, struct rs_job 
                         kind_words(keys[k].kind));
             return false;
         }
+        if (k == KEY_SIGN_WITH && job->opts.sign_with_also)
+        {
+            rs_buf_addf(err, "%s:%u: sign_with: given more than twice (one OpenPGP key and one "
+                        "post-quantum key at most)", name, lineno);
+            return false;
+        }
         if (keys[k].repeat)
         {
             apply(job, (enum key_id)k, value);
@@ -1419,6 +1431,10 @@ int rs_job_load(const struct rs_options *given, struct rs_job *job)
     if (!why && job->opts.sign_with)
     {
         why = secret_refused(path, "sign_with", job->opts.sign_with);
+    }
+    if (!why && job->opts.sign_with_also)
+    {
+        why = secret_refused(path, "sign_with", job->opts.sign_with_also);
     }
     if (!why && job->opts.passphrase_file)
     {

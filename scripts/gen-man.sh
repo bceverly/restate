@@ -2795,7 +2795,8 @@ capture and estimate.
 capture.
 .TP
 .B sign_with
-capture and sign: the secret key file to sign with, held to what
+capture and sign: the secret key file to sign with (given twice, one
+OpenPGP key and one post-quantum key, it signs twice), held to what
 .B decrypt_with
 is held to, below. A sign job signs the snapshot named, or the newest, by
 the name it has when the job starts; its result says which

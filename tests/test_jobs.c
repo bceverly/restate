@@ -280,6 +280,18 @@ static void other_jobs(void)
     free(why);
     CHECK_STR(job.opts.args[0], "/r");
     rs_job_free(&job);
+    /* Two keys, one of each kind (5.4): sign_with twice, and no more. */
+    CHECK(parse(&job, "command = sign\nrepository = /r\nsign_with = /k1\nsign_with = /k2\n",
+                &why));
+    free(why);
+    CHECK_STR(job.opts.sign_with, "/k1");
+    CHECK_STR(job.opts.sign_with_also, "/k2");
+    rs_job_free(&job);
+    CHECK(!parse(&job, "command = sign\nrepository = /r\nsign_with = /a\nsign_with = /b\n"
+                       "sign_with = /c\n", &why));
+    CHECK_CONTAINS(why, "given more than twice");
+    free(why);
+    rs_job_free(&job);
     /* No key to read anything with: a sign decrypts nothing. */
     CHECK(!parse(&job, "command = sign\nrepository = /r\ndecrypt_with = /k\n", &why));
     CHECK_CONTAINS(why, "decrypt_with");

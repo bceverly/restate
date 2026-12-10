@@ -1310,7 +1310,7 @@ static void remote_capturing(bool cut)
         f.take_once = true;
         if (ok)
         {
-            ok = rs_repo_writer_finish(w, &ix, NULL, &done, &err);
+            ok = rs_repo_writer_finish(w, &ix, NULL, NULL, &done, &err);
         } else
         {
             rs_repo_writer_abort(w);

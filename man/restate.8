@@ -170,7 +170,7 @@ capture: keep the content of baseline files too, not only their digests
 capture, export: encrypt the image to the OpenPGP public key in KEYFILE (gpg \-\-export); repeatable, for more than one recipient. init: make the repository an encrypted one; capture and prune then need the keys again, each time. Into a repository, KEYFILE may instead be a post\-quantum key (restate keygen's NAME.pub), which needs no gpg; the keys given are all of one kind. rekey: the post\-quantum keys to seal to
 .TP
 \-\-sign\-with=KEYFILE
-capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), or the post\-quantum signing key in KEYFILE (restate keygen \-\-signing's NAME.sec), which needs no gpg
+capture, sign, export: sign the image or snapshot with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), or the post\-quantum signing key in KEYFILE (restate keygen \-\-signing's NAME.sec), which needs no gpg. Given twice, one key of each kind, it signs twice: OpenPGP in index.sig, post\-quantum in index.sig.pq
 .TP
 \-\-decrypt\-with=KEYFILE
 decrypt with the OpenPGP secret key in KEYFILE (gpg \-\-export\-secret\-keys), imported into a GnuPG home made for the run and removed after, rather than with this user's own, or with the post\-quantum secret key in KEYFILE (restate keygen's NAME.sec); repeatable, for snapshots encrypted to different keys (see ENCRYPTION)
@@ -3013,7 +3013,8 @@ capture and estimate.
 capture.
 .TP
 .B sign_with
-capture and sign: the secret key file to sign with, held to what
+capture and sign: the secret key file to sign with (given twice, one
+OpenPGP key and one post-quantum key, it signs twice), held to what
 .B decrypt_with
 is held to, below. A sign job signs the snapshot named, or the newest, by
 the name it has when the job starts; its result says which

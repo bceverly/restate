@@ -93,7 +93,7 @@ static char *snapshot_of(const char *repo, const char *tree)
         ix.version = rs_xstrdup("x");
         ix.content = rs_xstrdup("state");
         ix.hashed = true;
-        if (rs_repo_writer_finish(w, &ix, NULL, &done, &err))
+        if (rs_repo_writer_finish(w, &ix, NULL, NULL, &done, &err))
         {
             name = done.name;
         }

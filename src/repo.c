@@ -2621,8 +2621,38 @@ bool rs_repo_load_index_cached(struct rs_repo *r, const char *name, struct rs_in
     return ok || rs_repo_load_index(r, name, ix, err);
 }
 
-bool rs_repo_add_signature(struct rs_repo *r, const char *name, const void *sig, size_t len,
-                           struct rs_buf *err)
+bool rs_repo_index_sig_pq(const struct rs_repo *r, const char *name, struct rs_buf *sig,
+                          struct rs_buf *err)
+{
+    char                *path;
+    struct rs_store_stat st;
+    bool                 ok = true;
+
+    rs_buf_reset(sig);
+    if (!rs_repo_name_valid(name))
+    {
+        rs_buf_addf(err, "\"%s\" is not the name of a snapshot", name);
+        return false;
+    }
+    path = snapshot_file(name, RS_REPO_SIG_PQ);
+    if (rs_store_stat(r->st, path, &st) == 0)
+    {
+        struct rs_buf text;
+
+        ok = rs_store_read(r->st, path, (size_t)64 * 1024, &text, err);
+        if (ok)
+        {
+            rs_buf_add(sig, text.data, text.len);
+        }
+        rs_buf_free(&text);
+    }
+    free(path);
+    return ok;
+}
+
+/* rs_repo_add_signature, into the snapshot's file `file`. */
+static bool add_signature(struct rs_repo *r, const char *name, const char *file, const void *sig,
+                          size_t len, struct rs_buf *err)
 {
     char                *path;
     struct rs_store_stat st;
@@ -2633,10 +2663,11 @@ bool rs_repo_add_signature(struct rs_repo *r, const char *name, const void *sig,
         rs_buf_addf(err, "\"%s\" is not the name of a snapshot", name);
         return false;
     }
-    path = snapshot_file(name, "index.sig");
+    path = snapshot_file(name, file);
     if (rs_store_stat(r->st, path, &st) == 0)
     {
-        rs_buf_addf(err, "%s" RS_REPO_SEP "%s: it is signed already", r->dir, name);
+        rs_buf_addf(err, "%s" RS_REPO_SEP "%s: it is signed already%s", r->dir, name,
+                    strcmp(file, RS_REPO_SIG_PQ) == 0 ? " with a post-quantum key" : "");
         free(path);
         return false;
     }
@@ -2644,6 +2675,18 @@ bool rs_repo_add_signature(struct rs_repo *r, const char *name, const void *sig,
     ok = rs_store_write_new_thawed(r->st, path, sig, len, err);
     free(path);
     return ok;
+}
+
+bool rs_repo_add_signature(struct rs_repo *r, const char *name, const void *sig, size_t len,
+                           struct rs_buf *err)
+{
+    return add_signature(r, name, "index.sig", sig, len, err);
+}
+
+bool rs_repo_add_signature_pq(struct rs_repo *r, const char *name, const void *sig, size_t len,
+                              struct rs_buf *err)
+{
+    return add_signature(r, name, RS_REPO_SIG_PQ, sig, len, err);
 }
 
 bool rs_repo_kit(const struct rs_repo *r, const char *name, char ***paths, size_t *n,
@@ -4044,7 +4087,8 @@ static char *temp_dir(const struct rs_store *st, const char *name, struct rs_buf
  * restate puts there, so nothing else is removed by mistake. */
 static bool remove_snapshot_dir(const struct rs_store *st, const char *dir)
 {
-    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs" };
+    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs",
+                                         RS_REPO_SIG_PQ };
     size_t                   i;
 
     for (i = 0; i < sizeof(files) / sizeof(files[0]); i++)
@@ -4150,8 +4194,8 @@ void rs_repo_writer_abort(struct rs_repo_writer *w)
 }
 
 bool rs_repo_writer_finish(struct rs_repo_writer *w, const struct rs_index *ix,
-                           const char *sign_with, struct rs_repo_written *out,
-                           struct rs_buf *err)
+                           const char *sign_with, const char *sign_pq,
+                           struct rs_repo_written *out, struct rs_buf *err)
 {
     char *base = rs_repo_snapshot_name(ix->created);
     char *name = NULL;
@@ -4219,8 +4263,16 @@ bool rs_repo_writer_finish(struct rs_repo_writer *w, const struct rs_index *ix,
                 rs_buf_init(&sig);
                 ok = rs_sign_with(sign_with, where, &sig, &out->signer, err) &&
                      rs_store_write_new(w->r->st, sigpath, sig.data, sig.len, err);
-                rs_buf_free(&sig);
                 free(sigpath);
+                if (ok && sign_pq)
+                {
+                    sigpath = rs_xasprintf("%s/" RS_REPO_SIG_PQ, tmp);
+                    rs_buf_reset(&sig);
+                    ok = rs_sign_make(sign_pq, where, &sig, &out->signer_pq, err) &&
+                         rs_store_write_new(w->r->st, sigpath, sig.data, sig.len, err);
+                    free(sigpath);
+                }
+                rs_buf_free(&sig);
                 free(where);
             }
             free(path);
@@ -8112,7 +8164,8 @@ void rs_repo_rekeyed_free(struct rs_repo_rekeyed *k)
 
 void rs_repo_du(struct rs_repo *r, struct rs_repo_usage *out)
 {
-    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs" };
+    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs",
+                                         RS_REPO_SIG_PQ };
     uint64_t                *size;
     unsigned                *users;     /* per pack: how many snapshots list it */
     bool                    *seen;      /* per pack: listed by an older snapshot */
@@ -8406,7 +8459,8 @@ static bool copy_snapshot_dir(const struct rs_repo *r, const struct rs_repo *des
                               const char *name, char *const *list, size_t nlist,
                               struct rs_repo_copied *out, struct rs_buf *err)
 {
-    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs" };
+    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs",
+                                         RS_REPO_SIG_PQ };
     char                    *final = rs_xasprintf("snapshots/%s", name);
     char                    *tmp = temp_dir(dest->st, name, err);
     size_t                   i;
@@ -9112,7 +9166,8 @@ static void record_file(const struct rs_repo *r, struct rs_repo_record *rec, con
  * .seek, and each snapshot's files. */
 static void record_rest(const struct rs_repo *r, struct rs_repo_record *rec)
 {
-    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs" };
+    static const char *const files[] = { "index.json.gz", "index.sig", "kit", "info", "packs",
+                                         RS_REPO_SIG_PQ };
     char                   **snaps;
     size_t                   nsnaps;
     size_t                   i;
@@ -9828,7 +9883,7 @@ static bool ingest_pack(struct rs_repo *r, const char *from, const char *name,
 
 /* The files a snapshot directory holds; the first four it must. */
 static const char *const snapshot_files[] = { "index.json.gz", "kit", "info", "packs",
-                                              "index.sig" };
+                                              "index.sig", RS_REPO_SIG_PQ };
 #define SNAPSHOT_FILES (sizeof(snapshot_files) / sizeof(snapshot_files[0]))
 #define SNAPSHOT_NEEDS 4
 

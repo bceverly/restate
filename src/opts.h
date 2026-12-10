@@ -115,6 +115,7 @@ struct rs_options {
     const char    **recipients;   /* --encrypt-to: public key files */
     size_t          nrecipients;
     const char     *sign_with;    /* --sign-with: a secret key file */
+    const char     *sign_with_also; /* a second --sign-with, of the other kind (5.4) */
     const char    **decrypt_with; /* --decrypt-with: secret key files */
     size_t          ndecrypt_with;
     const char    **trusted;      /* --trusted-key: public key files */
