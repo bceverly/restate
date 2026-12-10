@@ -22,7 +22,7 @@ a machine can even change from one to the other.
 |-----------------------------------|---------------------------------------------|------------------------------------------------|
 | A machine that has been taken over | has the share: it can remove or change what is there, unless the storage host runs `restate protect` after each capture and keeps its own snapshots | can add snapshots, and read what its grant allows; nothing it sends can remove or change anything, and it reaches only its own repository |
 | Across what                        | a network you trust: NFS with `sec=sys` has no login and no encryption | anywhere: TLS, and a token for each machine |
-| What each machine needs            | the share mounted, and locks that work over it | `curl`, a token file, and the proxy's certificate trusted |
+| What each machine needs            | the share mounted, and locks that work over it | a token file, and the proxy's certificate trusted |
 | What the storage host needs        | the export, and the locks set up (`vfs.nfsd.enable_locallocks=1` on FreeBSD) | `restate-proxy`, a certificate and a grant for each machine |
 | Speed                              | the disk's and the network's                | the same: an incremental of 45 MiB took 11.2 s through the proxy and 11.0 s over NFS into the same repository |
 | What runs only on the storage host | `protect`; everything else can run anywhere | `prune`, `repack`, `protect`, `sign` on a snapshot already there, and making the repository (`init`, `capture --create`) |
@@ -140,13 +140,31 @@ directory again within a few seconds of a change, and on `SIGHUP`
   A host that stores for others can hold each to a quota with
   `--quota-hook` ([proxy-protocol.md](proxy-protocol.md#the-quota-hook)).
 - **A post-quantum key exchange.** The proxy prefers X25519MLKEM768, which
-  a client whose curl uses OpenSSL 3.5 or later agrees on. One that cannot
-  is served with a classical key exchange and logged as `tls-classical
-  peer=ADDRESS`. Once no client is, `--post-quantum-tls require`
-  (`RESTATE_PROXY_OPTS="--post-quantum-tls require"` in
-  `/etc/default/restate-proxy`, or `/etc/sysconfig/restate-proxy`) refuses
-  any that would be, so what is recorded off the network today cannot be
-  read once a quantum computer can break the classical exchange.
+  restate 5.3 and later offers first on every system, Windows and macOS
+  included: it reaches the proxy with its own HTTPS client, over the OpenSSL
+  it links, not the system's curl. An older restate, or another client,
+  that cannot is served with a classical key exchange and logged as
+  `tls-classical peer=ADDRESS`. Every connection is logged once its client
+  is known -- `tls client=web01 peer=ADDRESS version=TLSv1.3
+  group=X25519MLKEM768 post_quantum=yes` -- and `restate-proxy
+  --tls-clients` (`--json` for a program) lists each client's last, so the
+  classical ones can be upgraded first. Once none is, `post_quantum_tls =
+  require` in `/etc/restate/proxy.conf` refuses any that would be, with
+  `tls-refused peer=ADDRESS ... reason="a post-quantum key exchange is
+  required (X25519MLKEM768), and the client offered none"` in the log, so
+  that what is recorded off the network today cannot be read once a
+  quantum computer can break the classical exchange.
+- **The settings file.** `/etc/restate/proxy.conf` (`--config FILE`) holds
+  what a program managing the proxy sets, the same file on every system:
+  lines of `key = value`, as a grant's, `#` beginning a comment.
+  `post_quantum_tls = prefer` or `require` is its one key so far
+  (`restate-proxy --features` lists them, as `config_keys`). It has to be
+  root's and writable by no one else. The proxy reads it as it starts,
+  again on SIGHUP, and again within seconds of any change -- no restart --
+  and logs `config file=... post_quantum_tls=require` as a change takes
+  effect. A file that is not good stops the proxy starting, and later is
+  logged, once, with the settings in force kept. `--post-quantum-tls` on
+  the command line wins over the file.
 - **Grants a program manages.** `label` is free text the proxy ignores: a
   program that writes grants marks its own with it, so that it removes only
   the ones it wrote.
@@ -306,13 +324,17 @@ firewall rule, the ACL's name, or the name's address.
 
 ## What crosses the network
 
-restate itself opens no network connection, through the proxy or not. For a
-repository behind the proxy, it runs `curl`, as `installer fetch` and
-`baseline fetch` do, to the URL's host and nowhere else: HTTPS only, the
-token given in a curl config file only the user running restate can read
-(`-K`), never on a command line, the proxy's certificate checked against the system's
-authorities, or `repository_ca_file`'s, and its key against
-`repository_pin_sha256` where one is given. What it sends is the repository's
-files -- packs, indexes and snapshots, encrypted if the repository is -- and
-the session's requests; it reads the proxy's answers from the headers curl
-writes. No library is linked for it.
+For a repository behind the proxy, restate connects to the URL's host and
+nowhere else, with its own HTTPS client (from 5.3; curl before): HTTP/1.1
+over TLS 1.2 or 1.3, from the OpenSSL 3.5 restate links, whose key exchange
+offers the hybrid post-quantum X25519MLKEM768 first. The token goes only in
+each request's `Authorization` header, over TLS -- never on a command line,
+nor in a file. The proxy's certificate is checked against the system's
+authorities (the CA bundle each system keeps, `SSL_CERT_FILE` or
+`SSL_CERT_DIR` where set; Windows' own root store), or `repository_ca_file`'s,
+and its key against `repository_pin_sha256` where one is given. An HTTP proxy
+named by `https_proxy` (or `HTTPS_PROXY`, `all_proxy`), and not passed over
+by `no_proxy`, is asked for a tunnel (`CONNECT`), as curl would. What it sends
+is the repository's files -- packs, indexes and snapshots, encrypted if the
+repository is -- and the session's requests. `installer fetch` and
+`baseline fetch` still run `curl`.

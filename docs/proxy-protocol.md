@@ -41,15 +41,22 @@ and nothing else:
 - **Post-quantum key exchange.** The proxy prefers X25519MLKEM768, and a
   client whose TLS library has it (OpenSSL 3.5 or later) agrees on it. A
   client that cannot gets a classical key exchange, and the proxy logs a
-  `tls-classical` line naming it. `--post-quantum-tls require` refuses those
-  clients: TLS 1.3 only, with ML-KEM in the key exchange
-  (X25519MLKEM768, SecP384r1MLKEM1024 or SecP256r1MLKEM768). A session
+  `tls-classical` line naming it. `--post-quantum-tls require`, or
+  `post_quantum_tls = require` in the settings file
+  (`/etc/restate/proxy.conf`), refuses those clients: TLS 1.3 only, with
+  ML-KEM in the key exchange (X25519MLKEM768, SecP384r1MLKEM1024 or
+  SecP256r1MLKEM768), each refusal logged with its reason. A session
   recorded today is safe from a future quantum computer only if its key
   exchange was post-quantum. `restate-proxy --features` gives the groups as
-  `post_quantum_tls`.
+  `post_quantum_tls`; each connection's group is logged once its client is
+  known (`tls client=... group=... post_quantum=yes|no`), and each client's
+  last is kept for `restate-proxy --tls-clients`. restate itself, from 5.3,
+  offers X25519MLKEM768 first on every system (its `features` say so, as
+  `proxy_client.post_quantum_tls`).
 - **HTTP/1.1 only.** Persistent connections are expected: a client sends its
-  requests one after another on one connection (curl, given many URLs at
-  once, does). No pipelining: one request in flight per connection.
+  requests one after another on one connection (restate's client does,
+  for a batch of requests, as curl given many URLs at once does). No
+  pipelining: one request in flight per connection.
 - **Request line and headers: 8 KiB in all.** More is refused with `431`
   before anything else is read, and the connection is closed. Each line
   ends in CRLF; a bare CR or LF, a header folded over lines, a control
@@ -121,13 +128,11 @@ to be the token's client.
   right token learns nothing -- not even whether `CLIENT` exists.
 - A good token asking for what its grant does not allow is `403`.
 
-The client gives its token to curl in a config file of its own (`-K`),
-as a `header = "Authorization: Bearer ..."` line, made `0600` in a
-directory only it can reach, and never on a command line, where `ps` would
-show it. Not a netrc file: curl sends what one holds as `Basic`, and the
-proxy takes only `Bearer`. It reads each answer's status and
-`Restate-Reason` from the headers curl writes to a file (`-D`), which every
-curl it runs on can do.
+restate (5.3 and later) sends its token only in the `Authorization`
+header of each request, from its own HTTPS client, and never on a command
+line, where `ps` would show it, nor in a file. (Before 5.3 it ran curl,
+with the token in a `0600` config file of its own, `-K`.) It reads each
+answer's status and `Restate-Reason` from the response's headers.
 
 ## Grants
 
@@ -689,16 +694,16 @@ operations becomes:
 | list                      | `GET /list/DIR/`                                         |
 | read, peek, open          | `GET /f/NAME`; open at an offset is `Range`              |
 | create, write             | a file in the session's stage on this machine, laid out as the repository is, and read from there until it is sent |
-| rename into place         | a pack's content, `.sum` and `.seek`: nothing yet; its `.idx`: all four uploaded and the pack committed, in one curl. A snapshot's directory: its files uploaded and the snapshot committed. A chunk key: uploaded and committed. Then taken out of the stage |
+| rename into place         | a pack's content, `.sum` and `.seek`: nothing yet; its `.idx`: all four uploaded and the pack committed, in one batch. A snapshot's directory: its files uploaded and the snapshot committed. A chunk key: uploaded and committed. Then taken out of the stage |
 | place new (a chunk key)   | upload it, then commit it                                |
 | replace (a pack's `.sum`) | in the stage, before its pack is sent; nothing in the repository is replaced |
 | remove                    | in the stage; nothing in the repository is removed -- a failed capture's packs go with its session |
 | lock, unlock              | the session's own locks; unlock is ending it             |
 
-A curl run in which a request never reached the proxy -- curl could not
-resolve its name or connect -- is asked again whole after 1, 2, 4, 8, 15 and
-30 seconds, with a warning each time, before the run fails. Whole, because
-curl goes on to the rest: a pack's commit after an upload that never
+A batch in which a request never reached the proxy -- its name could not
+be resolved, or no connection made -- is asked again whole after 1, 2, 4, 8,
+15 and 30 seconds, with a warning each time, before the run fails. Whole,
+because a batch goes on to the rest: a pack's commit after an upload that never
 arrived is refused, and must be asked again after it. Asking a run twice is
 asking it once: an upload is put again, a commit already made is answered
 `200`, a read is read again.
@@ -711,16 +716,17 @@ where it is staged. A snapshot whose name turns out to be taken as it is
 committed (`409 name-taken`) is made again under the next name -- its index
 and summary name it -- and sent again.
 
-The client trusts the proxy's certificate as curl does, from the system's
-certificate authorities, unless it is told otherwise -- for a proxy whose
-certificate a site's own CA signed, without that CA being trusted by the
-whole machine:
+The client trusts the proxy's certificate as curl would, from the system's
+certificate authorities -- the CA bundle each system keeps (`SSL_CERT_FILE`
+or `SSL_CERT_DIR` where set), Windows' own root store -- unless it is told
+otherwise, for a proxy whose certificate a site's own CA signed, without that
+CA being trusted by the whole machine:
 
-| Job key                  | Command line              | curl                     |
+| Job key                  | Command line              | What it does             |
 |--------------------------|---------------------------|--------------------------|
-| `repository_token_file`  | `--repository-token-file` | a `-K` config file       |
-| `repository_ca_file`     | `--repository-ca-file`    | `--cacert`               |
-| `repository_pin_sha256`  | `--repository-pin-sha256` | `--pinnedpubkey sha256//...` |
+| `repository_token_file`  | `--repository-token-file` | the token, sent as `Authorization: Bearer` |
+| `repository_ca_file`     | `--repository-ca-file`    | these CAs, not the system's |
+| `repository_pin_sha256`  | `--repository-pin-sha256` | the proxy's key must be one of these |
 
 `repository_ca_file` is a PEM file of the certificate authorities to trust
 instead of the system's. `repository_pin_sha256` is the base64 SHA-256 of

@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "https.h"
 #include "run.h"
 #include "util.h"
 
@@ -40,6 +41,11 @@
 #define LIST_MAX      ((size_t)64 * 1024 * 1024)
 /* How long curl waits for a connection to the proxy, in seconds. */
 #define CONNECT_TIMEOUT "30"
+#define CONNECT_SECONDS 30u
+/* How long a read or a write to the proxy may wait, in seconds: what curl
+ * never limited, long enough for any commit the proxy makes, and short of
+ * a connection hung for good. */
+#define IO_TIMEOUT 600u
 
 /* One directory's entries, as the proxy listed them: or, with `gone`, a
  * directory that is not there. */
@@ -116,7 +122,10 @@ static rs_remote_transport transport;
 static void               *transport_ctx;
 static char                last_reason[64];
 static bool                was_busy;
+/* The first error of the last run, as one line, and its status (curl's):
+ * restate's own client's, or a test's transport's. */
 static struct rs_buf       curl_said;
+static int                 said_code;
 static void              (*pause_for)(unsigned seconds);
 
 /* ------------------------------------------------------------------------- */
@@ -266,10 +275,20 @@ void rs_remote_configure(const char *token, const char *ca, const char *const *k
     last_reason[0] = '\0';
 }
 
+/* The status in a line as curl says one, "curl: (N) ...": 0 if none. */
+static int code_in(const char *line)
+{
+    const char *at = line ? strstr(line, "curl: (") : NULL;
+    long        v = at ? strtol(at + 7, NULL, 10) : 0;
+
+    return v > 0 && v < 1000 ? (int)v : 0;
+}
+
 void rs_remote_transport_said(const char *line)
 {
     rs_buf_reset(&curl_said);
     rs_buf_addstr(&curl_said, line);
+    said_code = code_in(line);
 }
 
 void rs_remote_set_pause(void (*fn)(unsigned seconds))
@@ -711,41 +730,77 @@ static bool slurp(const char *path, size_t max, struct rs_buf *out)
     return ok;
 }
 
-static int run_curl(const char *path, void *ctx)
+/* The requests, as restate's own HTTPS client asks them (src/https.c): its
+ * key exchange is the hybrid post-quantum one, which the system's curl may
+ * not offer. curl's exit status, as the batch's; the first failure said in
+ * curl_said and said_code. */
+static int run_native(const struct rs_remote *rm, const struct req *q, size_t n)
 {
-    char         *argv[] = { rs_xstrdup("curl"), rs_xstrdup("-q"), rs_xstrdup("-K"),
-                             rs_xstrdup(path), NULL };
-    struct rs_buf err;
-    int           code = 0;
-    bool          ok;
-    size_t        i;
+    struct rs_https_request *hq = rs_xcalloc(n, sizeof(*hq));
+    char                   **urls = rs_xcalloc(n, sizeof(*urls));
+    char                   **heads = rs_xcalloc(2 * n, sizeof(*heads));
+    struct rs_https_options  o;
+    struct rs_buf            said;
+    int                      first = 0;
+    int                      code;
+    size_t                   i;
 
-    (void)ctx;
-    rs_buf_init(&err);
+    memset(&o, 0, sizeof(o));
+    o.ca_file = ca_file;
+    o.pins = pins;
+    o.npins = npins;
+    o.connect_timeout = CONNECT_SECONDS;
+    o.io_timeout = IO_TIMEOUT;
+    for (i = 0; i < n; i++)
+    {
+        urls[i] = rs_xasprintf("%s%s", rm->url, q[i].target);
+        heads[2 * i] = rs_xasprintf("Authorization: Bearer %s", rm->token);
+        hq[i].url = urls[i];
+        hq[i].headers = (const char *const *)&heads[2 * i];
+        hq[i].nheaders = 1;
+        if (q[i].session && rm->session[0])
+        {
+            heads[2 * i + 1] = rs_xasprintf("Restate-Session: %s", rm->session);
+            hq[i].nheaders = 2;
+        }
+        hq[i].method = q[i].method;
+        hq[i].data = q[i].method ? (q[i].data ? q[i].data : "") : NULL;
+        hq[i].upload = q[i].method ? NULL : q[i].upload;
+        hq[i].ranged = q[i].ranged;
+        hq[i].first = q[i].first;
+        hq[i].last = q[i].last;
+        hq[i].header_file = q[i].hdr;
+        hq[i].output_file = q[i].out;
+    }
+    rs_buf_init(&said);
     rs_buf_reset(&curl_said);
-    ok = rs_run(RS_PROG_CURL, argv, NULL, &curl_said, &code, &err);
-    if (!ok)
+    said_code = 0;
+    code = rs_https_run(hq, n, &o, &first, &said);
+    if (first != 0 && said.data)
     {
-        rs_buf_reset(&curl_said);
-        rs_buf_addstr(&curl_said, err.data ? err.data : "curl could not be run");
-        code = -1;
+        /* "(N) what": the line, without the status, which said_code has. */
+        const char *line = strstr(said.data, ") ");
+
+        rs_buf_addstr(&curl_said, line ? line + 2 : said.data);
+        said_code = first;
     }
-    /* Its first line: what follows is advice for curl's own users. */
-    if (curl_said.data && memchr(curl_said.data, '\n', curl_said.len))
+    rs_buf_free(&said);
+    for (i = 0; i < 2 * n; i++)
     {
-        curl_said.len = (size_t)((char *)memchr(curl_said.data, '\n', curl_said.len) -
-                                 curl_said.data);
-        curl_said.data[curl_said.len] = '\0';
+        /* The token was in them. */
+        if (heads[i])
+        {
+            memset(heads[i], 0, strlen(heads[i]));
+        }
+        free(heads[i]);
     }
-    while (curl_said.data && curl_said.len > 0 && curl_said.data[curl_said.len - 1] == '\r')
+    for (i = 0; i < n; i++)
     {
-        curl_said.data[--curl_said.len] = '\0';
+        free(urls[i]);
     }
-    rs_buf_free(&err);
-    for (i = 0; argv[i]; i++)
-    {
-        free(argv[i]);
-    }
+    free(heads);
+    free(urls);
+    free(hq);
     return code;
 }
 
@@ -775,27 +830,37 @@ static void req_free(struct req *q, bool keep_out)
     free(q->upload);
 }
 
-/* The requests asked of curl in one run, over one connection, and each
- * one's answer read back; curl's exit status in *code. False only if curl
- * could not be run. */
+static bool read_answers(struct req *q, size_t n);
+
+/* The requests asked in one run, over one connection, and each one's answer
+ * read back; the run's status, curl's, in *code. Asked by restate's own
+ * HTTPS client, or by a test's transport, which is given them as a curl
+ * config file. False only if they could not be asked at all. */
 static bool batch_once(struct rs_remote *rm, struct req *q, size_t n, int *code,
                        struct rs_buf *err)
 {
     struct rs_buf b;
     char         *path;
     size_t        i;
-    bool          refused = false;
 
+    for (i = 0; i < n; i++)
+    {
+        /* Nothing of a try before this one is read as this one's answer. */
+        (void)unlink(q[i].hdr);
+        (void)unlink(q[i].out);
+        q[i].answered = false;
+    }
+    if (!transport)
+    {
+        *code = run_native(rm, q, n);
+        return read_answers(q, n);
+    }
     rs_buf_init(&b);
     for (i = 0; i < n; i++)
     {
         char *url;
         char *h;
 
-        /* Nothing of a try before this one is read as this one's answer. */
-        (void)unlink(q[i].hdr);
-        (void)unlink(q[i].out);
-        q[i].answered = false;
         url = rs_xasprintf("%s%s", rm->url, q[i].target);
         if (i > 0)
         {
@@ -875,21 +940,25 @@ static bool batch_once(struct rs_remote *rm, struct req *q, size_t n, int *code,
         memset(b.data, 0, b.len);
     }
     rs_buf_free(&b);
-    if (transport)
-    {
-        rs_buf_reset(&curl_said);
-        *code = transport(path, transport_ctx);
-    } else
-    {
-        *code = run_curl(path, NULL);
-    }
+    rs_buf_reset(&curl_said);
+    said_code = 0;
+    *code = transport(path, transport_ctx);
     (void)unlink(path);
     free(path);
     if (*code < 0)
     {
-        rs_buf_addf(err, "%s: %s", rm->url, curl_said.len ? curl_said.data : "curl failed");
+        rs_buf_addf(err, "%s: %s", rm->url, curl_said.len ? curl_said.data : "it failed");
         return false;
     }
+    return read_answers(q, n);
+}
+
+/* Each request's answer read back from its files: true. */
+static bool read_answers(struct req *q, size_t n)
+{
+    size_t i;
+    bool   refused = false;
+
     for (i = 0; i < n; i++)
     {
         struct rs_buf text;
@@ -931,15 +1000,14 @@ static const unsigned retry_waits[] = { 1, 2, 4, 8, 15, 30 };
  * the proxy's absence. */
 #define RETRY_CAPTURE_FOR 1800u
 
-/* Whether curl could not reach the proxy for some request of the run: the
- * name not resolved or no connection made (6, 7). curl goes on to the rest
- * of a batch, and exits with the last one's status, so its first error line
- * is read too: a pack's upload that could not connect, then its commit
- * refused for the upload missing, exits 0. */
+/* Whether the proxy could not be reached for some request of the run: the
+ * name not resolved or no connection made (curl's 6, 7). A run goes on to
+ * the rest of a batch, and ends with the last one's status, so its first
+ * failure is looked at too: a pack's upload that could not connect, then
+ * its commit refused for the upload missing, ends 0. */
 static bool not_reached(int code)
 {
-    return code == 6 || code == 7 || strstr(curl_said.data ? curl_said.data : "", "curl: (6)") ||
-           strstr(curl_said.data ? curl_said.data : "", "curl: (7)");
+    return code == 6 || code == 7 || said_code == 6 || said_code == 7;
 }
 
 /* Whether the connection broke in the middle of some request of the run:
@@ -949,15 +1017,11 @@ static bool not_reached(int code)
 static bool cut_off(int code)
 {
     static const int codes[] = { 28, 52, 55, 56 };
-    const char      *said = curl_said.data ? curl_said.data : "";
     size_t           i;
 
     for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
     {
-        char word[16];
-
-        (void)snprintf(word, sizeof(word), "curl: (%d)", codes[i]);
-        if (code == codes[i] || strstr(said, word))
+        if (code == codes[i] || said_code == codes[i])
         {
             return true;
         }
@@ -1044,15 +1108,16 @@ static void say_failed(const struct rs_remote *rm, const struct req *q, const ch
     if (!q->answered)
     {
         rs_buf_addf(err, "%s: the proxy did not answer (%s)", what,
-                    curl_said.len ? curl_said.data : "curl failed");
+                    curl_said.len ? curl_said.data : "no answer");
         /* The handshake (35): a proxy run with --post-quantum-tls require
-         * refuses a client that cannot agree on ML-KEM, which curl says only
-         * as an SSL error. */
-        if (strstr(curl_said.data ? curl_said.data : "", "curl: (35)"))
+         * refuses a client that cannot agree on ML-KEM, which TLS says only
+         * as a failed handshake. restate's own client offers it always; one
+         * through a proxy's tunnel, or a test's, may not. */
+        if (said_code == 35)
         {
             rs_buf_addstr(err, "; the TLS handshake failed, which it does if the proxy "
                                "requires a post-quantum key exchange (X25519MLKEM768) and "
-                               "this machine's curl cannot make one");
+                               "this connection could not make one");
         }
         errno = EIO;
         return;

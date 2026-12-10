@@ -4493,6 +4493,18 @@ int rs_cmd_features(const struct rs_options *o)
                      rs_program_path(RS_PROG_GPG) != NULL && rs_program_path(RS_PROG_GPGV) != NULL);
         rs_jobj_str(s, "post_quantum", RS_SIGN_ALG);
     }
+    /* How restate reaches a repository behind restate-proxy: from 5.3, with
+     * its own HTTPS client, whose key exchange offers the hybrid
+     * post-quantum X25519MLKEM768 first on every platform -- so that a
+     * proxy that requires one (--post-quantum-tls require) can be asked
+     * for by a program that checks its clients first. */
+    {
+        struct rs_jval *p = rs_jobj_add(&doc, "proxy_client");
+
+        rs_jval_set_object(p);
+        rs_jobj_str(p, "tls", rs_crypto_library());
+        rs_jobj_str(p, "post_quantum_tls", "X25519MLKEM768");
+    }
     list = rs_jobj_add(&doc, "commands");
     rs_jval_set_array(list);
     for (i = 0; (name = rs_command_name_at(i)) != NULL; i++)

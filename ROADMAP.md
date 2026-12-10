@@ -377,8 +377,13 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    X25519MLKEM768 and logs `tls-classical` for each client that made a
    classical key exchange; `--post-quantum-tls require` refuses those (TLS
    1.3 with ML-KEM only). restate says, when a handshake fails, that the
-   proxy may require it. A client's curl needs OpenSSL 3.5 or later for it;
-   Windows' Schannel curl is not yet known to.
+   proxy may require it. For 5.3: restate reaches the proxy with its own
+   HTTPS client over the OpenSSL it links, not curl, so it offers
+   X25519MLKEM768 first on every system (Windows' Schannel curl made
+   x25519); `post_quantum_tls = prefer|require` in `/etc/restate/proxy.conf`
+   is applied as it changes; each connection's group is logged with its
+   client and kept for `restate-proxy --tls-clients [--json]`; a refusal
+   is logged with its reason.
 
 ## Done — 0.1
 

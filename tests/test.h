@@ -138,6 +138,7 @@ void test_result(void);
 void test_grant(void);
 void test_request(void);
 void test_remote(void);
+void test_httpsurl(void);
 #ifdef RS_WITH_PROXY
 /* tests/proxy/: built only where restate-proxy can be (scripts/tls.sh). */
 void test_tls(void);
@@ -151,6 +152,13 @@ void test_confine(void);
 int  test_confine_run(char **args);
 /* The server half of test_tls, as `unittests --tls-serve FD CERT KEY HOW`. */
 int  test_tls_serve(char **args);
+void test_https(void);
+void test_settings(void);
+/* The server half of test_https, as `unittests --https-serve FD CERT KEY HOW`. */
+int  test_https_serve(char **args);
+/* A self-signed certificate for `cn` and its key, DIR/NAME.crt and
+ * DIR/NAME.key, made by openssl(1): false if it could not be. */
+bool rs_test_make_cert(const char *dir, const char *name, const char *cn);
 #endif
 
 #endif /* RESTATE_TEST_H */

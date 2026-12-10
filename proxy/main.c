@@ -20,12 +20,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "conf.h"
 #include "grant.h"
 #include "repo.h"
 #include "restate.h"
 #include "server.h"
 #include "sha256.h"
 #include "tlsconn.h"
+#include "tlsseen.h"
 #include "token.h"
 #include "util.h"
 
@@ -69,7 +71,9 @@ static void usage(FILE *out)
                   "                     [--idle-timeout SECONDS] [--max-sessions N]\n"
                   "                     [--lease SECONDS] [--staging DIR] [--max-staging MIB]\n"
                   "                     [--quota-hook PROGRAM] [--post-quantum-tls MODE]\n"
+                  "                     [--config FILE]\n"
                   "       restate-proxy --check-grants [DIR] [--json]\n"
+                  "       restate-proxy --tls-clients [--staging DIR] [--json]\n"
                   "       restate-proxy --new-token FILE\n"
                   "       restate-proxy --restore-grant CLIENT --repository DIR --snapshot NAME\n"
                   "                     --token-file FILE [--hours N] [--label TEXT]\n"
@@ -97,10 +101,17 @@ static void usage(FILE *out)
                   "                        prefer (the default): a post-quantum key exchange\n"
                   "                        (X25519MLKEM768) with a client that can, a classical\n"
                   "                        one, logged as tls-classical, with one that cannot;\n"
-                  "                        require: TLS 1.3 with ML-KEM only, the rest refused\n"
+                  "                        require: TLS 1.3 with ML-KEM only, the rest refused;\n"
+                  "                        given, it wins over the settings file's\n"
+                  "  --config FILE         the settings file (" RS_PROXY_CONF "), lines of\n"
+                  "                        \"key = value\": post_quantum_tls = prefer|require;\n"
+                  "                        read again on SIGHUP and whenever it changes\n"
                   "  --check-grants [DIR]  read every grant in DIR (" GRANTS_DIR ")\n"
                   "                        as the proxy would, and say what is wrong\n"
                   "                        with each; exit 2 if one is not good\n"
+                  "  --tls-clients         the key exchange each client last made, post-quantum\n"
+                  "                        or classical, as the proxy using the staging DIR\n"
+                  "                        (" RS_PROXY_STAGING ") recorded it\n"
                   "  --json                say it as JSON, schema 1\n"
                   "  --new-token FILE      write a new client token into FILE, which must\n"
                   "                        not exist, and print its token_sha256 line\n"
@@ -144,8 +155,15 @@ static int features(void)
     {
         (void)printf("%s\"%s\"", i > 0 ? ", " : "", keys[i]);
     }
-    (void)printf("], \"restore_grant\": true, \"post_quantum_tls\": \"%s\"}\n",
-                 RS_TLS_POST_QUANTUM_GROUPS);
+    (void)printf("], \"restore_grant\": true, \"post_quantum_tls\": \"%s\", "
+                 "\"config\": \"%s\", \"config_keys\": [", RS_TLS_POST_QUANTUM_GROUPS,
+                 RS_PROXY_CONF);
+    keys = rs_proxy_conf_keys(&n);
+    for (i = 0; i < n; i++)
+    {
+        (void)printf("%s\"%s\"", i > 0 ? ", " : "", keys[i]);
+    }
+    (void)printf("], \"tls_clients\": true}\n");
     return finish(RESTATE_EXIT_OK);
 }
 
@@ -179,6 +197,31 @@ static int check_grants(const char *dir, bool json)
     }
     rs_grants_checked_free(c, n);
     return finish(status);
+}
+
+/* What the proxy using `staging` recorded of each client's key exchange. */
+static int tls_clients(const char *staging, bool json)
+{
+    struct rs_tls_seen *seen = NULL;
+    struct rs_buf       err;
+    struct rs_buf       out;
+    size_t              n = 0;
+
+    rs_buf_init(&err);
+    if (!rs_tls_seen_load(staging, &seen, &n, &err))
+    {
+        complain("%s", err.data);
+        rs_buf_free(&err);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    rs_buf_free(&err);
+    rs_buf_init(&out);
+    rs_buf_add(&out, "", 0);
+    rs_tls_seen_report(seen, n, json, &out);
+    (void)fwrite(out.data, 1, out.len, stdout);
+    rs_buf_free(&out);
+    free(seen);
+    return finish(RESTATE_EXIT_OK);
 }
 
 /*
@@ -484,9 +527,10 @@ static int serve(int argc, char **argv)
                                              "--max-connections", "--idle-timeout",
                                              "--max-sessions",    "--lease",
                                              "--staging",         "--max-staging",
-                                             "--quota-hook",      "--post-quantum-tls" };
+                                             "--quota-hook",      "--post-quantum-tls",
+                                             "--config" };
         static const unsigned    most[] = { 0, 0, 0, 0, 100000u, 86400u, 100000u, 86400u, 0,
-                                            1048576u, 0, 0 };
+                                            1048576u, 0, 0, 0 };
         const char              *v = NULL;
         bool                     matched = false;
         size_t                   k;
@@ -536,6 +580,10 @@ static int serve(int argc, char **argv)
                 return RESTATE_EXIT_TROUBLE;
             }
             o.post_quantum_tls = strcmp(v, "require") == 0;
+            o.post_quantum_tls_given = true;
+        } else if (k == 12)
+        {
+            o.config = v;
         } else if (k == 9)
         {
             unsigned mib = 0;
@@ -610,6 +658,30 @@ int main(int argc, char **argv)
             }
         }
         return check_grants(dir ? dir : GRANTS_DIR, json);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--tls-clients") == 0)
+    {
+        const char *staging = NULL;
+        bool        json = false;
+        int         i;
+
+        for (i = 2; i < argc; i++)
+        {
+            if (strcmp(argv[i], "--json") == 0 && !json)
+            {
+                json = true;
+            } else if (strcmp(argv[i], "--staging") == 0 && !staging && i + 1 < argc &&
+                       argv[i + 1][0])
+            {
+                staging = argv[++i];
+            } else
+            {
+                complain("--tls-clients: unexpected %s", argv[i]);
+                usage(stderr);
+                return RESTATE_EXIT_TROUBLE;
+            }
+        }
+        return tls_clients(staging ? staging : RS_PROXY_STAGING, json);
     }
     if (argc == 3 && strcmp(argv[1], "--new-token") == 0 && argv[2][0] != '\0')
     {

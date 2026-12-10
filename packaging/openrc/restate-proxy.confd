@@ -4,5 +4,7 @@
 # restate-proxy's own options, besides --serve (restate-proxy(8)): where it
 # listens, its certificate and key, its grants, its limits. Its defaults are
 # :8443, /etc/restate/proxy.crt and proxy.key, and /etc/restate/proxy.d.
+# What a program managing the proxy sets (post_quantum_tls) goes in
+# /etc/restate/proxy.conf instead, which it reads again as it changes.
 #RESTATE_PROXY_OPTS="--listen :8443"
 RESTATE_PROXY_OPTS=""

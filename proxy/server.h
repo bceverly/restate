@@ -67,6 +67,9 @@ struct rs_proxy_options {
     uint64_t           max_staging;     /* bytes; 0: RS_PROXY_MAX_STAGING */
     const char        *quota_hook;      /* the program asked before what stores more; NULL: none */
     bool               post_quantum_tls; /* --post-quantum-tls require */
+    bool               post_quantum_tls_given; /* --post-quantum-tls at all: wins over
+                                                * the settings file */
+    const char        *config;          /* the settings file; NULL: RS_PROXY_CONF */
 };
 
 /* Runs the server until it is told to stop: the exit status. */

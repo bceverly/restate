@@ -59,6 +59,10 @@ void rs_tls_config_free(struct rs_tls_config *cfg);
  */
 #define RS_TLS_POST_QUANTUM_GROUPS "X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768"
 bool rs_tls_require_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err);
+/* Back to the library's own preference, as a configuration is made: TLS 1.2
+ * or later, hybrid ML-KEM first and a classical group for a client without
+ * it. For a configuration whose requirement is lifted while it is in use. */
+bool rs_tls_prefer_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err);
 /* The key exchange groups `cfg` offers or takes, OpenSSL's list ("X25519"),
  * in place of the library's own: false, why in `err`, if it knows none. */
 bool rs_tls_set_groups(struct rs_tls_config *cfg, const char *groups, struct rs_buf *err);

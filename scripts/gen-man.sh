@@ -2308,12 +2308,25 @@ What changes what a repository holds already \- prune, repack, protect,
 sign of a snapshot already there, init, ingest \- is refused, and run on the
 storage host, as it always has been.
 .PP
-restate opens no connection itself: it runs curl, given everything it is
-to ask on a file in a directory of the run's own, 0700, so that the token
-is never on a command line, where
+restate reaches the proxy with its own HTTPS client: HTTP/1.1 over the
+OpenSSL it links, whose key exchange offers the hybrid post-quantum
+X25519MLKEM768 first, on every system \- so a proxy that requires one
+accepts it \- and the token only in a request's header, never on a command
+line, where
 .BR ps (1)
-would show it. curl trusts the proxy's certificate as it trusts any, by the
-system's certificate authorities;
+would show it, nor in a file. An HTTP proxy named by
+.B https_proxy
+(or
+.BR HTTPS_PROXY ,
+.BR all_proxy ),
+and not passed over by
+.BR no_proxy ,
+is asked for a tunnel to it. It trusts the proxy's certificate by the
+system's certificate authorities (the bundle each system keeps,
+.B SSL_CERT_FILE
+or
+.B SSL_CERT_DIR
+where set; Windows' own root store);
 .BI \-\-repository\-ca\-file " FILE"
 trusts the authorities in
 .I FILE
@@ -2352,7 +2365,7 @@ for again.
 A repository can be kept on another machine \- a file server, a NAS \- that
 the one captured mounts, over NFS or SMB:
 .B restate
-opens no network connection of its own. What follows is what a repository
+opens no network connection of its own to it. What follows is what a repository
 needs of the storage it is on, and what the storage can do with it without
 the machine captured, or its keys.
 .PP
@@ -3700,7 +3713,8 @@ with no shell, and with an environment of
 .B LC_ALL
 and what that one program needs (see
 .BR ENVIRONMENT ).
-restate itself opens no network connection;
+restate itself opens no network connection but to a restate-proxy (see
+.BR "REMOTE REPOSITORIES" );
 curl is held to HTTPS, redirects included, and ignores
 .IR ~/.curlrc .
 Nothing downloaded is used until its checksum has been verified against a

@@ -377,6 +377,17 @@ bool rs_tls_require_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err)
     return rs_tls_set_groups(cfg, RS_TLS_POST_QUANTUM_GROUPS, err);
 }
 
+bool rs_tls_prefer_post_quantum(struct rs_tls_config *cfg, struct rs_buf *err)
+{
+    if (SSL_CTX_set_min_proto_version(cfg->ctx, TLS1_2_VERSION) != 1)
+    {
+        why(err, "TLS: post-quantum key exchange");
+        return false;
+    }
+    /* The library's own list, hybrid ML-KEM first (OpenSSL 3.5's "DEFAULT"). */
+    return rs_tls_set_groups(cfg, "DEFAULT", err);
+}
+
 void rs_tls_close(struct rs_tls *t)
 {
     if (!t)

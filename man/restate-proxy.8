@@ -36,10 +36,18 @@ restate-proxy \- serve restate repositories over HTTPS, append-only
 .IR PROGRAM ]
 .RB [ \-\-post\-quantum\-tls
 .IR MODE ]
+.RB [ \-\-config
+.IR FILE ]
 .br
 .B restate-proxy
 .B \-\-check\-grants
 .RI [ DIR ]
+.RB [ \-\-json ]
+.br
+.B restate-proxy
+.B \-\-tls\-clients
+.RB [ \-\-staging
+.IR DIR ]
 .RB [ \-\-json ]
 .br
 .B restate-proxy
@@ -160,16 +168,46 @@ before each upload whether the client may store more; see
 How each connection agrees on its keys.
 .B prefer
 (the default): by a post-quantum key exchange, X25519MLKEM768, with a client
-whose TLS library can make one (OpenSSL 3.5 or later), and a classical one
-with a client that cannot. Each classical connection is logged as
+whose TLS library can make one -- restate 5.3 and later, on every system,
+and anything with OpenSSL 3.5 or later -- and a classical one with a client
+that cannot. Each classical connection is logged as
 .BR tls\-classical ,
-with its peer, so the clients to upgrade are known.
+with its peer, and
+.B \-\-tls\-clients
+lists each client's last, so the clients to upgrade are known.
 .B require
 refuses those: TLS 1.3 only, and a key exchange with ML-KEM in it
-(X25519MLKEM768, SecP384r1MLKEM1024 or SecP256r1MLKEM768). A recorded
-session is safe from a future quantum computer only if its key exchange
-was post-quantum. restate says, when the handshake fails, that the proxy
-may require one.
+(X25519MLKEM768, SecP384r1MLKEM1024 or SecP256r1MLKEM768), each refusal
+logged with its reason. A recorded session is safe from a future quantum
+computer only if its key exchange was post-quantum. Given, it wins over
+the settings file's
+.BR post_quantum_tls .
+.TP
+.BI \-\-config " FILE"
+The settings file
+.RI ( /etc/restate/proxy.conf ;
+see
+.BR SETTINGS ).
+.TP
+.B \-\-tls\-clients
+The key exchange each client last made, as the proxy whose staging is
+.B \-\-staging
+.I DIR
+.RI ( /var/lib/restate-proxy/staging )
+recorded it: a line each, or with
+.BR \-\-json ,
+schema 1,
+.B clients
+each with
+.BR client ,
+.B group
+(OpenSSL's name: X25519MLKEM768, x25519),
+.BR post_quantum ,
+.BR tls_version ,
+.B last_seen
+(UTC) and
+.BR peer .
+A client is recorded as its first good token is read on a connection.
 .TP
 .BR \-\-check\-grants " [\fIDIR\fP]"
 Read every grant in
@@ -227,8 +265,15 @@ Print what this proxy reads and does, as one JSON object, schema 1:
 .BR version ,
 .BR protocol ,
 .BR grant_keys ,
-the keys a grant may have, and
-.BR restore_grant .
+the keys a grant may have,
+.BR restore_grant ,
+.B post_quantum_tls
+(the groups it requires, when it does),
+.B config
+and
+.BR config_keys ,
+the settings file and the keys it may have, and
+.BR tls_clients .
 A program that writes grants asks this of the proxy that will read them,
 not
 .B restate features
@@ -349,6 +394,38 @@ reads only
 The repository is made with
 .B restate init
 and has to be the proxy's user's to write.
+.SH SETTINGS
+What a program managing the proxy sets goes in its settings file,
+.IR /etc/restate/proxy.conf ,
+the same on every system, rather than in the service's command line, which
+each keeps somewhere else. Lines of
+.IR "key = value" ,
+as a grant's, and
+.B #
+begins a comment:
+.PP
+.RS
+.nf
+# written by SysManage
+post_quantum_tls = require
+.fi
+.RE
+.PP
+.B post_quantum_tls
+is
+.B prefer
+or
+.BR require ,
+as
+.B \-\-post\-quantum\-tls
+says. The file is read as the proxy starts, again on
+.BR SIGHUP ,
+and again within seconds of any change, with no restart: a change in force
+is logged as
+.BR "config file=FILE post_quantum_tls=require" .
+It has to be root's (or the proxy's user's) and writable by no one else. A
+file that is not good stops the proxy starting; later, it is logged once,
+and the settings in force are kept. No file is the defaults.
 .SH QUOTA HOOK
 The program
 .B \-\-quota\-hook
@@ -380,7 +457,7 @@ signal, or more than 30 seconds, is the hook failing, and the request is
 .SH SIGNALS
 .TP
 .B SIGHUP
-Read the grants again.
+Read the grants and the settings file again.
 .TP
 .BR SIGTERM ", " SIGINT
 Stop listening, end every connection and every session, and exit 0.
@@ -388,6 +465,10 @@ Stop listening, end every connection and every session, and exit 0.
 .TP
 .I /etc/restate/proxy.d/
 The grants, one per client.
+.TP
+.I /etc/restate/proxy.conf
+The settings
+.RB ( SETTINGS ).
 .TP
 .IR /etc/restate/proxy.crt ", " /etc/restate/proxy.key
 The certificate chain and its key. Give the key to the proxy's user
@@ -397,14 +478,19 @@ alone: root's, its group the proxy's, mode 0640.
 Uploads waiting to be committed, and in
 .IR .sessions/ ,
 a record of each capture's session, which a proxy started again takes up;
-what no session taken up has there when the proxy starts is removed.
+what no session taken up has there when the proxy starts is removed. And
+.IR .tls\-clients ,
+each client's last key exchange.
 .SH LOGGING
 Standard error, a line per event in
 .I key=value
 form, which a service manager's journal keeps: what it listens on, the
-grants it read and each it refused with why, each request, each session
-opened and ended, and each answer of the quota hook's that refused or
-failed. A token is never in it, nor a session's id.
+grants it read and each it refused with why, the settings in force, each
+connection's key exchange once its client is known
+.RB ( "tls client=web01 peer=ADDRESS version=TLSv1.3 group=X25519MLKEM768 post_quantum=yes" ),
+each handshake refused and why, each request, each session opened and
+ended, and each answer of the quota hook's that refused or failed. A token
+is never in it, nor a session's id.
 .SH EXIT STATUS
 .TP
 .B 0

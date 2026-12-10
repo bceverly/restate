@@ -52,7 +52,7 @@ static bool openssl(char *const args[])
 /* A self-signed certificate for `cn` and its key, into DIR/NAME.crt and
  * DIR/NAME.key -- with this openssl's own openssl.cnf, or, where it has
  * none (NetBSD's may not), the least one there can be, DIR/openssl.cnf. */
-static bool make_cert(const char *dir, const char *name, const char *cn)
+bool rs_test_make_cert(const char *dir, const char *name, const char *cn)
 {
     char *crt = rs_xasprintf("%s/%s.crt", dir, name);
     char *key = rs_xasprintf("%s/%s.key", dir, name);
@@ -83,7 +83,8 @@ static bool make_cert(const char *dir, const char *name, const char *cn)
 enum serve {
     SERVE_ECHO,                 /* read a line, write it back, close properly */
     SERVE_CUT,                  /* the handshake, then the socket closed under it */
-    SERVE_PQ                    /* as ECHO, with a post-quantum key exchange required */
+    SERVE_PQ,                   /* as ECHO, with a post-quantum key exchange required */
+    SERVE_PQ_LIFTED             /* as ECHO, the requirement made and then lifted */
 };
 
 /*
@@ -109,7 +110,12 @@ int test_tls_serve(char **args)
     (void)signal(SIGPIPE, SIG_IGN);
     rs_buf_init(&err);
     cfg = rs_tls_server_config(args[1], args[2], &err);
-    if (cfg && strcmp(args[3], "pq") == 0 && !rs_tls_require_post_quantum(cfg, &err))
+    if (cfg && strncmp(args[3], "pq", 2) == 0 && !rs_tls_require_post_quantum(cfg, &err))
+    {
+        rs_tls_config_free(cfg);
+        cfg = NULL;
+    }
+    if (cfg && strcmp(args[3], "pq-lifted") == 0 && !rs_tls_prefer_post_quantum(cfg, &err))
     {
         rs_tls_config_free(cfg);
         cfg = NULL;
@@ -151,9 +157,10 @@ static pid_t serve(const char *crt, const char *key, int fd, int other, enum ser
     {
         char  number[16];
         char *args[] = {(char *)rs_test_argv0, "--tls-serve", number, (char *)crt, (char *)key,
-                        how == SERVE_CUT  ? "cut"
-                        : how == SERVE_PQ ? "pq"
-                                          : "echo",
+                        how == SERVE_CUT         ? "cut"
+                        : how == SERVE_PQ        ? "pq"
+                        : how == SERVE_PQ_LIFTED ? "pq-lifted"
+                                                 : "echo",
                         NULL};
 
         (void)close(other);
@@ -318,6 +325,19 @@ static void handshakes(const char *dir)
         CHECK_CONTAINS(err.data ? err.data : "", "TLS handshake");
         (void)close(fd);
         CHECK(reap(pid) != 0);
+
+        TEST_CASE("tls: a requirement lifted lets a classical client in again");
+        t = classical ? dial(crt, key, classical, "localhost", SERVE_PQ_LIFTED, &pid, &fd, &err)
+                      : NULL;
+        CHECK(t && !rs_tls_post_quantum(t));
+        if (t)
+        {
+            CHECK(rs_tls_write(t, "tls12\n", 6));
+            CHECK_INT(rs_tls_read(t, buf, sizeof buf), 6);
+            rs_tls_close(t);
+        }
+        (void)close(fd);
+        CHECK_INT(reap(pid), 0);
         rs_tls_config_free(classical);
     }
 
@@ -372,7 +392,8 @@ void test_tls(void)
     if (!rs_test_argv0)
     {
         (void)printf("  - tls: this program cannot be found to run again; handshakes not run\n");
-    } else if (make_cert(dir, "proxy", "localhost") && make_cert(dir, "other", "localhost"))
+    } else if (rs_test_make_cert(dir, "proxy", "localhost") &&
+               rs_test_make_cert(dir, "other", "localhost"))
     {
         handshakes(dir);
     } else

@@ -221,7 +221,7 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
   start() {
     : > server.log
     "$BIN" --serve --listen 127.0.0.1:0 --cert cert.pem --key key.pem --grants proxy.d \
-      --staging "$WORK/staging" "$@" 2> server.log &
+      --staging "$WORK/staging" --config "$WORK/proxy.conf" "$@" 2> server.log &
     SERVER_PID=$!
     PORT=
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -277,7 +277,8 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
   mv proxy.d/.db01.tmp proxy.d/db01.conf
   kill -HUP "$SERVER_PID"
   sleep 1
-  contains "$(cat server.log)" "SIGHUP: reading the grants again" "SIGHUP reads them again"
+  contains "$(cat server.log)" "SIGHUP: reading the grants and the settings again" \
+    "SIGHUP reads them again"
   ask -H "Authorization: Bearer $(cat db01.token)" -d look /v1/db01/sessions
   is 201 "the new client is admitted"
   DB01_SESSION="$(printf '%s\n' "$OUT" | tail -n 1)"
@@ -667,7 +668,9 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
     contains "$ERR" "0 bytes new to the repository" "stores nothing twice"
     if [ "$(find dst/packs -name '*.idx' | wc -l)" = "$PACKS" ]; then ok; else fail "and adds no pack"; fi
     left "a capture with nothing new"
-    if [ -z "$(find staging -type f 2> /dev/null)" ]; then ok; else fail "the proxy's staging is left empty"; fi
+    # Nothing but the record of each client's key exchange (--tls-clients).
+    if [ -z "$(find staging -type f ! -name .tls-clients 2> /dev/null)" ]; then ok
+    else fail "the proxy's staging is left empty"; fi
 
     # A copy into it, as a capture is made: packs, then the snapshot.
     SRC2=
@@ -1086,7 +1089,7 @@ EOF
     if [ -n "$(sessions_staged)" ]; then ok; else fail "its staging is kept"; fi
     if [ "$(packs_of)" != "$BEFORE" ]; then ok; else fail "its packs are kept"; fi
     "$BIN" --serve --listen "127.0.0.1:$PORT" --cert cert.pem --key key.pem --grants proxy.d \
-      --staging "$WORK/staging" --lease 30 2> server.log &
+      --staging "$WORK/staging" --config "$WORK/proxy.conf" --lease 30 2> server.log &
     SERVER_PID=$!
     wait "$CPID"
     CSTATUS=$?
@@ -1326,6 +1329,91 @@ EOF
     printf '  - post-quantum TLS not tried: this curl cannot choose its key exchange\n'
   fi
   stop
+
+  # The settings file: what a program managing the proxy writes, in place of
+  # the service's command line. Read as it starts, and again as it changes.
+  printf 'post_quantum_tls = require\n' > proxy.conf
+  chmod 0644 proxy.conf
+  start
+  contains "$(cat server.log)" "post_quantum_tls=require config=$WORK/proxy.conf" \
+    "the settings file's post_quantum_tls is in force, and said so"
+  ask --curves X25519 /v1/
+  if [ "$CODE" != 200 ]; then ok; else fail "a classical client, required by the file"; fi
+  contains "$(cat server.log)" "reason=\"a post-quantum key exchange is required" \
+    "is refused, saying why"
+  # restate's own client: post-quantum whatever this machine's curl is.
+  if [ -n "${RUN+x}" ] && [ -f "$WORK/up01.token" ]; then
+    URL="https://127.0.0.1:$PORT/v1/up01"
+    expect 0 "restate through a proxy that requires a post-quantum key exchange" -- \
+      "${RUN[@]}" snapshots "${ON[@]}" "$URL"
+    contains "$(cat server.log)" "tls client=up01 peer=127.0.0.1" "its key exchange is logged"
+    contains "$(cat server.log)" "group=X25519MLKEM768 post_quantum=yes" \
+      "and is the hybrid post-quantum one"
+    expect 0 "restate features" -- "$RESTATE" features --json
+    contains "$OUT" '"post_quantum_tls": "X25519MLKEM768"' "restate says its client offers it"
+  fi
+  printf '# written by tests/cli/proxy.sh\npost_quantum_tls = prefer\n' > proxy.conf.new
+  chmod 0644 proxy.conf.new
+  mv proxy.conf.new proxy.conf
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    grep -q "config file=$WORK/proxy.conf post_quantum_tls=prefer" server.log && break
+    sleep 0.5
+  done
+  contains "$(cat server.log)" "config file=$WORK/proxy.conf post_quantum_tls=prefer" \
+    "a change to the file is seen, with no SIGHUP"
+  ask --curves X25519 /v1/
+  is 200 "and a classical client is let in again"
+  printf 'post_quantum_tls = always\n' > proxy.conf.new
+  chmod 0644 proxy.conf.new
+  mv proxy.conf.new proxy.conf
+  kill -HUP "$SERVER_PID"
+  sleep 3
+  contains "$(cat server.log)" "\"always\", not prefer or require\"; the settings in force are kept" \
+    "a file that is not good is said, and what is in force kept"
+  if [ "$(grep -c '"always", not prefer or require' server.log)" = 1 ]; then ok
+  else fail "and said once: $(grep -c '"always", not prefer' server.log) times"; fi
+  ask --curves X25519 /v1/
+  is 200 "the setting in force is still prefer"
+  stop
+  expect 2 "--serve with a settings file that is not good" -- \
+    "$BIN" --serve --listen 127.0.0.1:0 --cert cert.pem --key key.pem --grants proxy.d \
+    --staging "$WORK/staging" --config "$WORK/proxy.conf"
+  contains "$ERR" "line 1: post_quantum_tls is \"always\"" "is refused as it starts, saying where"
+  printf 'post_quantum_tls = require\nmax_sessions = 4\n' > proxy.conf
+  expect 2 "--serve with a key the settings file does not have" -- \
+    "$BIN" --serve --listen 127.0.0.1:0 --cert cert.pem --key key.pem --grants proxy.d \
+    --staging "$WORK/staging" --config "$WORK/proxy.conf"
+  contains "$ERR" "line 2: \"max_sessions\" is not a key it has" "names it"
+  printf 'post_quantum_tls = require\n' > proxy.conf
+  chmod 0666 proxy.conf
+  expect 2 "--serve with a settings file anyone may write" -- \
+    "$BIN" --serve --listen 127.0.0.1:0 --cert cert.pem --key key.pem --grants proxy.d \
+    --staging "$WORK/staging" --config "$WORK/proxy.conf"
+  contains "$ERR" "writable by no one else" "is refused"
+  chmod 0644 proxy.conf
+  start --post-quantum-tls prefer
+  contains "$(cat server.log)" "post_quantum_tls=require overridden=\"--post-quantum-tls prefer\"" \
+    "--post-quantum-tls wins over the file, and says so"
+  ask --curves X25519 /v1/
+  is 200 "a classical client, the file overridden"
+  stop
+  rm -f proxy.conf
+
+  # What each client's key exchange was, as the proxy recorded it.
+  expect 0 "--tls-clients" -- "$BIN" --tls-clients --staging "$WORK/staging"
+  if [ -n "${RUN+x}" ] && [ -f "$WORK/up01.token" ]; then
+    contains "$OUT" "up01: X25519MLKEM768 (post-quantum, TLSv1.3)" "names each client"
+    expect 0 "--tls-clients --json" -- "$BIN" --tls-clients --json --staging "$WORK/staging"
+    contains "$OUT" '"client": "up01", "group": "X25519MLKEM768", "post_quantum": true' \
+      "--json says it too"
+  fi
+  expect 0 "--tls-clients with none recorded" -- \
+    "$BIN" --tls-clients --json --staging "$WORK/missing"
+  contains "$OUT" '"clients": []' "lists none"
+  expect 2 "--tls-clients with an option it does not have" -- "$BIN" --tls-clients --all
+  expect 0 "--features" -- "$BIN" --features
+  contains "$OUT" '"config_keys": ["post_quantum_tls"]' "--features names the settings file's keys"
+  contains "$OUT" '"tls_clients": true' "and that it records each client's key exchange"
 else
   printf '  - --serve not run: it needs curl and openssl(1)\n'
   [ -s openssl.err ] && sed 's/^/      openssl: /' openssl.err | head -5

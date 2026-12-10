@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "commit.h"
+#include "conf.h"
 #include "confine.h"
 #include "grant.h"
 #include "quota.h"
@@ -33,6 +34,7 @@
 #include "serve.h"
 #include "sessions.h"
 #include "tlsconn.h"
+#include "tlsseen.h"
 #include "util.h"
 
 #define LISTEN_MAX   16
@@ -46,6 +48,10 @@
 static volatile sig_atomic_t got_stop;
 static volatile sig_atomic_t got_hup;
 static int                   wake[2] = { -1, -1 };
+
+/* Whether a post-quantum key exchange is required now: set by the listener
+ * as its settings are read, and each connection's process forked with it. */
+static bool pq_required;
 
 static void on_signal(int sig)
 {
@@ -315,6 +321,185 @@ static bool grants_changed(const struct grants *gs, const char *dir)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Settings: proxy.conf                                                     */
+/* ------------------------------------------------------------------------ */
+
+struct settings {
+    const char *path;
+    bool        flag_given; /* --post-quantum-tls was: it wins over the file */
+    bool        flag;       /* and said require */
+    bool        there;      /* the file was there when it was read */
+    time_t      mtime;      /* its, then */
+    ino_t       ino;
+    off_t       size;
+    time_t      at;         /* when it was read */
+    char       *said;       /* the error last said of it, said once */
+};
+
+/* The settings' error said, unless it was the last thing said of them. */
+static void settings_error(struct settings *st, const char *error, bool first)
+{
+    if (st->said && strcmp(st->said, error) == 0)
+    {
+        return;
+    }
+    free(st->said);
+    st->said = rs_xstrdup(error);
+    say("config error=\"%s\"%s", error, first ? "" : "; the settings in force are kept");
+}
+
+static const char *pq_word(bool require)
+{
+    return require ? "require" : "prefer";
+}
+
+/* The settings file read, and what it says put in force on `tls`. At the
+ * start (`first`) a file that is not good is a failure; later it is said,
+ * and what is in force is kept. */
+static bool read_settings(struct settings *st, struct rs_tls_config *tls, bool first)
+{
+    struct rs_proxy_conf c;
+    struct rs_buf        err;
+    struct stat          now;
+    bool                 want;
+    bool                 ok;
+
+    st->at = time(NULL);
+    st->there = stat(st->path, &now) == 0;
+    st->mtime = st->there ? now.st_mtime : 0;
+    st->ino = st->there ? now.st_ino : 0;
+    st->size = st->there ? now.st_size : 0;
+    rs_buf_init(&err);
+    if (!rs_proxy_conf_read(st->path, &c, &err))
+    {
+        settings_error(st, err.data ? err.data : st->path, first);
+        rs_buf_free(&err);
+        return false;
+    }
+    want = st->flag_given ? st->flag : c.post_quantum_tls_set && c.post_quantum_tls;
+    if (st->flag_given && c.post_quantum_tls_set && c.post_quantum_tls != st->flag)
+    {
+        say("config file=%s post_quantum_tls=%s overridden=\"--post-quantum-tls %s\"",
+            st->path, pq_word(c.post_quantum_tls), pq_word(st->flag));
+    }
+    if (!first && want == pq_required)
+    {
+        rs_buf_free(&err);
+        free(st->said);
+        st->said = NULL;
+        return true;
+    }
+    if (want)
+    {
+        ok = rs_tls_require_post_quantum(tls, &err);
+    } else
+    {
+        /* As a configuration is made, at the start: nothing to undo. */
+        ok = first || rs_tls_prefer_post_quantum(tls, &err);
+    }
+    if (!ok)
+    {
+        settings_error(st, err.data ? err.data : "TLS", first);
+        rs_buf_free(&err);
+        return false;
+    }
+    rs_buf_free(&err);
+    free(st->said);
+    st->said = NULL;
+    pq_required = want;
+    if (!first)
+    {
+        say("config file=%s post_quantum_tls=%s", st->path, pq_word(want));
+    }
+    return true;
+}
+
+/* Whether the settings file has changed since it was read: come, gone, or
+ * another file, or written since -- in the second it was read in, too. */
+static bool settings_changed(const struct settings *st)
+{
+    struct stat now;
+    bool        there = stat(st->path, &now) == 0;
+
+    if (there != st->there)
+    {
+        return true;
+    }
+    return there && (now.st_mtime != st->mtime || now.st_ino != st->ino ||
+                     now.st_size != st->size || now.st_mtime >= st->at);
+}
+
+/* ------------------------------------------------------------------------ */
+/* The key exchange each client made                                        */
+/* ------------------------------------------------------------------------ */
+
+/* The listener's record of them, and the staging directory it is kept in. */
+static struct rs_tls_seen *seen;
+static size_t              nseen;
+static const char         *seen_dir;
+
+static void seen_start(const char *staging)
+{
+    struct rs_buf err;
+
+    seen_dir = staging;
+    if (!staging)
+    {
+        return;
+    }
+    rs_buf_init(&err);
+    if (!rs_tls_seen_load(staging, &seen, &nseen, &err))
+    {
+        say("tls-clients error=\"%s\"; started again", err.data ? err.data : "");
+    }
+    rs_buf_free(&err);
+}
+
+/* "VERSION GROUP PEER" of `client`'s connection, noted and kept. */
+static void seen_note(const char *client, char *rest)
+{
+    char         *group = strchr(rest, ' ');
+    char         *peer = group ? strchr(group + 1, ' ') : NULL;
+    struct rs_buf err;
+
+    if (!peer)
+    {
+        return;
+    }
+    *group++ = '\0';
+    *peer++ = '\0';
+    if (!rs_tls_seen_note(&seen, &nseen, client, (int64_t)time(NULL), rest, group, peer) ||
+        !seen_dir)
+    {
+        return;
+    }
+    rs_buf_init(&err);
+    if (!rs_tls_seen_save(seen_dir, seen, nseen, &err))
+    {
+        say("tls-clients error=\"%s\"", err.data ? err.data : "");
+    }
+    rs_buf_free(&err);
+}
+
+/* Whether a handshake refused for `why` was refused for its key exchange:
+ * TLS 1.2, or no group with ML-KEM offered, where one is required. */
+static bool refused_for_key_exchange(const char *why)
+{
+    static const char *const words[] = { "no suitable key share", "unsupported protocol",
+                                         "no shared group", "wrong version number" };
+    size_t                   i;
+
+    for (i = 0; why && i < sizeof(words) / sizeof(words[0]); i++)
+    {
+        if (strstr(why, words[i]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ------------------------------------------------------------------------ */
 /* What a connection asks the listener                                      */
 /* ------------------------------------------------------------------------ */
 /*
@@ -332,6 +517,9 @@ static bool grants_changed(const struct grants *gs, const char *dir)
  *                                      CLIENT's, 1 if not -- the committer's question
  *   N CLIENT ID            renew       204 LEASE, or the status
  *   E CLIENT ID            end         the status
+ *   T CLIENT VERSION GROUP PEER
+ *                          tls         ok: the key exchange the connection
+ *                                      of CLIENT's made, noted
  *
  * Every word in them is one the connection's process has checked already:
  * a client's name, a session id, a kind's word, an upload's name. The
@@ -708,6 +896,8 @@ struct binding {
     char       *client_staging; /* STAGING/CLIENT, once bound */
     pid_t       committer;
     int         fd;             /* the committer's end, -1 while there is none */
+    struct rs_tls *tls;         /* the connection's TLS, for its key exchange */
+    const char    *peer;
 };
 
 /* The reason a committer's answer gave, as the protocol has it: one of the
@@ -794,6 +984,19 @@ static enum rs_proxy_bound bind_client(void *ctx, const struct rs_grant *g)
     int             pair[2];
     bool            ok;
 
+    const char     *group = rs_tls_group(b->tls)[0] ? rs_tls_group(b->tls) : "none";
+    struct asker    k;
+    char           *q;
+    char            a[16];
+
+    /* The key exchange the client made, now that it is known whose: in the
+     * log, and to the listener, which keeps each client's last. */
+    say("tls client=%s peer=%s version=%s group=%s post_quantum=%s", g->client, b->peer,
+        rs_tls_version(b->tls), group, rs_tls_post_quantum(b->tls) ? "yes" : "no");
+    q = rs_xasprintf("T %s %s %s %s\n", g->client, rs_tls_version(b->tls), group, b->peer);
+    k.fd = b->ipc_fd;
+    (void)ask(&k, q, a, sizeof(a));
+    free(q);
     /* Not made yet: the storage host's to make (restate init, or the
      * first capture there), and the client is told so. */
     if (stat(g->repository, &st) != 0 || !S_ISDIR(st.st_mode))
@@ -925,7 +1128,15 @@ static int serve_child(struct rs_tls_config *tls, int fd, int ipc, const char *p
     t = rs_tls_accept(tls, fd, &err);
     if (!t)
     {
-        say("tls-refused peer=%s error=\"%s\"", peer, err.data ? err.data : "");
+        if (pq_required && refused_for_key_exchange(err.data))
+        {
+            say("tls-refused peer=%s error=\"%s\" reason=\"a post-quantum key exchange is "
+                "required (X25519MLKEM768), and the client offered none\"", peer,
+                err.data ? err.data : "");
+        } else
+        {
+            say("tls-refused peer=%s error=\"%s\"", peer, err.data ? err.data : "");
+        }
         rs_buf_free(&err);
         free(k);
         return 1;
@@ -952,6 +1163,8 @@ static int serve_child(struct rs_tls_config *tls, int fd, int ipc, const char *p
     b.ipc_fd = ipc;
     b.staging = o->staging;
     b.fd = -1;
+    b.tls = t;
+    b.peer = peer;
     memset(&c, 0, sizeof(c));
     c.grants = gs->g;
     c.ngrants = gs->n;
@@ -1113,6 +1326,13 @@ static bool answer_child(struct child *c, char *q, const struct grants *gs,
     }
     *rest++ = '\0';
     client++;
+    if (q[0] == 'T')
+    {
+        seen_note(client, rest);
+        rs_buf_addstr(out, "ok\n");
+        free(copy);
+        return true;
+    }
     if (q[0] == 'O')
     {
         const struct rs_grant *g = rs_grants_find(gs->g, gs->n, client);
@@ -1585,6 +1805,7 @@ int rs_proxy_run(const struct rs_proxy_options *o)
     struct grants            gs;
     struct rs_buf            err;
     struct rs_sessions      *sessions;
+    struct settings          set;
     const char *const       *listen = o->nlisten ? o->listen : every;
     size_t                   nlisten = o->nlisten ? o->nlisten : 1;
     int                      lfds[LISTEN_MAX];
@@ -1613,11 +1834,6 @@ int rs_proxy_run(const struct rs_proxy_options *o)
         return RESTATE_EXIT_TROUBLE;
     }
     tls = rs_tls_server_config(o->cert, o->key, &err);
-    if (tls && o->post_quantum_tls && !rs_tls_require_post_quantum(tls, &err))
-    {
-        rs_tls_config_free(tls);
-        tls = NULL;
-    }
     if (!tls)
     {
         say("%s", err.data ? err.data : "TLS");
@@ -1625,6 +1841,16 @@ int rs_proxy_run(const struct rs_proxy_options *o)
         return RESTATE_EXIT_TROUBLE;
     }
     rs_buf_free(&err);
+    memset(&set, 0, sizeof(set));
+    set.path = o->config ? o->config : RS_PROXY_CONF;
+    set.flag_given = o->post_quantum_tls_given;
+    set.flag = o->post_quantum_tls;
+    if (!read_settings(&set, tls, true))
+    {
+        free(set.said);
+        rs_tls_config_free(tls);
+        return RESTATE_EXIT_TROUBLE;
+    }
     for (i = 0; i < nlisten; i++)
     {
         if (!listen_on(listen[i], lfds, &nl))
@@ -1671,10 +1897,13 @@ int rs_proxy_run(const struct rs_proxy_options *o)
     ch.hooked = hooked;
     sessions = rs_sessions_new(o->max_sessions, o->lease, staging, log_line, NULL);
     staging_start(staging, sessions, &gs);
+    seen_start(staging);
     say("started version=%s tls=\"%s\" confinement=\"%s\" max_connections=%u max_sessions=%u "
-        "lease=%u quota_hook=%s", RESTATE_VERSION, rs_tls_library(), rs_confine_how(), ch.max,
+        "lease=%u quota_hook=%s post_quantum_tls=%s config=%s%s", RESTATE_VERSION,
+        rs_tls_library(), rs_confine_how(), ch.max,
         o->max_sessions ? o->max_sessions : RS_PROXY_MAX_SESSIONS, rs_sessions_lease(sessions),
-        o->quota_hook ? o->quota_hook : "none");
+        o->quota_hook ? o->quota_hook : "none", pq_word(pq_required), set.path,
+        set.there ? "" : " (none)");
 
     while (!got_stop)
     {
@@ -1775,11 +2004,19 @@ int rs_proxy_run(const struct rs_proxy_options *o)
         if (got_hup)
         {
             got_hup = 0;
-            say("SIGHUP: reading the grants again");
+            say("SIGHUP: reading the grants and the settings again");
             read_grants(&gs, o->grants);
-        } else if (grants_changed(&gs, o->grants))
+            (void)read_settings(&set, tls, false);
+        } else
         {
-            read_grants(&gs, o->grants);
+            if (grants_changed(&gs, o->grants))
+            {
+                read_grants(&gs, o->grants);
+            }
+            if (settings_changed(&set))
+            {
+                (void)read_settings(&set, tls, false);
+            }
         }
         for (i = 0; ready > 0 && i < nl; i++)
         {
@@ -1802,6 +2039,10 @@ int rs_proxy_run(const struct rs_proxy_options *o)
     free(hooked);
     rs_grants_free(gs.g, gs.n);
     rs_tls_config_free(tls);
+    free(seen);
+    seen = NULL;
+    nseen = 0;
+    free(set.said);
     free(staging);
     (void)close(wake[0]);
     (void)close(wake[1]);

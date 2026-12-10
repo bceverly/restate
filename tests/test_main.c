@@ -374,6 +374,11 @@ int main(int argc, char **argv)
         free(self);
         return test_tls_serve(argv + 2);
     }
+    if (argc == 6 && strcmp(argv[1], "--https-serve") == 0)
+    {
+        free(self);
+        return test_https_serve(argv + 2);
+    }
     if (argc == 6 && strcmp(argv[1], "--confine-test") == 0)
     {
         free(self);
@@ -447,8 +452,11 @@ int main(int argc, char **argv)
     RUN(grant);
     RUN(request);
     RUN(remote);
+    RUN(httpsurl);
 #ifdef RS_WITH_PROXY
     RUN(tls);
+    RUN(https);
+    RUN(settings);
     RUN(serve);
     RUN(sessions);
     RUN(commit);

@@ -1942,7 +1942,7 @@ first capture or prune into it makes it the current kind.
 A repository can live on a NAS that each machine mounts over NFS or SMB --
 one directory per machine -- and restate opens no network connection of its
 own to get there (behind [restate-proxy](#storage-behind-restate-proxy),
-`curl` does). What it needs of that storage, and what the storage can do
+it does, with its own HTTPS client, post-quantum on every system). What it needs of that storage, and what the storage can do
 with it on its own:
 
 ```bash

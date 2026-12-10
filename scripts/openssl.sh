@@ -23,8 +23,11 @@
 #       clang, WINDOWS_CC's directory on PATH).
 #
 #   scripts/openssl.sh --cflags [KEY]    what to compile against it with
-#   scripts/openssl.sh --libs [KEY]      what to link restate with: libcrypto
-#   scripts/openssl.sh --ssl-libs [KEY]  what to link restate-proxy with
+#   scripts/openssl.sh --libs [KEY]      what to link restate with: libssl,
+#                                        for its own HTTPS client to
+#                                        restate-proxy, and libcrypto
+#   scripts/openssl.sh --ssl-libs [KEY]  what to link restate-proxy with: the
+#                                        same
 #   scripts/openssl.sh --version         the pinned version
 #   scripts/openssl.sh --dir [KEY]       where KEY's build is
 #
@@ -262,7 +265,7 @@ build)
     ;;
 --libs)
     dir="$(build_dir "$(key_of "${2:-}")")"
-    echo "$dir/libcrypto.a $(private_libs "$dir")"
+    echo "$dir/libssl.a $dir/libcrypto.a $(private_libs "$dir")"
     ;;
 --ssl-libs)
     dir="$(build_dir "$(key_of "${2:-}")")"
