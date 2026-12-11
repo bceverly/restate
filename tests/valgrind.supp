@@ -32,6 +32,21 @@
    ...
 }
 #
+# Resolving a host name goes through NSS the same way (restate's own HTTPS
+# client, src/https.c, connecting to restate-proxy, and its tests): hosts
+# modules such as libnss_mdns4_minimal are loaded with dlopen when "files"
+# does not answer -- for localhost's IPv6 address, where /etc/hosts names
+# ::1 only ip6-localhost, as Ubuntu's does -- and kept for the life of the
+# process. Only "reachable", only below getaddrinfo.
+{
+   nss-getaddrinfo
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:getaddrinfo
+   ...
+}
+#
 # OpenSSL 3, which restate-proxy and its tests link (never restate itself):
 # its one-time initialization makes locks and the default library context,
 # and frees them in OPENSSL_cleanup, which it registers to run at exit -- all

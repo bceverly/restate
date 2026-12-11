@@ -27,10 +27,12 @@
 # or not anything changed.
 #
 # What it needs configured (Settings > Secrets and variables > Actions):
-#   RESTATE_APP_ID           a GitHub App's ID, the App installed on this
-#                            repository with Contents and Pull requests read
-#                            and write: a variable, or a secret if that is
-#                            where it was put (an App's ID is not secret)
+#   RESTATE_APP_CLIENT_ID    a GitHub App's Client ID (Iv..., on the App's
+#                            settings page; not its numeric App ID), the App
+#                            installed on this repository with Contents and
+#                            Pull requests read and write: a variable, or a
+#                            secret if that is where it was put (it is not
+#                            secret)
 #   RESTATE_APP_PRIVATE_KEY  secret: that App's private key
 # A pull request or tag pushed with the workflow's own GITHUB_TOKEN starts no
 # other workflow -- no CI on the PR, no release on the tag -- so the App's
@@ -68,11 +70,11 @@ jobs:
     steps:
       - name: Check the App is configured
         env:
-          HAS_ID: ${{ (vars.RESTATE_APP_ID || secrets.RESTATE_APP_ID) != '' }}
+          HAS_ID: ${{ (vars.RESTATE_APP_CLIENT_ID || secrets.RESTATE_APP_CLIENT_ID) != '' }}
           HAS_KEY: ${{ secrets.RESTATE_APP_PRIVATE_KEY != '' }}
         run: |
           if [ "$HAS_ID" != true ]; then
-            echo "::error::RESTATE_APP_ID is not set, as a variable or a secret; see the top of .github/workflows/third-party.yml"
+            echo "::error::RESTATE_APP_CLIENT_ID is not set, as a variable or a secret; see the top of .github/workflows/third-party.yml"
           fi
           if [ "$HAS_KEY" != true ]; then
             echo "::error::RESTATE_APP_PRIVATE_KEY (secret) is not set; see the top of .github/workflows/third-party.yml"
@@ -85,7 +87,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.RESTATE_APP_ID || secrets.RESTATE_APP_ID }}
+          client-id: ${{ vars.RESTATE_APP_CLIENT_ID || secrets.RESTATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RESTATE_APP_PRIVATE_KEY }}
 
       # The whole history and every tag: the last release and its pin.
