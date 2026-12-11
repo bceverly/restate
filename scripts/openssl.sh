@@ -137,13 +137,15 @@ source_dir() {
     gzip -dc "$tarball" | (cd "$work" && tar -xf -)
     [ -d "$work/openssl-$VERSION" ] || die "$tarball does not hold openssl-$VERSION/"
     # Trimmed of what building the libraries never reads -- the tests and
-    # their submodules, the documentation, the demos -- leaving each
-    # build.info, which Configure reads in every directory whatever is
-    # turned off.
+    # their submodules, the documentation, the demos, the ctags settings --
+    # leaving each build.info, which Configure reads in every directory
+    # whatever is turned off. .ctags.d went because a packager's ignore
+    # rules dropped it (debian/source/options: *.d), and the tree that
+    # reached Launchpad was then not the whole one, and was refused.
     (
         cd "$work/openssl-$VERSION"
         rm -rf cloudflare-quiche oqs-provider pkcs11-provider python-ecdsa tlsfuzzer \
-               tlslite-ng wycheproof demos
+               tlslite-ng wycheproof demos .ctags.d
         for d in test fuzz doc; do
             find "$d" -type f ! -name build.info -exec rm -f {} +
             find "$d" -depth -type d -empty -exec rmdir {} +

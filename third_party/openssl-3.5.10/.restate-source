@@ -1,4 +1,4 @@
 OpenSSL 3.5.10 from https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
 sha256 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 trimmed of its tests, documentation and demos by scripts/openssl.sh
-files 676b7dd8de37c95c595d412c68ffd665b29adb7438993f9d77f1ee19f060b4ac
+files 4de796148dadbc977502a5a012ac9816a5ad041665c5602c774c790713328a9e
