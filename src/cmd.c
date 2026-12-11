@@ -2948,18 +2948,24 @@ struct said_signer {
 };
 
 /* Who signed it: with two signatures, the post-quantum one says, as the
- * stronger (and what "issuer" and "signer" then describe). */
-static void said_signer(const struct rs_options *o, const struct rs_repo *r, const char *name,
-                        const struct rs_buf *sig, struct said_signer *s)
+ * stronger (and what "issuer" and "signer" then describe). Judged by what
+ * was read already, the index `gz` and its signature `sig`: nothing is read
+ * again. False, and why in `err`, if the second signature, there, could not
+ * be read: nothing is then said of it. */
+static bool said_signer(const struct rs_options *o, const struct rs_repo *r, const char *name,
+                        const struct rs_buf *gz, const struct rs_buf *sig,
+                        struct said_signer *s, struct rs_buf *err)
 {
     struct rs_buf sig_pq;
-    struct rs_buf ignore;
     size_t        i;
 
     memset(s, 0, sizeof(*s));
     rs_buf_init(&sig_pq);
-    rs_buf_init(&ignore);
-    (void)rs_repo_index_sig_pq(r, name, &sig_pq, &ignore);
+    if (!rs_repo_index_sig_pq(r, name, &sig_pq, err))
+    {
+        rs_buf_free(&sig_pq);
+        return false;
+    }
     for (i = 0; i < 2; i++)
     {
         const struct rs_buf *one = i == 0 ? sig : &sig_pq;
@@ -2976,20 +2982,18 @@ static void said_signer(const struct rs_options *o, const struct rs_repo *r, con
                    s->sigs.sig[1].present ? s->sigs.sig[1].issuer : s->sigs.sig[0].issuer);
     if (o->ntrusted > 0)
     {
-        char         *ref = rs_xasprintf("%s" RS_REPO_SEP "%s", rs_repo_dir(r), name);
         char          digest[RS_SHA256_HEX_SIZE];
         struct rs_buf why;
 
         rs_buf_init(&why);
         s->checked = true;
         s->trusted = (sig->len > 0 || sig_pq.len > 0) &&
-                     rs_image_trust(ref, o->trusted, o->ntrusted, &s->sigs, &s->signer, digest,
-                                    &why);
+                     rs_image_trust_bytes(gz, sig, &sig_pq, o->trusted, o->ntrusted, &s->sigs,
+                                          &s->signer, digest, &why);
         rs_buf_free(&why);
-        free(ref);
     }
     rs_buf_free(&sig_pq);
-    rs_buf_free(&ignore);
+    return true;
 }
 
 static void signature_text(struct rs_buf *text, bool is_signed, const struct said_signer *s)
@@ -3076,6 +3080,7 @@ int rs_cmd_snapshots(const struct rs_options *o)
     char          **names;
     size_t          n;
     size_t          i;
+    size_t          unreadable = 0;
     bool            busy;
     bool            ok;
 
@@ -3098,6 +3103,8 @@ int rs_cmd_snapshots(const struct rs_options *o)
         struct rs_buf         sig;
         struct rs_buf         gz;
         struct said_signer    said;
+        struct rs_buf         unread;
+        bool                  sigs_read;
         uint64_t              files = 0;
         uint64_t              bytes = 0;
         uint64_t              fresh = 0;
@@ -3107,8 +3114,17 @@ int rs_cmd_snapshots(const struct rs_options *o)
         rs_buf_reset(&err);
         rs_buf_init(&sig);
         rs_buf_init(&gz);
-        (void)rs_repo_index_bytes(r, names[i], &gz, &sig, &err);
-        said_signer(o, r, names[i], &sig, &said);
+        rs_buf_init(&unread);
+        /* Its signatures not read -- the proxy unreachable, a file there not
+         * readable -- are never said to be none: what was not read is said
+         * so, and the run fails once it has listed the rest. */
+        sigs_read = rs_repo_index_bytes(r, names[i], &gz, &sig, &unread) &&
+               said_signer(o, r, names[i], &gz, &sig, &said, &unread);
+        if (!sigs_read)
+        {
+            memset(&said, 0, sizeof(said));
+            unreadable++;
+        }
         rs_buf_reset(&err);
         if (rs_repo_info(r, names[i], &info, &err))
         {
@@ -3124,7 +3140,14 @@ int rs_cmd_snapshots(const struct rs_options *o)
             rs_buf_addstr(&text, "; ");
             human_size(&text, fresh);
             rs_buf_addstr(&text, " new");
-            signature_text(&text, sig.len > 0, &said);
+            if (sigs_read)
+            {
+                signature_text(&text, sig.len > 0, &said);
+            } else
+            {
+                rs_buf_addf(&text, "; its signatures not read: %s",
+                            unread.data ? unread.data : "?");
+            }
             rs_buf_addc(&text, '\n');
             rs_jobj_str(j, "host", rs_jobject_str(&info, "host"));
             rs_jobj_str(j, "created", rs_jobject_str(&info, "created"));
@@ -3137,8 +3160,17 @@ int rs_cmd_snapshots(const struct rs_options *o)
             rs_buf_addf(&text, "%s  (no summary: %s)\n", names[i], err.data);
             rs_jobj_str(j, "error", err.data);
         }
-        rs_jobj_bool(j, "signed", sig.len > 0);
-        signature_json(j, &said);
+        if (sigs_read)
+        {
+            rs_jobj_bool(j, "signed", sig.len > 0);
+            signature_json(j, &said);
+        } else
+        {
+            /* Neither "signed" nor "trusted": what was not read is not
+             * said to be either. */
+            rs_jobj_str(j, "signature_error", unread.data ? unread.data : "?");
+        }
+        rs_buf_free(&unread);
         rs_buf_free(&sig);
         rs_buf_free(&gz);
     }
@@ -3172,6 +3204,13 @@ int rs_cmd_snapshots(const struct rs_options *o)
     }
     ok = output_close(&out, ok);
     rs_buf_free(&text);
+    if (ok && unreadable > 0)
+    {
+        rs_error("%s: the signatures of %zu snapshot%s could not be read (each says why); the "
+                 "list is not whole",
+                 o->args[0], unreadable, unreadable == 1 ? "" : "s");
+        ok = false;
+    }
     return ok ? RESTATE_EXIT_OK : RESTATE_EXIT_TROUBLE;
 }
 

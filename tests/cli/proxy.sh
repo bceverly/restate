@@ -745,9 +745,14 @@ EOF
         "${RUN[@]}" capture -q -r tree3 --os=linux --encrypt-to enc.pub "${EON[@]}" -o "$EURL"
       expect 0 "the encrypted repository is whole on the storage host" -- \
         "$RESTATE" check --metadata-only edst
+      MARK=$(($(wc -l < server.log) + 1))
       expect 0 "its signature holds, read through the proxy" -- \
         "${RUN[@]}" snapshots --json --trusted-key signer.pub "${EON[@]}" "$EURL"
       contains "$OUT" '"trusted": true' "by the key that signed it"
+      # Judged by what the listing read: one session, not one more for each
+      # snapshot, each listing the repository again (before 5.5.1).
+      opened="$(tail -n "+$MARK" server.log | grep -c 'session-open client=en01')"
+      if [ "$opened" = 1 ]; then ok; else fail "one session for the listing, not $opened"; fi
       left "an encrypted capture"
       # What a restore of an encrypted repository fetches is whole packs, to
       # decrypt: with --check-first, each still crosses once.

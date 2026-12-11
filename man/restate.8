@@ -3645,6 +3645,14 @@ it checks each signature against those keys, and says whether it is good
 and whose
 .RB ( signer ,
 .BR signer_name ).
+A snapshot whose signatures could not be read is never said to be unsigned:
+it says why, with
+.B signature_error
+in place of
+.B signed
+and
+.BR trusted ,
+and the run exits 2 once it has listed the rest.
 .PP
 An image is compressed by
 .BR pigz (1)

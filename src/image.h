@@ -280,6 +280,17 @@ bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
                     char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why);
 
 /*
+ * rs_image_trust of what has been read already: the index part, its
+ * signature and its post-quantum second (each empty if there is none).
+ * Nothing is read: a snapshot's, through restate-proxy, is not asked for
+ * again.
+ */
+bool rs_image_trust_bytes(const struct rs_buf *index_part, const struct rs_buf *sig,
+                          const struct rs_buf *sig_pq, const char *const *trusted, size_t n,
+                          struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
+                          char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why);
+
+/*
  * Whether the image at `path` is signed by one of the keys in the files
  * `trusted` (gpg --export, armored or not). True, with who signed it in
  * `signer`, if it is; otherwise false, and why not in `why`: "it is not

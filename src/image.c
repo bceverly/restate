@@ -1854,64 +1854,46 @@ static void sig_issuer(const struct rs_buf *sig, char *issuer)
     }
 }
 
-bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
-                    struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
-                    char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why)
+bool rs_image_trust_bytes(const struct rs_buf *index_part, const struct rs_buf *sig,
+                          const struct rs_buf *sig_pq, const char *const *trusted, size_t n,
+                          struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
+                          char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why)
 {
     struct rs_image_sigs mine;
-    struct rs_buf        index_part;
-    struct rs_buf        sig[2];
+    const struct rs_buf *two[2];
     bool                 judge[2];
     bool                 trust_pgp = false;
     bool                 trust_pq = false;
     size_t               i;
     bool                 ok;
 
+    two[0] = sig;
+    two[1] = sig_pq;
     sigs = sigs ? sigs : &mine;
     memset(sigs, 0, sizeof(*sigs));
     memset(signer, 0, sizeof(*signer));
-    digest[0] = '\0';
-    rs_buf_init(&index_part);
-    rs_buf_init(&sig[0]);
-    rs_buf_init(&sig[1]);
-    if (!rs_image_signed_bytes(path, &index_part, &sig[0], why))
-    {
-        rs_buf_reset(why);
-        rs_buf_addstr(why, "it is not signed");
-        rs_buf_free(&index_part);
-        return false;
-    }
-    rs_sha256_hex(index_part.data ? index_part.data : "", index_part.len, digest);
-    {
-        struct rs_buf ignore;
-
-        rs_buf_init(&ignore);
-        (void)rs_image_signature_pq(path, &sig[1], &ignore);
-        rs_buf_free(&ignore);
-    }
+    rs_sha256_hex(index_part->data ? index_part->data : "", index_part->len, digest);
     for (i = 0; i < 2; i++)
     {
-        sigs->sig[i].present = sig[i].len > 0;
-        sigs->sig[i].post_quantum = sig[i].len > 0 && rs_sign_detect(sig[i].data, sig[i].len);
-        sig_issuer(&sig[i], sigs->sig[i].issuer);
+        sigs->sig[i].present = two[i]->len > 0;
+        sigs->sig[i].post_quantum =
+            two[i]->len > 0 && rs_sign_detect(two[i]->data, two[i]->len);
+        sig_issuer(two[i], sigs->sig[i].issuer);
     }
-    if (sig[0].len == 0 && sig[1].len == 0)
+    if (sig->len == 0 && sig_pq->len == 0)
     {
         rs_buf_addstr(why, "it is not signed");
-        rs_buf_free(&index_part);
         return false;
     }
 
     /* Signed once, as every restate before 5.4 signs: that signature is
      * judged against all the keys given, as it always was. */
-    if (sig[1].len == 0)
+    if (sig_pq->len == 0)
     {
         sigs->sig[0].checked = true;
-        ok = check_signature(&index_part, &sig[0], trusted, n, signer, why);
+        ok = check_signature(index_part, sig, trusted, n, signer, why);
         sigs->sig[0].good = ok;
         sigs->sig[0].signer = *signer;
-        rs_buf_free(&index_part);
-        rs_buf_free(&sig[0]);
         return ok;
     }
 
@@ -1937,7 +1919,7 @@ bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
     }
     for (i = 0; ok && i < 2; i++)
     {
-        judge[i] = sig[i].len > 0 && (sigs->sig[i].post_quantum ? trust_pq : trust_pgp);
+        judge[i] = two[i]->len > 0 && (sigs->sig[i].post_quantum ? trust_pq : trust_pgp);
     }
     if (ok && !judge[0] && !judge[1])
     {
@@ -1955,7 +1937,7 @@ bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
         }
         rs_buf_init(&one);
         sigs->sig[i].checked = true;
-        sigs->sig[i].good = check_signature(&index_part, &sig[i], trusted, n,
+        sigs->sig[i].good = check_signature(index_part, two[i], trusted, n,
                                             &sigs->sig[i].signer, &one);
         if (!sigs->sig[i].good)
         {
@@ -1972,6 +1954,40 @@ bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
          * judged, as the stronger. */
         *signer = sigs->sig[1].good ? sigs->sig[1].signer : sigs->sig[0].signer;
     }
+    return ok;
+}
+
+bool rs_image_trust(const char *path, const char *const *trusted, size_t n,
+                    struct rs_image_sigs *sigs, struct rs_pgp_signer *signer,
+                    char digest[RS_SHA256_HEX_SIZE], struct rs_buf *why)
+{
+    struct rs_buf index_part;
+    struct rs_buf sig[2];
+    struct rs_buf ignore;
+    bool          ok;
+
+    if (sigs)
+    {
+        memset(sigs, 0, sizeof(*sigs));
+    }
+    memset(signer, 0, sizeof(*signer));
+    digest[0] = '\0';
+    rs_buf_init(&index_part);
+    rs_buf_init(&sig[0]);
+    rs_buf_init(&sig[1]);
+    if (!rs_image_signed_bytes(path, &index_part, &sig[0], why))
+    {
+        rs_buf_reset(why);
+        rs_buf_addstr(why, "it is not signed");
+        rs_buf_free(&index_part);
+        rs_buf_free(&sig[0]);
+        return false;
+    }
+    rs_buf_init(&ignore);
+    (void)rs_image_signature_pq(path, &sig[1], &ignore);
+    rs_buf_free(&ignore);
+    ok = rs_image_trust_bytes(&index_part, &sig[0], &sig[1], trusted, n, sigs, signer, digest,
+                              why);
     rs_buf_free(&index_part);
     rs_buf_free(&sig[0]);
     rs_buf_free(&sig[1]);

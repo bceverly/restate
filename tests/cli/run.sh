@@ -1274,6 +1274,19 @@ contains "$OUT" '"signer_name": "dskey"' "and names the key"
 expect 0 "snapshots, no key at all" -- "$BIN" snapshots --json dsrepo
 contains "$OUT" "\"issuer\": \"$(sed -n 's/^id //p' dskey.pub)\"" "names the key the signature claims"
 dssig="$(find dsrepo/snapshots -name index.sig | head -n 1)"
+# A signature that cannot be read is never said to be none: the snapshot
+# says why, with neither "signed" nor "trusted", and the run fails.
+if [ "$(id -u)" != 0 ]; then
+  chmod u-r "$dssig"
+  expect 2 "snapshots, a signature that cannot be read" -- \
+    "$BIN" snapshots --json --trusted-key dskey.pub dsrepo
+  contains "$OUT" '"signature_error": ' "says its signatures were not read"
+  lacks "$OUT" '"signed": false' "never that it is unsigned"
+  contains "$ERR" "could not be read" "and the run says the list is not whole"
+  expect 2 "the text says so too" -- "$BIN" snapshots dsrepo
+  contains "$OUT" "its signatures not read" "of that snapshot"
+  chmod u+r "$dssig"
+fi
 chmod u+w "$dssig" "$(dirname "$dssig")" 2> /dev/null
 sed 's/^time \([0-9]*\)$/time 1\1/' "$dssig" > dssig.tmp && cat dssig.tmp > "$dssig"
 expect 4 "a post-quantum signature whose time was changed" -- \

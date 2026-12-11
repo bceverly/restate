@@ -412,6 +412,10 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    interrupted read for a timeout. `features` says
    `proxy_client.session_recovery`, `restate-proxy --features`
    `session_expired`.
+   5.5.1: `snapshots --trusted-key` judges each snapshot by what its listing
+   read, in its one session -- 40 snapshots through the proxy took 3 min 10 s
+   and 81 sessions, now 8 s and one -- and a snapshot whose signatures could
+   not be read says so (`signature_error`, exit 2), never that it is unsigned.
 
 ## Done — 0.1
 
