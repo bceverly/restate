@@ -1382,7 +1382,11 @@ static SSL_CTX *make_ctx(struct run *r)
      * set here, so that it stays what OpenSSL 3.5 and later offer. */
     (void)SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION | SSL_OP_NO_COMPRESSION);
     (void)SSL_CTX_set_alpn_protos(ctx, alpn, sizeof(alpn) - 1);
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    /* Verification on: the peer's chain, against the CAs loaded below, and
+     * its name (SSL_set1_host, in conn_open). semgrep's
+     * openssl-disabled-cert-validation takes any call to SSL_CTX_set_verify
+     * for turning it off, VERIFY_PEER included: this line alone is exempt. */
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL); /* nosemgrep */
     if (r->o->ca_file)
     {
 #ifdef _WIN32
