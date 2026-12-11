@@ -145,7 +145,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          TIMEOUT_MINUTES: "60"
+          TIMEOUT_MINUTES: "180"
         run: |
           set -euo pipefail
           WANTED="CI Security CodeQL"
