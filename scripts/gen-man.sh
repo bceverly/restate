@@ -2161,14 +2161,31 @@ does, and adds the
 .I post\-quantum
 line to the marker before the first file is replaced.
 .B \-\-dry\-run
-needs no key, and says how many files it would rekey and how long ago they
-were written, for storage that charges for rewriting what is young
+needs no secret key, only the new public keys
+.RB ( \-\-encrypt\-to ,
+to count the files sealed to them already), and says how many files it would
+rekey and how long ago they were written, for storage that charges for
+rewriting what is young
 .RB ( \-\-json :
 the files and bytes of each 30\-day band). A rekeyed file is read with the
 post\-quantum secret key and gpg, which is given the session key through a
 pipe: the old OpenPGP secret key is not needed again. A rekey wraps the key
 again and does not encrypt the data again: a copy taken before it is as
 breakable as it was.
+.PP
+A snapshot's signatures are over its index as stored, which a rekey
+rewrites. Each signed snapshot it rewrites is signed again with the keys
+.B \-\-sign\-with
+gives, one of each kind for a snapshot signed twice, once each signature
+there is checked to be a good one by the key of its kind; one that is not is
+never signed again, and that snapshot is named and left as it is (exit
+status 3). Without a key for each kind of signature it would leave bad, a
+rekey refuses before it changes anything;
+.B \-\-drop\-signatures
+removes those signatures instead.
+.B restate sign
+replaces a signature by the same key that no longer holds over the index, as
+a rekey before 5.5 left them.
 .PP
 A repository behind
 .BR restate\-proxy (8)
@@ -2179,7 +2196,8 @@ and names the new keys in
 The client reads the start of each file and decrypts its session key with
 the old secret key, which never leaves it. It sends the proxy only the new
 header, and the proxy puts it in place of the old key packets, keeping those
-first in its staging. On the storage host,
+first in its staging; a signed snapshot's new signatures go the same way,
+which takes a restate\-proxy of 5.5 or later. On the storage host,
 .B \-\-undo
 .I DIR
 puts back what the proxy kept in
@@ -2355,7 +2373,14 @@ however it ends \-
 included \- so the next run does not find the repository busy. A proxy with
 the repository busy, or with as many sessions open as it allows, is exit 5,
 busy, for a job to try again, as a busy share is \- a capture already
-running there among them; and a run that failed on
+running there among them. A session whose lease ran out while this machine
+slept, or the run was stopped, is gone, with what it held: a run that only
+reads opens another and goes on, saying so, and any other \- a capture, a
+rekey \- is exit 5, with
+.B proxy_reason
+.BR session-expired ,
+to be run again; what could not be read for it is never taken for a file
+that is not there. A run that failed on
 what the proxy refused says the proxy's word for it in its result,
 .B proxy_reason
 (see RESULTS). What is read of a repository through a proxy is kept in this

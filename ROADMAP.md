@@ -392,6 +392,26 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    is applied as it changes; each connection's group is logged with its
    client and kept for `restate-proxy --tls-clients [--json]`; a refusal
    is logged with its reason.
+7. **5.5: a rekey keeps signed snapshots signed; a sleeping client's session**
+   (built, from SysManage's lab). A rekey rewrites a signed snapshot's
+   index, and so left its signatures bad: `rekey --sign-with` (a job's
+   `sign_with`) now signs each index it rewrites again, after checking the
+   old signature is good by that key, and refuses up front, rekeying
+   nothing, if a signed snapshot has a kind of signature it has no key for,
+   unless `--drop-signatures` removes them. Through the proxy, the rekey
+   session takes the signatures too (`Restate-Takes: signatures`; `--undo`
+   puts back the old ones). `restate sign` replaces a same-key signature
+   that no longer verifies. `features` and `restate-proxy --features` say
+   `rekey_resign`.
+   A session whose lease ran out while the client slept was answered `404
+   not-found`, which a run took for files not there. restate-proxy 5.5
+   answers `session-expired`; restate 5.5 tells the two apart (with an old
+   proxy too, by a renew), reopens a read or look session and goes on, ends
+   a capture or rekey with exit 5 and `proxy_reason` `session-expired`, and
+   renews by the wall clock. A stopped and continued run no longer takes the
+   interrupted read for a timeout. `features` says
+   `proxy_client.session_recovery`, `restate-proxy --features`
+   `session_expired`.
 
 ## Done — 0.1
 

@@ -806,3 +806,141 @@ bool rs_sign_with(const char *keyfile, const char *datafile, struct rs_buf *sig,
     }
     return rs_pgp_sign(keyfile, datafile, sig, signer, err);
 }
+
+/* rs_signing_open's: the key, of either kind, and a directory of its own for
+ * the bytes signed and checked, which gpg reads from files. */
+struct rs_signing {
+    const char            *keyfile;
+    bool                   post_quantum;
+    char                   id[17];      /* a post-quantum key's */
+    struct rs_pgp_signing *pgp;         /* an OpenPGP key's */
+    char                  *dir;
+    unsigned               seq;
+};
+
+struct rs_signing *rs_signing_open(const char *keyfile, struct rs_buf *err)
+{
+    struct rs_signing *s = rs_xcalloc(1, sizeof(*s));
+
+    s->keyfile = keyfile;
+    s->post_quantum = rs_sign_file_kind(keyfile) != RS_SIGN_NOT_OURS;
+    s->dir = rs_pgp_home(err);
+    if (s->dir && !s->post_quantum)
+    {
+        s->pgp = rs_pgp_signing_open(keyfile, err);
+    }
+    if (!s->dir || (s->post_quantum ? !rs_sign_key_id(keyfile, s->id, err) : s->pgp == NULL))
+    {
+        rs_signing_close(s);
+        return NULL;
+    }
+    return s;
+}
+
+void rs_signing_close(struct rs_signing *s)
+{
+    if (s)
+    {
+        rs_pgp_signing_close(s->pgp);
+        if (s->dir)
+        {
+            rs_pgp_home_remove(s->dir);
+        }
+        free(s);
+    }
+}
+
+bool rs_signing_post_quantum(const struct rs_signing *s)
+{
+    return s->post_quantum;
+}
+
+const char *rs_signing_file(const struct rs_signing *s)
+{
+    return s->keyfile;
+}
+
+/* `len` bytes into a new file of s->dir, its name returned; NULL, with why. */
+static char *signing_put(struct rs_signing *s, const char *what, const void *data, size_t len,
+                         struct rs_buf *err)
+{
+    char *path = rs_xasprintf("%s/%s%u", s->dir, what, s->seq++);
+    int   fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    bool  ok = fd >= 0 && rs_write_all(fd, data ? data : "", len);
+
+    if (fd >= 0 && close(fd) != 0)
+    {
+        ok = false;
+    }
+    if (!ok)
+    {
+        rs_buf_addf(err, "%s: %s", path, strerror(errno));
+        (void)unlink(path);
+        free(path);
+        return NULL;
+    }
+    return path;
+}
+
+bool rs_signing_sign(struct rs_signing *s, const void *data, size_t len, struct rs_buf *sig,
+                     struct rs_pgp_signer *signer, struct rs_buf *err)
+{
+    char *file = signing_put(s, "data", data, len, err);
+    bool  ok;
+
+    memset(signer, 0, sizeof(*signer));
+    rs_buf_reset(sig);
+    if (!file)
+    {
+        return false;
+    }
+    ok = s->post_quantum ? rs_sign_make(s->keyfile, file, sig, signer, err)
+                         : rs_pgp_signing_sign(s->pgp, file, sig, signer, err);
+    (void)unlink(file);
+    free(file);
+    return ok;
+}
+
+enum rs_pgp_checked rs_signing_check(struct rs_signing *s, const void *data, size_t len,
+                                     const void *sig, size_t siglen, struct rs_buf *why)
+{
+    enum rs_pgp_checked verdict = RS_PGP_CHECKED_OTHER;
+
+    if (s->post_quantum)
+    {
+        struct rs_pgp_signer signer;
+        char                 id[17];
+        const char          *keys[] = { s->keyfile };
+
+        if (!rs_sign_detect(sig, siglen))
+        {
+            rs_buf_addstr(why, "not a post-quantum signature");
+        } else if (rs_sign_check(keys, 1, data, len, sig, siglen, &signer, why))
+        {
+            verdict = RS_PGP_CHECKED_GOOD;
+        } else if (rs_sign_issuer(sig, siglen, id) && strcmp(id, s->id) == 0)
+        {
+            verdict = RS_PGP_CHECKED_BAD;
+        }
+    } else if (rs_sign_detect(sig, siglen))
+    {
+        rs_buf_addstr(why, "not an OpenPGP signature");
+    } else
+    {
+        char *file = signing_put(s, "data", data, len, why);
+        char *sigfile = file ? signing_put(s, "sig", sig, siglen, why) : NULL;
+
+        if (sigfile)
+        {
+            verdict = rs_pgp_signing_check(s->pgp, file, sigfile, why);
+            (void)unlink(sigfile);
+        }
+        if (file)
+        {
+            (void)unlink(file);
+        }
+        free(file);
+        free(sigfile);
+    }
+    return verdict;
+}

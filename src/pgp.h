@@ -174,6 +174,31 @@ bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
                  struct rs_pgp_signer *signer, struct rs_buf *err);
 
 /*
+ * rs_pgp_sign's work, for more than one signature by the same key: the key
+ * imported once into a GnuPG home of its own, so a passphrase is asked for
+ * once, however many are made. NULL, with why, if gpg cannot import it.
+ * rs_pgp_signing_close removes the home.
+ */
+struct rs_pgp_signing;
+struct rs_pgp_signing *rs_pgp_signing_open(const char *keyfile, struct rs_buf *err);
+void                   rs_pgp_signing_close(struct rs_pgp_signing *s);
+
+/* A detached signature over the file `data`, as rs_pgp_sign makes one. */
+bool rs_pgp_signing_sign(struct rs_pgp_signing *s, const char *data, struct rs_buf *sig,
+                         struct rs_pgp_signer *signer, struct rs_buf *err);
+
+/* What the detached signature in the file `sigfile` over `data` is: good by
+ * the key, made by the key but not over these bytes, or anything else -- by
+ * another key, or not a signature -- with why not into `why`. */
+enum rs_pgp_checked {
+    RS_PGP_CHECKED_GOOD,
+    RS_PGP_CHECKED_BAD,
+    RS_PGP_CHECKED_OTHER
+};
+enum rs_pgp_checked rs_pgp_signing_check(const struct rs_pgp_signing *s, const char *data,
+                                         const char *sigfile, struct rs_buf *why);
+
+/*
  * The OpenPGP secret keys in the `n` files `keyfiles` (gpg
  * --export-secret-keys, armored or not) imported into a GnuPG home made for
  * them -- in memory where the system has a place for that -- which every gpg

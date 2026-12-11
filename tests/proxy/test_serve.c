@@ -501,9 +501,17 @@ static void test_reading(const struct rs_grant *grant)
     CHECK_STR(last_kind, "append");
     CHECK_CONTAINS(out, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\n");
     CHECK_CONTAINS(out, "Restate-Session: " SID_READ "\r\nRestate-Lease: 300\r\n");
+    CHECK(strstr(out, "Restate-Takes") == NULL);
     CHECK_CONTAINS(out, "\r\n\r\n" SID_READ "\n");
     /* The body read, the connection goes on to the next request. */
     CHECK_CONTAINS(out, "restate-proxy 1\n");
+    free(out);
+    free(log);
+    /* A rekey session's answer says it takes signatures too (5.5). */
+    out = ask(grant, "POST /v1/web01/sessions HTTP/1.1\r\nHost: p\r\n" AUTH
+                     "Content-Length: 5\r\n\r\nrekey", &log);
+    CHECK_STR(last_kind, "rekey");
+    CHECK_CONTAINS(out, "\r\nRestate-Takes: signatures\r\n");
     free(out);
     free(log);
     {
@@ -589,11 +597,22 @@ static void test_reading(const struct rs_grant *grant)
     CHECK(strstr(out, "204 No Content\r\nContent-Length") == NULL);
     CHECK_CONTAINS(out, "HTTP/1.1 401 Unauthorized\r\n");
     CHECK_CONTAINS(out, "HTTP/1.1 404 Not Found\r\n");
+    /* A session gone is said to be, apart from a file not there (5.5). */
+    CHECK_CONTAINS(out, "Restate-Reason: session-expired\r\n");
     /* The log names no session: its id is a secret of its client's. */
     CHECK_CONTAINS(log, "target=/v1/web01/sessions/-/renew status=204");
     CHECK_CONTAINS(log, "target=/v1/web01/sessions/-/end status=204");
     CHECK(strstr(log, SID_READ) == NULL);
     CHECK(strstr(log, "dddddddddddddddddddddddddddddddd") == NULL);
+    free(out);
+    free(log);
+
+    TEST_CASE("serve: a request in a session that is gone says so, not that a file is not there");
+    out = ask(grant, GET("/v1/web01/f/packs/P-0.tar.gz", IN("dddddddddddddddddddddddddddddddd")),
+              &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 404 Not Found\r\n");
+    CHECK_CONTAINS(out, "Restate-Reason: session-expired\r\n");
+    CHECK_CONTAINS(out, "its lease ran out");
     free(out);
     free(log);
 
@@ -870,6 +889,23 @@ static void test_writing(const struct rs_grant *grants)
     CHECK_STR(got, "hdr");
     free(got);
     free(path);
+    free(out);
+    free(log);
+    /* A snapshot's signature, made again over its rekeyed index (5.5): sent
+     * the same way, and nothing at all for its removal. */
+    out = ask(grants, REKEY(SID_REKEY, "snapshots/S/index.sig.pq", "Content-Length: 0\r\n", ""),
+              &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 201 Created\r\n");
+    CHECK_STR(last_commit_name, "rekey/snapshots/S/index.sig.pq");
+    path = rs_xasprintf("%s/web01/" SID_REKEY "/rekey-header", dir);
+    got = rs_test_slurp(path);
+    CHECK_STR(got, "");
+    free(got);
+    free(path);
+    free(out);
+    free(log);
+    out = ask(grants, REKEY(SID_REKEY, "snapshots/S/kit", "Content-Length: 0\r\n", ""), &log);
+    CHECK_CONTAINS(out, "HTTP/1.1 400 Bad Request\r\n");
     free(out);
     free(log);
     commit_answer = 422;

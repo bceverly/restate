@@ -45,6 +45,8 @@ struct fake {
     int         commits;
     int         pack_status; /* what a pack's commit is answered, if not 0 */
     bool        take_once;  /* the next snapshot's name is taken as it commits */
+    const char *expired;    /* the session gone: everything in it 404, this reason */
+    int         opens;      /* sessions opened */
 };
 
 /* `from` moved to `to`, making the directory it goes in. */
@@ -151,6 +153,13 @@ static void fake_set(struct fake *f, bool busy, bool silent)
 }
 
 /* What the fake answers a pack's commit from now on: 0 for as it should. */
+/* The session `f` holds lapsed, as its lease ran out: each request in it is
+ * answered 404 with `reason` until another is opened. */
+static void fake_expire(struct fake *f, const char *reason)
+{
+    f->expired = reason;
+}
+
 static void fake_pack_status(struct fake *f, int status)
 {
     f->pack_status = status;
@@ -242,9 +251,18 @@ static void answer(struct fake *f, const char *url, const char *auth, const char
         status = 401;
         reason = "unauthorized";
         rs_buf_addstr(&body, "no good token\n");
+    } else if (f->expired && !(method && strcmp(path, "/sessions") == 0))
+    {
+        /* Its lease ran out: a proxy of 5.5 says so, one before says only
+         * not-found, as for a file not there. */
+        status = 404;
+        reason = f->expired;
+        f->renews += strstr(path, "/renew") != NULL;
     } else if (method && strcmp(path, "/sessions") == 0)
     {
         (void)snprintf(f->kind, sizeof(f->kind), "%s", data ? data : "");
+        f->opens++;
+        f->expired = NULL;
         status = f->busy ? 423 : 201;
         reason = f->busy ? "busy" : NULL;
         rs_buf_addstr(&body, f->busy ? "the repository is busy\n" : SID "\n");
@@ -556,6 +574,16 @@ static void remote_answers(void)
     CHECK(rs_remote_parse_headers("HTTP/2 404\nRestate-Reason: Not Found\n", 37, &a));
     CHECK_INT(a.status, 404);
     CHECK_STR(a.reason, "");
+    CHECK(!a.takes_signatures);
+    {
+        const char *takes = "HTTP/1.1 201 Created\r\nRestate-Takes: other, signatures\r\n";
+        const char *not_quite = "HTTP/1.1 201 Created\r\nRestate-Takes: signaturesx\r\n";
+
+        CHECK(rs_remote_parse_headers(takes, strlen(takes), &a));
+        CHECK(a.takes_signatures);
+        CHECK(rs_remote_parse_headers(not_quite, strlen(not_quite), &a));
+        CHECK(!a.takes_signatures);
+    }
     CHECK(!rs_remote_parse_headers("", 0, &a));
     CHECK(!rs_remote_parse_headers("HTTP/1.1 OK\r\n", 13, &a));
     CHECK(rs_remote_parse_headers("HTTP/1.1 204 x\r\nRestate-Session: abc\r\n"
@@ -1344,6 +1372,90 @@ static void remote_capturing(bool cut)
     teardown(dir, &f, token);
 }
 
+static time_t fake_now;
+
+static time_t fake_clock(void)
+{
+    return fake_now;
+}
+
+/* A session that lapsed -- the machine asleep past its lease -- and the 404s
+ * that follow: a read opens another and goes on; a capture ends, saying so,
+ * and never calls a file missing. */
+static void remote_lapsed(void)
+{
+    struct fake       f;
+    char             *token;
+    char             *dir = setup(&f, &token);
+    struct rs_remote *rm = rs_remote_new(URL);
+    struct rs_buf     out;
+    struct rs_buf     err;
+    bool              busy;
+    int               renews;
+
+    TEST_CASE("remote: a session that lapsed");
+    rs_buf_init(&err);
+    fake_now = 1000000;
+    rs_remote_set_clock(fake_clock);
+    CHECK(rs_remote_begin(rm, RS_REMOTE_READ, &busy, &err));
+    CHECK_INT(f.opens, 1);
+
+    /* A proxy of 5.5 says so: another session, and the read goes on. */
+    fake_expire(&f, "session-expired");
+    CHECK(rs_remote_read(rm, "packs/P.idx", 4096, &out, &err));
+    CHECK_STR(out.data ? out.data : "", "the index\n");
+    rs_buf_free(&out);
+    CHECK_INT(f.opens, 2);
+    CHECK_STR(f.kind, "read");
+
+    /* One before 5.5 says not-found, as for a file not there: within half the
+     * lease of its last being known held, that is what it is. */
+    renews = f.renews;
+    CHECK(!rs_remote_read(rm, "packs/X.idx", 4096, &out, &err));
+    CHECK_INT(errno, ENOENT);
+    CHECK_INT(f.renews, renews);
+    rs_buf_free(&out);
+    rs_buf_reset(&err);
+    /* Long after -- the machine asleep -- a renew asks, and finds it gone. */
+    fake_expire(&f, "not-found");
+    fake_now += 3600;
+    CHECK(rs_remote_read(rm, "packs/Q.idx", 4096, &out, &err));
+    CHECK_STR(out.data ? out.data : "", "another\n");
+    rs_buf_free(&out);
+    CHECK_INT(f.renews, renews + 1);
+    CHECK_INT(f.opens, 3);
+    /* And a file not there, long after, is still not there: the renew holds. */
+    fake_now += 3600;
+    CHECK(!rs_remote_read(rm, "packs/X.idx", 4096, &out, &err));
+    CHECK_INT(errno, ENOENT);
+    CHECK_INT(f.opens, 3);
+    rs_buf_free(&out);
+    CHECK(!rs_remote_lapsed(rm));
+
+    /* A capture's session cannot be opened again: what it held is gone. */
+    rs_buf_reset(&err);
+    CHECK(rs_remote_begin(rm, RS_REMOTE_APPEND, &busy, &err));
+    fake_expire(&f, "session-expired");
+    CHECK(!rs_remote_read(rm, "packs/P.idx", 4096, &out, &err));
+    CHECK_CONTAINS(err.data, "the session with the proxy lapsed");
+    CHECK(strstr(err.data, "No such file") == NULL);
+    CHECK(rs_remote_lapsed(rm));
+    CHECK(rs_remote_busy());
+    CHECK_STR(rs_remote_reason(), "session-expired");
+    rs_buf_free(&out);
+    rs_buf_reset(&err);
+    /* Nothing more is asked of it. */
+    renews = f.requests;
+    CHECK(!rs_remote_read(rm, "packs/Q.idx", 4096, &out, &err));
+    CHECK_CONTAINS(err.data, "lapsed");
+    CHECK_INT(f.requests, renews);
+    rs_buf_free(&out);
+    rs_buf_free(&err);
+    rs_remote_free(rm);
+    rs_remote_set_clock(NULL);
+    teardown(dir, &f, token);
+}
+
 void test_remote(void)
 {
     remote_names();
@@ -1353,6 +1465,7 @@ void test_remote(void)
     remote_keeping();
     remote_sessions();
     remote_writing();
+    remote_lapsed();
     remote_capturing(false);
     remote_capturing(true);
 }

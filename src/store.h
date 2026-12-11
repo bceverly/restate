@@ -82,6 +82,10 @@ bool rs_store_begin(struct rs_store *st, enum rs_store_use use, bool *busy, stru
  * -1 for a local store, which rekeys in place itself. */
 int rs_store_rekey_put(const struct rs_store *st, const char *name, const void *header,
                        size_t len, struct rs_buf *err);
+/* Whether a rekey may put a snapshot's signatures with rs_store_rekey_put:
+ * always for a local store, which puts them itself; through restate-proxy,
+ * where the proxy said so (5.5 on). */
+bool rs_store_takes_signatures(const struct rs_store *st);
 /* For a remote store, `names` fetched at once, so that reading each asks
  * nothing more of the proxy; nothing, for a local one. */
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n);

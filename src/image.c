@@ -1747,6 +1747,25 @@ bool rs_image_add_signature_pq(const char *path, const void *sig, size_t len,
     return add_signature(path, RS_IMAGE_SIG_PQ_PART, sig, len, err);
 }
 
+bool rs_image_replace_signature(const char *path, bool second, const void *sig, size_t len,
+                                struct rs_buf *err)
+{
+    struct rs_repo *repo;
+    char           *found;
+    int             snapshot = open_ref(path, &repo, &found, err);
+    bool            ok;
+
+    if (snapshot == 0)
+    {
+        rs_buf_addf(err, "%s: an image's signature is not replaced", path);
+        return false;
+    }
+    ok = snapshot > 0 && rs_repo_replace_signature(repo, found, second, sig, len, err);
+    free(found);
+    rs_repo_close(repo);
+    return ok;
+}
+
 /* Whether `sig` is a good signature over `index_part` by one of the keys in
  * `trusted`: restate's own post-quantum one checked here, an OpenPGP one by
  * gpgv, against the trusted keys of its kind. */

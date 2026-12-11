@@ -142,7 +142,12 @@ Sessions open at once (64); one past it is refused.
 .BI \-\-lease " SECONDS"
 How long a session lasts idle and unrenewed (300). restate renews its
 session while it runs, and ends it as it finishes or is killed; a session
-whose client vanished ends when its lease runs out. A capture's session
+whose client vanished ends when its lease runs out, and a request in it
+afterwards is answered 404, with the reason
+.B session-expired
+(before 5.5,
+.BR not-found ,
+as for a file not there). A capture's session
 outlasts the proxy's restart: its packs are kept, the proxy started again
 takes it up with its lease afresh, and restate, which asks again for half an
 hour, goes on in it. One whose client vanished leaves the packs it committed
@@ -272,8 +277,14 @@ the keys a grant may have,
 .B config
 and
 .BR config_keys ,
-the settings file and the keys it may have, and
-.BR tls_clients .
+the settings file and the keys it may have,
+.BR tls_clients ,
+.B dual_signatures
+(5.4 on: a snapshot's second signature),
+.B rekey_resign
+(5.5 on: a rekey's signatures taken) and
+.B session_expired
+(5.5 on: a session gone is answered so).
 A program that writes grants asks this of the proxy that will read them,
 not
 .B restate features

@@ -70,6 +70,11 @@ static bool timed_out(int e)
     return e == WSAETIMEDOUT || e == WSAEWOULDBLOCK;
 }
 
+static bool interrupted(int e)
+{
+    return e == WSAEINTR;
+}
+
 static const char *sock_text(int e)
 {
     static _Thread_local char text[48];
@@ -174,6 +179,11 @@ static int sock_error(void)
 static bool timed_out(int e)
 {
     return e == EAGAIN || e == EWOULDBLOCK || e == ETIMEDOUT;
+}
+
+static bool interrupted(int e)
+{
+    return e == EINTR;
 }
 
 static const char *sock_text(int e)
@@ -514,6 +524,29 @@ struct conn {
     size_t        at;
 };
 
+/* How many times in a row a handshake, a read or a write is asked again for
+ * having only been interrupted, at most. */
+#define INTERRUPTS_MAX 64
+
+/*
+ * Whether a failed SSL_connect, SSL_read or SSL_write was only interrupted,
+ * and is to be asked again: as a socket with a timeout's is, on Linux, when
+ * the process is stopped and continued (signal(7)) -- a job paused, the
+ * machine suspended -- which is no timeout, and no reason to give up on the
+ * request.
+ */
+static bool io_interrupted(const struct conn *c, int rc, unsigned *times)
+{
+    int  e = sock_error();
+    int  err = SSL_get_error(c->ssl, rc);
+    bool again = (err == SSL_ERROR_SYSCALL || err == SSL_ERROR_WANT_READ ||
+                  err == SSL_ERROR_WANT_WRITE) &&
+                 interrupted(e) && ERR_peek_error() == 0 && *times < INTERRUPTS_MAX;
+
+    *times = again ? *times + 1 : 0;
+    return again;
+}
+
 static _Thread_local char last_group[64];
 
 const char *rs_https_last_group(void)
@@ -803,7 +836,17 @@ static int conn_open(struct run *r, struct conn *c, const struct target *t)
         (void)SSL_set_tlsext_host_name(c->ssl, name);
         (void)SSL_set1_host(c->ssl, t->host);
     }
-    if (SSL_connect(c->ssl) != 1)
+    {
+        unsigned times = 0;
+        int      rc;
+
+        do
+        {
+            rc = SSL_connect(c->ssl);
+        } while (rc != 1 && io_interrupted(c, rc, &times));
+        code = rc == 1 ? 0 : -1;
+    }
+    if (code != 0)
     {
         long verify = SSL_get_verify_result(c->ssl);
 
@@ -865,15 +908,21 @@ static int io_failure(struct conn *c, int rc, bool writing)
 static int send_all(struct conn *c, const void *data, size_t len)
 {
     const unsigned char *p = data;
+    unsigned             times = 0;
 
     while (len > 0)
     {
         int n = SSL_write(c->ssl, p, len > INT_MAX ? INT_MAX : (int)len);
 
+        if (n <= 0 && io_interrupted(c, n, &times))
+        {
+            continue;
+        }
         if (n <= 0)
         {
             return io_failure(c, n, true);
         }
+        times = 0;
         p += n;
         len -= (size_t)n;
     }
@@ -883,7 +932,8 @@ static int send_all(struct conn *c, const void *data, size_t len)
 /* More into the buffer: 0, or curl's status (RS_HTTPS_NOTHING at its end). */
 static int fill(struct conn *c)
 {
-    int n;
+    unsigned times = 0;
+    int      n;
 
     if (c->at > 0)
     {
@@ -891,7 +941,10 @@ static int fill(struct conn *c)
         c->have -= c->at;
         c->at = 0;
     }
-    n = SSL_read(c->ssl, c->buf + c->have, (int)(sizeof(c->buf) - c->have));
+    do
+    {
+        n = SSL_read(c->ssl, c->buf + c->have, (int)(sizeof(c->buf) - c->have));
+    } while (n <= 0 && io_interrupted(c, n, &times));
     if (n <= 0)
     {
         int code = io_failure(c, n, false);

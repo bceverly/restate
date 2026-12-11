@@ -85,6 +85,9 @@ struct rs_remote {
     pid_t                renewer;   /* the child renewing the lease, or 0 */
     int                  renew_fd;  /* the pipe whose closing tells it to end, or -1 */
     unsigned             lease;
+    bool                 takes_signatures; /* the rekey session's proxy: 5.5 on */
+    time_t               alive_at;  /* when the session was last known to be held */
+    bool                 lapsed;    /* gone, with what it held: nothing more is sent */
     unsigned             seq;
     struct listing     **lists;     /* each its own, so one stays put as more are added */
     size_t               nlists;
@@ -127,6 +130,7 @@ static bool                was_busy;
 static struct rs_buf       curl_said;
 static int                 said_code;
 static void              (*pause_for)(unsigned seconds);
+static time_t            (*clock_for)(void);
 
 /* ------------------------------------------------------------------------- */
 /* Names                                                                     */
@@ -296,6 +300,17 @@ void rs_remote_set_pause(void (*fn)(unsigned seconds))
     pause_for = fn;
 }
 
+void rs_remote_set_clock(time_t (*fn)(void))
+{
+    clock_for = fn;
+}
+
+/* The wall clock, which goes on while the machine sleeps, as a lease does. */
+static time_t now_s(void)
+{
+    return clock_for ? clock_for() : time(NULL);
+}
+
 void rs_remote_set_transport(rs_remote_transport fn, void *ctx)
 {
     transport = fn;
@@ -413,6 +428,30 @@ bool rs_remote_parse_headers(const char *text, size_t len, struct rs_remote_answ
             {
                 memcpy(out->session, v, vlen);
                 out->session[vlen] = '\0';
+            }
+        } else if (header_is(p, n, "Restate-Takes", &v, &vlen))
+        {
+            /* A list of words, each a thing more this proxy takes. */
+            size_t i = 0;
+
+            while (i < vlen)
+            {
+                size_t w;
+
+                while (i < vlen && (v[i] == ' ' || v[i] == ','))
+                {
+                    i++;
+                }
+                w = i;
+                while (w < vlen && v[w] != ' ' && v[w] != ',')
+                {
+                    w++;
+                }
+                if (w - i == 10 && strncmp(v + i, "signatures", 10) == 0)
+                {
+                    out->takes_signatures = true;
+                }
+                i = w;
             }
         } else if (header_is(p, n, "Restate-Lease", &v, &vlen))
         {
@@ -993,6 +1032,17 @@ static bool read_answers(struct req *q, size_t n)
  * asked again for longer (RETRY_CAPTURE_FOR), the last wait repeated. */
 static const unsigned retry_waits[] = { 1, 2, 4, 8, 15, 30 };
 
+/* What a run that lost its session says of everything it then asks. */
+#define LAPSED                                                                               \
+    "the session with the proxy lapsed -- its lease ran out while nothing could renew it, " \
+    "as when this machine sleeps -- and what it held is gone; run it again"
+
+/* The renewer's tick, in seconds, at most: how soon after a wake it renews. */
+#define RENEW_TICK 15u
+
+/* What the renewer is sent to go quietly (stop_renewer). */
+#define RENEW_QUIET 'q'
+
 /* How long a capture's uploads and commits are asked again for, the last
  * wait repeated: half an hour, which outlasts the proxy's restart -- an
  * upgrade, the storage host's reboot -- that its session is kept through
@@ -1039,9 +1089,10 @@ static bool cut_off(int code)
  * that never arrived is so asked again after it. With `resend`, so is one
  * whose connection broke in the middle of a request, which the proxy may
  * have acted on: uploads and their commit, which are the same done twice.
- * False only if curl could not be run at all. */
-static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool resend,
-                            struct rs_buf *err)
+ * False only if curl could not be run at all. Whether the session is still
+ * held is not asked here (run_batch_again asks that): this is what asks it. */
+static bool retry_batch(struct rs_remote *rm, struct req *q, size_t n, bool resend,
+                        struct rs_buf *err)
 {
     char     reason[sizeof(last_reason)];
     size_t   try = 0;
@@ -1091,11 +1142,186 @@ static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool 
     }
 }
 
+static bool session_lost(struct rs_remote *rm, const struct req *q, size_t n);
+static bool reopen(struct rs_remote *rm, struct rs_buf *err);
+static void lapse(struct rs_remote *rm);
+
+/* As retry_batch, and then a 404 for a session that is gone, not for a file:
+ * a session that only reads is opened again and asked again, and anything
+ * else ends, saying so, rather than call what is there missing. Nothing is
+ * sent in a session that lapsed. */
+static bool run_batch_again(struct rs_remote *rm, struct req *q, size_t n, bool resend,
+                            struct rs_buf *err)
+{
+    size_t reopened = 0;
+
+    if (rm->lapsed)
+    {
+        rs_buf_addf(err, "%s: " LAPSED, rm->url);
+        errno = EIO;
+        return false;
+    }
+    for (;;)
+    {
+        if (!retry_batch(rm, q, n, resend, err))
+        {
+            return false;
+        }
+        if (!session_lost(rm, q, n))
+        {
+            return true;
+        }
+        if ((rm->kind == RS_REMOTE_READ || rm->kind == RS_REMOTE_LOOK) && reopened < 3 &&
+            reopen(rm, err))
+        {
+            reopened++;
+            continue;
+        }
+        lapse(rm);
+        return true;
+    }
+}
+
 /* As run_batch_again, not asked again for a connection broken in a request:
  * opening a session, or anything else the proxy may already have done. */
 static bool run_batch(struct rs_remote *rm, struct req *q, size_t n, struct rs_buf *err)
 {
     return run_batch_again(rm, q, n, false, err);
+}
+
+static int         ask_session(struct rs_remote *rm, const char *what);
+static void        start_renewer(struct rs_remote *rm);
+static const char *kind_name(enum rs_remote_kind kind);
+static void        say_failed(const struct rs_remote *rm, const struct req *q, const char *what,
+                              struct rs_buf *err);
+
+/*
+ * Whether the session is gone, from a batch's answers: one said so (a proxy
+ * of 5.5 on: 404, session-expired), or a file was not found -- 404,
+ * not-found, which a proxy before 5.5 answers for a session it has no more,
+ * too -- and a renew is answered 404 as well. Not asked while the session
+ * was known held within half its lease, which it cannot have outlasted
+ * since: a file not there is then not there. Anything the proxy answered in
+ * the session, it held it for (its lease starts again from each answer), so
+ * that is when it was last known held.
+ */
+static bool session_lost(struct rs_remote *rm, const struct req *q, size_t n)
+{
+    bool   missing = false;
+    bool   held = false;
+    size_t i;
+    time_t now;
+    int    status;
+
+    if (!rm->session[0])
+    {
+        return false;
+    }
+    for (i = 0; i < n; i++)
+    {
+        if (q[i].answered && q[i].ans.status >= 200 && q[i].ans.status < 300)
+        {
+            held = true;
+        }
+        if (!q[i].answered || q[i].ans.status != 404)
+        {
+            continue;
+        }
+        if (strcmp(q[i].ans.reason, "session-expired") == 0)
+        {
+            return true;
+        }
+        missing = missing || not_there(&q[i].ans);
+    }
+    now = now_s();
+    if (held)
+    {
+        rm->alive_at = now;
+    }
+    if (!missing || held ||
+        (now >= rm->alive_at && now - rm->alive_at < (time_t)(rm->lease / 2)))
+    {
+        return false;
+    }
+    status = ask_session(rm, "renew");
+    if (status == 204)
+    {
+        rm->alive_at = now_s();
+    }
+    /* Anything else -- no answer -- says nothing either way: the answers
+     * stand as they are. */
+    return status == 404;
+}
+
+/* The renewer let go of without ending the session or clearing up after it:
+ * one that lapsed, whose files this run still uses. */
+static void stop_renewer(struct rs_remote *rm)
+{
+    if (rm->renewer > 0)
+    {
+        char quiet = RENEW_QUIET;
+        int  status;
+
+        (void)rs_write_all(rm->renew_fd, &quiet, 1);
+        (void)close(rm->renew_fd);
+        while (waitpid(rm->renewer, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+        rm->renewer = 0;
+        rm->renew_fd = -1;
+    }
+}
+
+/* A session of the same kind in place of one that lapsed, said: false, with
+ * why, if the proxy will not open one. */
+static bool reopen(struct rs_remote *rm, struct rs_buf *err)
+{
+    struct req q[1];
+    bool       ok;
+
+    rs_warn("%s: the session with the proxy lapsed -- its lease ran out while nothing could "
+            "renew it, as when this machine sleeps -- so another is opened and what was "
+            "asked is asked again", rm->url);
+    stop_renewer(rm);
+    req_init(rm, q, "/sessions");
+    q->method = "POST";
+    q->data = kind_name(rm->kind);
+    q->session = false;
+    ok = retry_batch(rm, q, 1, false, err) && q->answered && q->ans.status == 201 &&
+         q->ans.session[0];
+    if (ok)
+    {
+        memcpy(rm->session, q->ans.session, sizeof(rm->session));
+        rm->lease = q->ans.lease ? q->ans.lease : 300;
+        rm->alive_at = now_s();
+        start_renewer(rm);
+    } else
+    {
+        char *what = rs_xasprintf("%s: a %s session, in place of the one that lapsed", rm->url,
+                                  kind_name(rm->kind));
+
+        was_busy = was_busy || (q->answered && (q->ans.status == 423 || q->ans.status == 503));
+        say_failed(rm, q, what, err);
+        free(what);
+    }
+    req_free(q, false);
+    return ok;
+}
+
+/* The session gone, with what it held -- a capture's uploads, a rekey's
+ * lock -- and nothing more sent in it: the run ends, saying so, for a job to
+ * run again as it would after a busy proxy. */
+static void lapse(struct rs_remote *rm)
+{
+    rm->lapsed = true;
+    was_busy = true;
+    (void)snprintf(last_reason, sizeof(last_reason), "%s", "session-expired");
+    stop_renewer(rm);
+}
+
+bool rs_remote_lapsed(const struct rs_remote *rm)
+{
+    return rm && rm->lapsed;
 }
 
 /* Why `q` failed, for a message about `what`: the proxy's own words, or
@@ -1122,9 +1348,15 @@ static void say_failed(const struct rs_remote *rm, const struct req *q, const ch
         errno = EIO;
         return;
     }
-    (void)rm;
     errno = q->ans.status == 404 ? ENOENT : q->ans.status == 401 || q->ans.status == 403
                                                ? EACCES : EIO;
+    if (q->ans.status == 404 &&
+        (rm->lapsed || strcmp(q->ans.reason, "session-expired") == 0))
+    {
+        errno = EIO;
+        rs_buf_addf(err, "%s: " LAPSED, what);
+        return;
+    }
     if (not_there(&q->ans))
     {
         rs_buf_addf(err, "%s: %s", what, strerror(ENOENT));
@@ -1157,32 +1389,42 @@ static const char *kind_name(enum rs_remote_kind kind)
                                    : "look";
 }
 
-/* A request in the session, alone: true if it was answered `want`. */
-static bool ask_session(struct rs_remote *rm, const char *what)
+/* A request in the session, alone: the status it was answered, or -1 for
+ * none. Never asks whether the session is held (session_lost): this is how
+ * that is asked. */
+static int ask_session(struct rs_remote *rm, const char *what)
 {
     struct req    q[1];
     struct rs_buf err;
-    char         *target = rs_xasprintf("/sessions/%s/%s", rm->session, what);
-    bool          ok;
+    char         *target;
+    int           status = -1;
 
+    if (rm->lapsed)
+    {
+        return -1;
+    }
+    target = rs_xasprintf("/sessions/%s/%s", rm->session, what);
     rs_buf_init(&err);
     req_init(rm, q, target);
     q->method = "POST";
     q->session = false;
-    ok = run_batch(rm, q, 1, &err) && q->answered && q->ans.status == 204;
-    if (ok && q->ans.lease > 0)
+    if (retry_batch(rm, q, 1, false, &err) && q->answered)
+    {
+        status = q->ans.status;
+    }
+    if (status == 204 && q->ans.lease > 0)
     {
         rm->lease = q->ans.lease;
     }
     req_free(q, false);
     rs_buf_free(&err);
     free(target);
-    return ok;
+    return status;
 }
 
 bool rs_remote_renew(struct rs_remote *rm)
 {
-    return rm->session[0] && ask_session(rm, "renew");
+    return rm->session[0] && ask_session(rm, "renew") == 204;
 }
 
 void rs_remote_end(struct rs_remote *rm)
@@ -1303,11 +1545,18 @@ static void remove_tmp(const struct rs_remote *rm)
 static void renew_until_done(struct rs_remote *rm, int fd)
 {
     unsigned every = rm->lease / 5 > 5 ? rm->lease / 5 : 5;
+    /* Woken often, and renewing by the wall clock: a timer stops while the
+     * machine sleeps, and the proxy's lease does not, so a wake renews at
+     * once -- within a tick -- rather than a whole interval later. */
+    unsigned tick = every < RENEW_TICK ? every : RENEW_TICK;
+    time_t   last = time(NULL);
+    bool     gone = false;
+    bool     quiet = false;
 
     for (;;)
     {
         struct pollfd p = { fd, POLLIN, 0 };
-        int           r = poll(&p, 1, (int)every * 1000);
+        int           r = poll(&p, 1, (int)tick * 1000);
         char          c;
 
         if (r < 0 && errno == EINTR)
@@ -1316,17 +1565,42 @@ static void renew_until_done(struct rs_remote *rm, int fd)
         }
         if (r == 0)
         {
-            (void)rs_remote_renew(rm);
+            time_t now = time(NULL);
+
+            if (!gone && (now - last >= (time_t)every || now < last))
+            {
+                int status = ask_session(rm, "renew");
+
+                /* Gone -- its lease ran out while nothing could renew it --
+                 * and asked no more: the run finds that out for itself
+                 * (session_lost). Anything else unanswered is asked again
+                 * next tick, as a network waking up after the machine does. */
+                gone = status == 404;
+                if (status == 204)
+                {
+                    last = time(NULL);
+                }
+            }
             continue;
         }
         if (r > 0 && read(fd, &c, 1) > 0)
         {
+            /* Told to go without ending the session or clearing up: one
+             * that lapsed, replaced, whose files the run still uses. */
+            if (c == RENEW_QUIET)
+            {
+                quiet = true;
+                break;
+            }
             continue;
         }
         break;
     }
-    rs_remote_end(rm);
-    remove_tmp(rm);
+    if (!quiet)
+    {
+        rs_remote_end(rm);
+        remove_tmp(rm);
+    }
 }
 
 #ifdef _WIN32
@@ -1532,6 +1806,9 @@ bool rs_remote_begin(struct rs_remote *rm, enum rs_remote_kind kind, bool *busy,
         memcpy(rm->session, q->ans.session, sizeof(rm->session));
         rm->kind = kind;
         rm->lease = q->ans.lease ? q->ans.lease : 300;
+        rm->takes_signatures = q->ans.takes_signatures;
+        rm->alive_at = now_s();
+        rm->lapsed = false;
         start_renewer(rm);
         if (kind == RS_REMOTE_APPEND && !make_stage(rm, err))
         {
@@ -2208,6 +2485,34 @@ static void req_upload(struct rs_remote *rm, struct req *q, const char *from, co
     q->session = false;
 }
 
+/* What is fetched and kept of `name` let go of: a rekey has changed it in
+ * place, which nothing else does, and reading it again reads it anew. */
+static void forget_one(struct rs_remote *rm, const char *name)
+{
+    char  *path = take_fetched(rm, name);
+    size_t i = 0;
+
+    if (path)
+    {
+        (void)unlink(path);
+        free(path);
+    }
+    while (i < rm->nkept)
+    {
+        if (strcmp(rm->kept[i].name, name) == 0)
+        {
+            (void)unlink(rm->kept[i].path);
+            free(rm->kept[i].path);
+            free(rm->kept[i].name);
+            rm->kept_bytes -= rm->kept[i].bytes;
+            rm->kept[i] = rm->kept[--rm->nkept];
+        } else
+        {
+            i++;
+        }
+    }
+}
+
 int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *header, size_t len,
                         struct rs_buf *err)
 {
@@ -2252,9 +2557,20 @@ int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *head
             free(what);
         }
     }
+    forget_one(rm, name);
+    if (rm->lapsed)
+    {
+        /* Not this file's failure: the run's. */
+        status = -1;
+    }
     (void)unlink(q->upload);
     req_free(q, false);
     return status;
+}
+
+bool rs_remote_takes_signatures(const struct rs_remote *rm)
+{
+    return rm->kind == RS_REMOTE_REKEY && rm->takes_signatures;
 }
 
 /* A request to commit `name`. */

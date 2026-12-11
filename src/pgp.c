@@ -1385,44 +1385,81 @@ static void end_home(char *home)
     rs_pgp_home_remove(home);
 }
 
-bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
-                 struct rs_pgp_signer *signer, struct rs_buf *err)
+/* rs_pgp_signing_open's: a GnuPG home with the key in it, and its public
+ * half exported beside it for gpgv. */
+struct rs_pgp_signing {
+    char    *home;
+    char    *pubfile;
+    unsigned seq;
+};
+
+struct rs_pgp_signing *rs_pgp_signing_open(const char *keyfile, struct rs_buf *err)
 {
-    char         *home = rs_pgp_home(err);
-    char         *sigfile;
-    char         *pubfile;
+    struct rs_pgp_signing *s;
+    char                  *home = rs_pgp_home(err);
+
+    if (!home)
+    {
+        return NULL;
+    }
+    s = rs_xcalloc(1, sizeof(*s));
+    s->home = home;
+    s->pubfile = rs_xasprintf("%s/pub.gpg", home);
+    {
+        const char *import[] = { "--import", keyfile };
+        const char *export[] = { "--output", s->pubfile, "--export" };
+
+        if (!gpg_in(home, import, 2, NULL, err) || !gpg_in(home, export, 3, NULL, err))
+        {
+            rs_pgp_signing_close(s);
+            return NULL;
+        }
+    }
+    return s;
+}
+
+void rs_pgp_signing_close(struct rs_pgp_signing *s)
+{
+    if (s)
+    {
+        free(s->pubfile);
+        end_home(s->home);
+        free(s);
+    }
+}
+
+/* gpgv on the detached signature `sigfile` over `data`, against the key's
+ * public half: its status lines into `status`. */
+static bool signing_gpgv(const struct rs_pgp_signing *s, const char *sigfile, const char *data,
+                         struct rs_buf *status, struct rs_buf *err)
+{
+    const char *ring[] = { s->pubfile };
+
+    return rs_pgp_gpgv(s->home, ring, 1, sigfile, data, status, err);
+}
+
+bool rs_pgp_signing_sign(struct rs_pgp_signing *s, const char *data, struct rs_buf *sig,
+                         struct rs_pgp_signer *signer, struct rs_buf *err)
+{
+    char         *sigfile = rs_xasprintf("%s/sig%u", s->home, s->seq++);
     struct rs_buf status;
     struct rs_buf why;
     bool          ok;
 
     memset(signer, 0, sizeof(*signer));
-    if (!home)
     {
-        return false;
-    }
-    sigfile = rs_xasprintf("%s/sig", home);
-    pubfile = rs_xasprintf("%s/pub.gpg", home);
-    {
-        const char *import[] = { "--import", keyfile };
         const char *sign[] = { "--detach-sign", "--output", sigfile, data };
-        const char *export[] = { "--output", pubfile, "--export" };
 
-        ok = gpg_in(home, import, 2, NULL, err) && gpg_in(home, sign, 4, NULL, err) &&
-             gpg_in(home, export, 3, NULL, err);
+        ok = gpg_in(s->home, sign, 4, NULL, err);
     }
     rs_buf_init(&status);
     rs_buf_init(&why);
-    if (ok)
+    /* Checked, as anyone checking it later will check it. */
+    ok = ok && signing_gpgv(s, sigfile, data, &status, err);
+    if (ok && !rs_pgp_verdict(status.data ? status.data : "", signer, &why))
     {
-        /* Checked, as anyone checking it later will check it. */
-        const char *ring[] = { pubfile };
-
-        ok = rs_pgp_gpgv(home, ring, 1, sigfile, data, &status, err);
-        if (ok && !rs_pgp_verdict(status.data ? status.data : "", signer, &why))
-        {
-            rs_buf_addf(err, "the signature just made does not check: %s", why.data);
-            ok = false;
-        }
+        rs_buf_addf(err, "the signature just made does not check: %s", why.data);
+        ok = false;
     }
     if (ok)
     {
@@ -1435,11 +1472,53 @@ bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
             rs_buf_free(&bytes);
         }
     }
+    (void)unlink(sigfile);
     rs_buf_free(&status);
     rs_buf_free(&why);
     free(sigfile);
-    free(pubfile);
-    end_home(home);
+    return ok;
+}
+
+enum rs_pgp_checked rs_pgp_signing_check(const struct rs_pgp_signing *s, const char *data,
+                                         const char *sigfile, struct rs_buf *why)
+{
+    struct rs_pgp_signer signer;
+    struct rs_buf        status;
+    enum rs_pgp_checked  verdict = RS_PGP_CHECKED_OTHER;
+
+    rs_buf_init(&status);
+    if (signing_gpgv(s, sigfile, data, &status, why))
+    {
+        const char *text = status.data ? status.data : "";
+        char        args[512];
+
+        if (rs_pgp_verdict(text, &signer, why))
+        {
+            verdict = RS_PGP_CHECKED_GOOD;
+        } else if (status_line(text, "BADSIG", args, sizeof(args)))
+        {
+            /* By this key -- gpgv names the signer it has -- and not over
+             * these bytes. */
+            verdict = RS_PGP_CHECKED_BAD;
+        }
+    }
+    rs_buf_free(&status);
+    return verdict;
+}
+
+bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
+                 struct rs_pgp_signer *signer, struct rs_buf *err)
+{
+    struct rs_pgp_signing *s = rs_pgp_signing_open(keyfile, err);
+    bool                   ok;
+
+    memset(signer, 0, sizeof(*signer));
+    if (!s)
+    {
+        return false;
+    }
+    ok = rs_pgp_signing_sign(s, data, sig, signer, err);
+    rs_pgp_signing_close(s);
     return ok;
 }
 

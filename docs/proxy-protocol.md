@@ -337,6 +337,30 @@ finishes. A session not renewed in time is ended by the proxy, as one ended
 by its client would be; its locks go with it, and a request in it afterwards
 is `404`. A client that dies, then, holds nothing for longer than a lease.
 
+That `404` carries the reason `session-expired` from restate-proxy 5.5 on
+(`restate-proxy --features` says `"session_expired": true`); a proxy before
+5.5 answered it `not-found`, as for a file that is not there. It is how a
+client finds that its session lapsed while it could not renew it -- the
+machine asleep, the run stopped (`SIGSTOP`) -- though it never stopped. The
+lease runs on the proxy's clock, which keeps going while the client's
+machine sleeps, so restate renews by the wall clock and not by a timer that
+sleeps with the machine; and when its session is gone, from restate 5.5 on
+(`restate features` says `"session_recovery": true` under `proxy_client`):
+
+- A run that only reads -- a `read` or `look` session -- opens another
+  session of the same kind and asks again what it was asking, saying so on
+  standard error. What it read is in its own hands already: nothing is lost.
+- Any other -- a capture's `append` session, a rekey's -- ends, with exit 5
+  and `"proxy_reason": "session-expired"` in its result, as a busy proxy
+  ends one, and sends nothing more in the session. What the session held
+  went with it -- a capture's uploads not yet committed, a rekey's lock --
+  so it is run again; a capture run again sends only what is not there.
+- A `not-found` from a proxy before 5.5 is told from a file not there by a
+  renew: `404` is a session gone. It is asked only when the session has not
+  been known held for half its lease; any answer in the session is that.
+
+Nothing is ever taken for a file not there because its session is gone.
+
 A client ends its session itself whenever it stops -- having finished,
 failed, or been told to stop (`SIGTERM`, `SIGINT`) -- before it exits, so
 that the next run does not find the repository busy for the rest of a
@@ -603,6 +627,37 @@ it.
 - `403`, `404`, `422`: as above. The body says what is wrong, and the client
   goes on to its next file.
 
+**Signatures.** A snapshot's signatures (`index.sig`, `index.sig.pq`) are over
+its index as stored, which a rekey rewrites. From 5.5 the client checks each
+one against the signing key it holds for that kind, signs the new index, and
+sends the new signature the same way, after the index's header:
+
+```
+PUT /v1/CLIENT/sessions/ID/rekey/snapshots/NAME/index.sig
+Content-Length: 228
+
+<the signature>
+```
+
+A body of nothing removes the signature (`rekey --drop-signatures`). The proxy
+checks, before anything is changed, that:
+
+- the name is a snapshot's `index.sig` or `index.sig.pq`;
+- the body is a signature, of restate's own post-quantum kind in
+  `index.sig.pq`, at most 64 KiB;
+- the snapshot's index is a rekeyed one (`422` if not), so nothing but what
+  a rekey made bad is changed this way;
+- the signature is there to be replaced (`404` if not).
+
+What is replaced is kept in the undo journal, as key packets are, and
+`restate rekey --undo` puts it back. The answers are `201`; `200` where the
+signature is already what was sent, or one to remove is gone; `404`, `422`,
+`507` or `500`. The proxy cannot check the signature, because it holds no
+key. A proxy that takes signatures says so when it opens the rekey session,
+with `Restate-Takes: signatures` in its `201`, and its `--features` says
+`"rekey_resign": true`. A client with signatures to put that is not told so
+refuses before it rekeys anything, rather than leave them bad.
+
 **Undoing it.** On the storage host, `restate rekey --undo
 STAGING/CLIENT/rekey-undo REPO` puts back every file kept there: the old key
 packets in place of the header, and the data as it is. Each file is then
@@ -630,7 +685,7 @@ directory itself) and `stopped`.
 | `400` | not a request this protocol has                                        |
 | `401` | no session or token, or not one that is good for this client           |
 | `403` | not allowed by this client's grant or this session's kind; a rekey to a key its grant does not name |
-| `404` | no such file, directory or session; or no repository for this client yet |
+| `404` | no such file or directory; no such session (its lease ran out); or no repository for this client yet |
 | `405` | not a method this endpoint takes; every `DELETE`                       |
 | `409` | in the way: a different file of that name, a version 1 repository      |
 | `411` | a body without `Content-Length`                                        |
@@ -661,6 +716,7 @@ Restate-Reason: repository-version-1
 | `unauthorized`           | `401` | no good token for this client, or no such session  | 2             |
 | `forbidden`              | `403` | not in this grant, or not in this kind of session  | 2             |
 | `not-found`              | `404` | no such file or directory                          | 2             |
+| `session-expired`        | `404` | no such session: it ended, or its lease ran out (5.5 on; `not-found` before) | 5; a read opens another |
 | `no-repository`          | `404` | the grant's repository is not on the storage host yet: make it there (`restate init`) | 2 |
 | `repository-version-1`   | `409` | made by restate 1.3 or older: one capture on the storage host makes it version 2 | 2 |
 | `name-taken`             | `409` | a different pack or snapshot of that name is there | 2             |
@@ -778,7 +834,7 @@ restate-proxy --serve [--listen HOST:PORT]... [--cert FILE] [--key FILE]
   session outlives the connection that opened it, and a connection's process
   asks the listener for it. Past `--max-sessions` (64), a session is refused
   with `503`. One idle for `--lease` seconds (300) is ended, and a request in
-  it afterwards is `404`.
+  it afterwards is `404`, `session-expired` (see Renew and end).
 - `--staging` is where an append session's uploads wait to be committed
   (`/var/lib/restate-proxy/staging`), a directory of `CLIENT/ID` for each
   session. It is made if it is not there (its parent has to be), and has to

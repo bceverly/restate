@@ -111,6 +111,10 @@ int rs_remote_lock(struct rs_remote *rm, const char *name, bool shared, bool *bu
 int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *header, size_t len,
                         struct rs_buf *err);
 
+/* Whether the proxy said, opening the rekey session, that it takes a
+ * snapshot's signatures put the same way (rs_repo_resign_put): 5.5 on. */
+bool rs_remote_takes_signatures(const struct rs_remote *rm);
+
 void rs_remote_prefetch(struct rs_remote *rm, const char *const *names, size_t n);
 /* How many bytes of what is fetched a session keeps, to fetch it once however
  * often it is read (512 MiB by default, at most a quarter of what is free
@@ -120,6 +124,15 @@ void rs_remote_set_kept_bytes(uint64_t bytes);
 /* Whether a proxy has refused a session as busy (423) or at its limit of
  * sessions (503) in this run, in any store. */
 bool rs_remote_busy(void);
+
+/* Whether `rm`'s session lapsed -- its lease ran out, as when the machine
+ * sleeps past it -- in a run that could not open another in its place (an
+ * append or a rekey session): every request after is refused, saying so. */
+bool rs_remote_lapsed(const struct rs_remote *rm);
+
+/* For the tests: the wall clock a session's lease is reckoned by, NULL for
+ * the real one. */
+void rs_remote_set_clock(time_t (*fn)(void));
 
 /*
  * Writing, in an append session. What a capture writes is made in a stage on
@@ -181,6 +194,7 @@ struct rs_remote_answer {
     char     reason[64];
     char     session[33];
     unsigned lease;
+    bool     takes_signatures; /* Restate-Takes: signatures (a rekey session's, 5.5) */
 };
 bool rs_remote_parse_headers(const char *text, size_t len, struct rs_remote_answer *out);
 

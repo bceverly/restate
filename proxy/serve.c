@@ -126,7 +126,11 @@ static const char *error_text(int status, const char *reason)
     }
     if (strcmp(reason, "not-found") == 0)
     {
-        return "no such file, directory or session\n";
+        return "no such file or directory\n";
+    }
+    if (strcmp(reason, "session-expired") == 0)
+    {
+        return "no such session: it ended, or its lease ran out before it was renewed\n";
     }
     if (strcmp(reason, "not-implemented") == 0)
     {
@@ -838,6 +842,12 @@ static void open_session(const struct rs_proxy_conn *c, const struct rs_request 
     rs_buf_free(&message);
     a->status = 201;
     rs_buf_addf(&a->headers, "Restate-Session: %s\r\nRestate-Lease: %u\r\n", id, lease);
+    if (kind == RS_PROXY_REKEY)
+    {
+        /* From 5.5, a rekey session takes a snapshot's signatures, made
+         * again over its rekeyed index, the way it takes headers. */
+        rs_buf_addstr(&a->headers, "Restate-Takes: signatures\r\n");
+    }
     rs_buf_addf(&a->body, "%s\n", id);
 }
 
@@ -1209,7 +1219,9 @@ static void rekey(const struct rs_proxy_conn *c, const struct rs_request *req,
         fail(a, 411, "bad-request");
         return;
     }
-    if (req->length == 0 || req->length > RS_PROXY_REKEY_MAX)
+    /* Nothing, for a signature, is its removal (rekey --drop-signatures). */
+    if ((req->length == 0 && route->kind != RS_FK_INDEX_SIG) ||
+        req->length > RS_PROXY_REKEY_MAX)
     {
         fail(a, req->length == 0 ? 400 : 413, req->length == 0 ? "bad-request" : "too-large");
         return;
@@ -1221,8 +1233,8 @@ static void rekey(const struct rs_proxy_conn *c, const struct rs_request *req,
         a->close = true;
         return;
     }
-    buf = rs_xmalloc((size_t)req->length);
-    if (!read_body(b, buf, (size_t)req->length, (size_t)req->length))
+    buf = rs_xmalloc(req->length > 0 ? (size_t)req->length : 1);
+    if (req->length > 0 && !read_body(b, buf, (size_t)req->length, (size_t)req->length))
     {
         free(buf);
         fail(a, 400, "bad-request");
@@ -1376,7 +1388,7 @@ static void decide(const struct rs_proxy_conn *c, const struct rs_request *req,
 
         if (status != 204)
         {
-            fail(a, status, reason_of(status));
+            fail(a, status, status == 404 ? "session-expired" : reason_of(status));
             return;
         }
         a->status = 204;
@@ -1409,7 +1421,10 @@ static void decide(const struct rs_proxy_conn *c, const struct rs_request *req,
         return;
     case RS_PROXY_NO_SESSION:
     default:
-        fail(a, 404, "not-found");
+        /* Its own reason from 5.5, so a client tells a session gone -- its
+         * lease run out while the client slept -- from a file not there;
+         * one before 5.5 takes it as a refusal, not as a missing file. */
+        fail(a, 404, "session-expired");
         return;
     }
     /* A grant for one snapshot: nothing else of the repository is there. */

@@ -49,7 +49,8 @@ RS_OPT(OPT_SIGN_WITH, "sign-with", required_argument, "KEYFILE",
        "capture, sign, export: sign the image or snapshot with the OpenPGP secret key in "
        "KEYFILE (gpg --export-secret-keys), or the post-quantum signing key in KEYFILE "
        "(restate keygen --signing's NAME.sec), which needs no gpg. Given twice, one key of "
-       "each kind, it signs twice: OpenPGP in index.sig, post-quantum in index.sig.pq")
+       "each kind, it signs twice: OpenPGP in index.sig, post-quantum in index.sig.pq. "
+       "rekey: the keys to sign again each snapshot whose index it rewrites")
 RS_OPT(OPT_DECRYPT_WITH, "decrypt-with", required_argument, "KEYFILE",
        "decrypt with the OpenPGP secret key in KEYFILE (gpg --export-secret-keys), imported "
        "into a GnuPG home made for the run and removed after, rather than with this user's "
@@ -270,6 +271,9 @@ RS_OPT(OPT_UNDO, "undo",              required_argument, "DIR",
 RS_OPT(OPT_DROP_UNDO, "drop-undo",    required_argument, "DIR",
        "rekey, on the storage host: remove the undo journal DIR once the rekey is done, "
        "which it refuses while any file still has a key wrapped to OpenPGP; needs no key")
+RS_OPT(OPT_DROP_SIGNATURES, "drop-signatures", no_argument, NULL,
+       "rekey: remove the signatures of each snapshot whose index it rewrites, rather than "
+       "sign them again, where the signing keys are not to hand")
 RS_OPT(OPT_SIGNING, "signing",        no_argument,       NULL,
        "keygen: make a post-quantum signing key pair (ML-DSA-87 with Ed448) instead: "
        "NAME.sec to sign with (--sign-with), NAME.pub to trust (--trusted-key)")

@@ -165,7 +165,12 @@ static int features(void)
     }
     /* From 5.4, a snapshot's second, post-quantum signature (index.sig.pq) is
      * taken with the rest of it: a restate dual-signing sends one. */
-    (void)printf("], \"tls_clients\": true, \"dual_signatures\": true}\n");
+    /* From 5.5, a rekey session takes a rekeyed snapshot's signatures, made
+     * again over its new index (Restate-Takes: signatures). */
+    /* From 5.5, a request in a session that is gone is answered 404 with
+     * the reason session-expired, not not-found. */
+    (void)printf("], \"tls_clients\": true, \"dual_signatures\": true, "
+                 "\"rekey_resign\": true, \"session_expired\": true}\n");
     return finish(RESTATE_EXIT_OK);
 }
 

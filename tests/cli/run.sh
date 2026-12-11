@@ -1940,6 +1940,80 @@ if usable gpg && usable gpgconf; then
     "$WORK/rkrepo" "$WORK/pq1.pub" > rkjobs/rekey.conf
   chmod 644 rkjobs/rekey.conf
   expect 0 "a rekey job" -- "$BIN" run -q "$WORK/rkjobs/rekey.conf"
+
+  # A signed snapshot's signatures are over its index as stored, which a
+  # rekey rewrites (5.5): signed again with --sign-with, each after it is
+  # checked to be a good one by that key; or removed with --drop-signatures;
+  # and with neither, nothing is rekeyed.
+  if [ -f signer.sec ]; then
+    expect 0 "a repository to rekey, signed twice" -- "$BIN" init -q --encrypt-to rkold.pub rksig
+    expect 0 "captured into, signed with both kinds of key" -- \
+      env XDG_CACHE_HOME="$WORK/rkcache5" "$BIN" capture -q -r rtree --os=linux \
+      --encrypt-to rkold.pub --sign-with signer.sec --sign-with dskey.sec -o rksig
+    RKS="$(ls rksig/snapshots)"
+    cp "rksig/snapshots/$RKS/index.sig" rksig.sig
+    cp "rksig/snapshots/$RKS/index.sig.pq" rksig.sig.pq
+    rm -rf rksig.before && cp -a rksig rksig.before
+    expect 0 "rekey --dry-run counts it" -- \
+      "$BIN" rekey --dry-run --json --encrypt-to pq1.pub rksig
+    contains "$OUT" '"signed_snapshots": 1' "as signed"
+    contains "$OUT" '"unkeyed_post_quantum": 1' "with no key given to sign it again"
+    contains "$ERR" "a rekey would refuse" "and says what the rekey would do"
+    expect 2 "a rekey with no key to sign it again" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub \
+      --decrypt-with rkold.sec rksig
+    contains "$ERR" "would leave bad" "is refused"
+    expect 2 "or with the key of one kind only" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub \
+      --decrypt-with rkold.sec --sign-with signer.sec rksig
+    check "and changes nothing" diff -r -q rksig rksig.before
+    expect 2 "--sign-with and --drop-signatures at once" -- \
+      "$BIN" rekey --encrypt-to pq1.pub --sign-with signer.sec --drop-signatures rksig
+    expect 0 "rekey --sign-with with both keys" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --json --encrypt-to pq1.pub \
+      --decrypt-with rkold.sec --sign-with signer.sec --sign-with dskey.sec rksig
+    contains "$OUT" '"resigned": 1' "signs the snapshot again"
+    expect 0 "its signatures hold after the rekey" -- \
+      "$BIN" snapshots --json --trusted-key signer.pub --trusted-key dskey.pub rksig
+    contains "$OUT" '"kind": "post_quantum", "issuer"' "both of them"
+    if printf '%s\n' "$OUT" | grep -q '"trusted": false'; then fail "and every one is trusted"; else ok; fi
+    mkdir -p rksout
+    expect 0 "and it restores, trusting either key" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache6" \
+      "$BIN" restore -q --decrypt-with pq1.sec --trusted-key signer.pub --root rksout rksig
+    # What a rekey before 5.5 left: the signatures over the index as it was.
+    # restate sign replaces a signature of its own key's that no longer holds.
+    cp rksig.sig "rksig/snapshots/$RKS/index.sig"
+    cp rksig.sig.pq "rksig/snapshots/$RKS/index.sig.pq"
+    expect 4 "a snapshot whose signatures a rekey before 5.5 left bad" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache7" \
+      "$BIN" restore -q --dry-run --decrypt-with pq1.sec --trusted-key signer.pub --root rksout rksig
+    expect 2 "sign with another key over it" -- "$BIN" sign --sign-with dsother.sec "rksig::$RKS"
+    contains "$ERR" "by another key" "is refused"
+    expect 0 "sign over it with the keys that made them" -- \
+      "$BIN" sign --result rksign.json --sign-with signer.sec --sign-with dskey.sec "rksig::$RKS"
+    contains "$ERR" "in place of a bad signature" "replaces them"
+    contains "$(cat rksign.json)" '"replaced": true' "and says so"
+    expect 0 "and it restores again" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache8" \
+      "$BIN" restore -q --dry-run --decrypt-with pq1.sec --trusted-key signer.pub \
+      --trusted-key dskey.pub --root rksout rksig
+    expect 2 "sign once more" -- "$BIN" sign --sign-with dskey.sec "rksig::$RKS"
+    contains "$ERR" "by this key" "is refused: it holds"
+    # --drop-signatures, from a job.
+    expect 0 "another repository to rekey, signed" -- "$BIN" init -q --encrypt-to rkold.pub rkdrop
+    expect 0 "captured into, signed" -- \
+      env XDG_CACHE_HOME="$WORK/rkcache9" "$BIN" capture -q -r rtree --os=linux \
+      --encrypt-to rkold.pub --sign-with dskey.sec -o rkdrop
+    cp rkold.sec rkjobs/old.sec && chmod 600 rkjobs/old.sec
+    printf 'command = rekey\nrepository = %s\nencrypt_to = %s\ndecrypt_with = %s\ndrop_signatures = true\n' \
+      "$WORK/rkdrop" "$WORK/pq1.pub" "$WORK/rkjobs/old.sec" > rkjobs/drop.conf
+    chmod 644 rkjobs/drop.conf
+    expect 0 "a rekey job with drop_signatures" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" "$BIN" run -q "$WORK/rkjobs/drop.conf"
+    check "removes the signature" sh -c '! ls rkdrop/snapshots/*/index.sig > /dev/null 2>&1'
+    rm -rf rksig.before
+  fi
 fi
 
 # An image from before 1.1: one gzip'd stream, index.json first.

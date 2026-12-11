@@ -376,6 +376,11 @@ int rs_store_rekey_put(const struct rs_store *st, const char *name, const void *
     return rs_remote_rekey_put(st->remote, name, header, len, err);
 }
 
+bool rs_store_takes_signatures(const struct rs_store *st)
+{
+    return !st->remote || rs_remote_takes_signatures(st->remote);
+}
+
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n)
 {
     if (st->remote)

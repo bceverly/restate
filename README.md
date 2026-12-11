@@ -422,7 +422,8 @@ Options:
                           key in KEYFILE (restate keygen --signing's NAME.sec),
                           which needs no gpg. Given twice, one key of each
                           kind, it signs twice: OpenPGP in index.sig,
-                          post-quantum in index.sig.pq
+                          post-quantum in index.sig.pq. rekey: the keys to sign
+                          again each snapshot whose index it rewrites
       --decrypt-with=KEYFILE
                           decrypt with the OpenPGP secret key in KEYFILE (gpg
                           --export-secret-keys), imported into a GnuPG home
@@ -680,6 +681,9 @@ Options:
                           DIR once the rekey is done, which it refuses while
                           any file still has a key wrapped to OpenPGP; needs no
                           key
+      --drop-signatures   rekey: remove the signatures of each snapshot whose
+                          index it rewrites, rather than sign them again, where
+                          the signing keys are not to hand
       --signing           keygen: make a post-quantum signing key pair
                           (ML-DSA-87 with Ed448) instead: NAME.sec to sign with
                           (--sign-with), NAME.pub to trust (--trusted-key)
@@ -1890,7 +1894,8 @@ $ sudo restate rekey --encrypt-to backup-pq.pub --decrypt-with old-rsa.sec /srv/
 restate: rekeyed 1640 files (13 GiB) to post-quantum keys; 0 were already
 ```
 
-The dry run needs no key, and says how long ago the files were written, since
+The dry run needs no secret key -- only the new public keys, `--encrypt-to`,
+so it can count the files sealed to them already -- and says how long ago the files were written, since
 storage that charges for deleting what is young -- an archive tier, for one --
 charges for rewriting it too (`--json` gives each 30-day band's files and
 bytes). Each file is written beside itself and renamed over itself once it is
@@ -1906,6 +1911,27 @@ not encrypt the data again, so a copy of the repository taken before the
 rekey is as breakable as it was. `restate features --json` says
 `encryption.rekey` where a restate can do this.
 
+**Signed snapshots.** A snapshot's signatures are over its index as stored,
+encrypted, and a rekey rewrites the index's head, so every signature on it
+would stop verifying. From 5.5 a rekey signs each such snapshot again: give it
+the signing keys with `--sign-with` (twice, one of each kind, for a snapshot
+signed twice), or a `rekey` job's `sign_with`. Each signature there is checked
+first to be a good one by the key given for its kind, over the index as it is;
+one that is not -- another key's, or not over these bytes -- is never signed
+again, and that snapshot's index is left as it is, said, with exit status 3.
+Without a key for each kind of signature a rekey would leave bad, it refuses
+before changing anything (the dry run says so, and counts them in its
+`--json`: `signed_snapshots`, `unkeyed_openpgp`, `unkeyed_post_quantum`).
+Where the signing keys are gone, `--drop-signatures` (`drop_signatures`)
+removes the signatures instead, and the snapshots can be signed afresh with
+`restate sign`. A rekey's `--json` says `resigned` and `signatures_dropped`,
+and `restate features --json` says `encryption.rekey_resign`.
+
+A rekey before 5.5 left those signatures bad, with no way to sign again: `restate
+sign --sign-with KEY REPO::NAME` now replaces a signature that is the same
+key's and no longer holds over the index as it is (its `--result` says
+`"replaced": true`). One that holds, or is another key's, is still refused.
+
 A repository behind restate-proxy is rekeyed through it, by a client whose
 grant has `operations = rekey` and names the new keys with `rekey_to`. The
 client reads the start of each file and decrypts its session key with the old
@@ -1913,7 +1939,10 @@ secret key, which never leaves it. It sends the proxy only the new header,
 which is kilobytes rather than the repository. The proxy refuses a header
 sealed to any key the grant does not name. It keeps each file's old key
 packets in `STAGING/CLIENT/rekey-undo` before it puts the header in their
-place. On the storage host, `restate rekey --undo DIR REPO` puts every kept
+place. A signed snapshot's new signatures go the same way, the client signing
+with keys it holds, and the old signatures are kept there too; this takes a
+restate-proxy of 5.5 or later, and against an older one a rekey with
+signatures to put refuses before it begins. On the storage host, `restate rekey --undo DIR REPO` puts every kept
 file back, byte for byte as it was. Once the rekeyed repository has been read
 back with the new key, remove that directory with `restate rekey --drop-undo
 DIR REPO` (or a `rekey` job's `drop_undo`): it still holds the session keys
@@ -2117,6 +2146,12 @@ sudo restate capture --encrypt-to backup.pub \
   config file only the user running restate can read, never on a command
   line, and the proxy's certificate trusted as the system trusts it, by
   `--repository-ca-file`, or pinned with `--repository-pin-sha256`.
+- **A laptop that sleeps mid-run loses nothing to it.** The proxy ends a
+  session whose lease ran out while the machine slept. A run that only
+  reads opens another session and goes on. A capture or a rekey ends with
+  exit 5 (`"proxy_reason": "session-expired"`) to be run again, and never
+  takes what it could not read for a file that is not there (restate 5.5,
+  with restate-proxy 5.5 or with an older one).
 
 A grant can also be a rebuild's -- one snapshot, one restore -- for an
 installer that restores a machine straight from its repository

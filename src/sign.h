@@ -105,4 +105,26 @@ bool rs_sign_check(const char *const *keys, size_t n, const void *data, size_t l
 bool rs_sign_with(const char *keyfile, const char *datafile, struct rs_buf *sig,
                   struct rs_pgp_signer *signer, struct rs_buf *err);
 
+/*
+ * A signing key, of either kind, held open to make and check more than one
+ * signature: an OpenPGP one imported once (rs_pgp_signing_open), so its
+ * passphrase is asked for once. NULL, with why, if it cannot be used.
+ */
+struct rs_signing;
+struct rs_signing *rs_signing_open(const char *keyfile, struct rs_buf *err);
+void               rs_signing_close(struct rs_signing *s);
+bool               rs_signing_post_quantum(const struct rs_signing *s);
+const char        *rs_signing_file(const struct rs_signing *s);
+
+/* A signature over `len` bytes of `data` into `sig` (replacing what it
+ * held), checked before it is given; who made it into `signer`. */
+bool rs_signing_sign(struct rs_signing *s, const void *data, size_t len, struct rs_buf *sig,
+                     struct rs_pgp_signer *signer, struct rs_buf *err);
+
+/* Whether `sig` over `data` is a good signature by the key, one the key made
+ * over other bytes (RS_PGP_CHECKED_BAD), or anything else -- another key's,
+ * the other kind's, not a signature -- with why not into `why`. */
+enum rs_pgp_checked rs_signing_check(struct rs_signing *s, const void *data, size_t len,
+                                     const void *sig, size_t siglen, struct rs_buf *why);
+
 #endif /* RESTATE_SIGN_H */

@@ -784,15 +784,28 @@ EOF
       NFILES="$(printf '%s\n' "$OUT" | sed -n 's/^  "files": \([0-9]*\),$/\1/p')"
       if [ -n "$NFILES" ] && [ "$NFILES" -gt 4 ]; then ok; else fail "counts the files to rekey"; fi
       contains "$OUT" '"already_post_quantum": 0' "none of them rekeyed yet"
+      contains "$OUT" '"signed_snapshots": 1' "and the signed snapshot whose index it rewrites"
+      # The first capture is signed, over its index as stored, which a rekey
+      # rewrites: without the key to sign it again, nothing is done (5.5).
+      expect 2 "a rekey with no key to sign the signed snapshot again" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "would leave bad" "is refused, saying why"
+      if diff -r -q edst edst.before > /dev/null; then ok; else fail "and changes nothing"; fi
       expect 3 "a rekey to a key the grant does not name" -- \
-        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqx.pub "${EON[@]}" "$EURL"
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqx.pub --sign-with signer.sec \
+        "${EON[@]}" "$EURL"
       contains "$ERR" "may not rekey to" "is refused, file by file"
       if diff -r -q edst edst.before > /dev/null; then ok; else fail "and changes nothing"; fi
       if ! grep -qx post-quantum edst/restate-repository; then ok; else fail "nor the marker"; fi
       expect 0 "rekey through the proxy" -- \
-        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub --sign-with signer.sec \
+        "${EON[@]}" "$EURL"
       contains "$ERR" "rekeyed $NFILES files" "every file"
+      contains "$ERR" "signed again 1 snapshot" "and signs the signed one again"
       left "a rekey"
+      expect 0 "its signature holds after the rekey, read through the proxy" -- \
+        "${RUN[@]}" snapshots --json --trusted-key signer.pub "${EON[@]}" "$EURL"
+      contains "$OUT" '"trusted": true' "made again, by the same key"
       if grep -qx post-quantum edst/restate-repository; then ok; else
         fail "the proxy marks the repository post-quantum"
       fi
@@ -814,11 +827,14 @@ EOF
       expect 0 "a rekey run again" -- \
         env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --encrypt-to pqk.pub "${EON[@]}" "$EURL"
       contains "$ERR" "rekeyed 0 files" "has nothing left to do"
+      if [ -n "$(find staging/en01/rekey-undo -name index.sig -type f)" ]; then ok; else
+        fail "the signature it replaced is kept too"
+      fi
       left "a rekey run again"
       # Undone, on the storage host, from what the proxy kept.
       expect 0 "rekey --undo on the storage host" -- \
         "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
-      contains "$ERR" "put back $NFILES files" "puts back every file"
+      contains "$ERR" "put back $((NFILES + 1)) files" "puts back every file, and the signature"
       if diff -r -q -x restate-repository edst edst.before > /dev/null; then ok; else
         fail "each byte for byte as it was"
       fi
@@ -832,11 +848,18 @@ EOF
       expect 2 "rekey --drop-undo while files are still wrapped to OpenPGP" -- \
         "$RESTATE" rekey --drop-undo "$WORK/staging/en01/rekey-undo" edst
       contains "$ERR" "still have keys wrapped to OpenPGP" "is refused, saying why"
-      expect 0 "rekey through the proxy, again" -- \
-        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey -q --encrypt-to pqk.pub "${EON[@]}" "$EURL"
+      expect 0 "the signature holds again, as it was" -- \
+        "${RUN[@]}" snapshots --json --trusted-key signer.pub "${EON[@]}" "$EURL"
+      contains "$OUT" '"trusted": true' "by the key that signed it"
+      expect 0 "rekey through the proxy, again, dropping the signature" -- \
+        env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey -q --encrypt-to pqk.pub --drop-signatures \
+        "${EON[@]}" "$EURL"
+      if [ -z "$(find edst/snapshots -name index.sig)" ]; then ok; else
+        fail "and the signature is removed"
+      fi
       expect 0 "rekey --drop-undo once it is done" -- \
         "$RESTATE" rekey --drop-undo "$WORK/staging/en01/rekey-undo" --json edst
-      contains "$OUT" "\"files\": $NFILES," "lets go of what every file had"
+      contains "$OUT" "\"files\": $((NFILES + 1))," "lets go of what every file had"
       contains "$OUT" '"removed": true' "says the journal is removed"
       if [ ! -e staging/en01/rekey-undo ]; then ok; else fail "and the journal is gone"; fi
       expect 0 "the repository is whole, with the post-quantum key alone" -- \

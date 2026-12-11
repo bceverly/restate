@@ -159,6 +159,7 @@ enum key_id {
     KEY_REPOSITORY_CA_FILE,
     KEY_REPOSITORY_PIN_SHA256,
     KEY_DROP_UNDO,
+    KEY_DROP_SIGNATURES,
     KEY_COUNT
 };
 
@@ -187,7 +188,7 @@ static const struct key {
     [KEY_QUIESCE_WITH] = { "quiesce_with", K_NAME, true, J_CAPTURE },
     [KEY_HOOK_OPTION] = { "hook_option", K_SETTING, true, J_CAPTURE },
     [KEY_ENCRYPT_TO] = { "encrypt_to", K_PATH, true, J_CAPTURE | J_PRUNE | J_REKEY },
-    [KEY_SIGN_WITH] = { "sign_with", K_PATH, true, J_CAPTURE | J_SIGN },
+    [KEY_SIGN_WITH] = { "sign_with", K_PATH, true, J_CAPTURE | J_SIGN | J_REKEY },
     [KEY_DECRYPT_WITH] = { "decrypt_with", K_PATH, true, J_DECRYPTS },
     [KEY_PASSPHRASE_FILE] = { "passphrase_file", K_PATH, false, J_DECRYPTS | J_SIGN },
     [KEY_TRUSTED_KEY] = { "trusted_key", K_PATH, true,
@@ -248,6 +249,7 @@ static const struct key {
     [KEY_REPOSITORY_CA_FILE] = { "repository_ca_file", K_PATH, false, J_ANY & ~J_ESTIMATE },
     [KEY_REPOSITORY_PIN_SHA256] = { "repository_pin_sha256", K_PIN, true, J_ANY & ~J_ESTIMATE },
     [KEY_DROP_UNDO] = { "drop_undo", K_PATH, false, J_REKEY },
+    [KEY_DROP_SIGNATURES] = { "drop_signatures", K_BOOL, false, J_REKEY },
 };
 
 const char *const *rs_job_keys(size_t *n)
@@ -663,6 +665,9 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_DROP_UNDO:
         o->drop_undo = v;
+        break;
+    case KEY_DROP_SIGNATURES:
+        o->drop_signatures = b;
         break;
     case KEY_TRUSTED_KEY:
         add(&o->trusted, &o->ntrusted, v);
@@ -1271,7 +1276,7 @@ static bool only_reporting(const struct rs_options *o)
                 o->nincludes || o->tmpdir || o->one_fs || o->no_hash || o->group ||
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
-                o->signing;
+                o->signing || o->drop_signatures;
 
     return !said;
 }

@@ -2083,6 +2083,46 @@ static bool sign_place(const char *key, bool two, const struct rs_buf *sig,
     return *why == NULL;
 }
 
+/*
+ * Where sign_place found the place `key` signs taken: whether what is there
+ * is a signature by `key` that no longer verifies over `index_part` -- an
+ * index rewritten since, by a rekey before 5.5 -- which restate sign replaces,
+ * with *second set to the file it is in. Anything else stays: why into `why`.
+ */
+static bool sign_replaceable(struct rs_signing *key, const struct rs_buf *index_part,
+                             const struct rs_buf *sig, const struct rs_buf *sig_pq, bool *second,
+                             struct rs_buf *why)
+{
+    const struct rs_buf *there = NULL;
+    enum rs_pgp_checked  verdict = RS_PGP_CHECKED_OTHER;
+    struct rs_buf        not_good;
+
+    if (rs_signing_post_quantum(key))
+    {
+        *second = sig_pq->len > 0;
+        there = sig_pq->len > 0 ? sig_pq : rs_sign_detect(sig->data, sig->len) ? sig : NULL;
+    } else
+    {
+        *second = false;
+        there = rs_sign_detect(sig->data, sig->len) ? NULL : sig;
+    }
+    rs_buf_init(&not_good);
+    if (there)
+    {
+        verdict = rs_signing_check(key, index_part->data, index_part->len, there->data,
+                                   there->len, &not_good);
+    }
+    rs_buf_free(&not_good);
+    if (verdict == RS_PGP_CHECKED_GOOD)
+    {
+        rs_buf_addstr(why, ", by this key");
+    } else if (verdict == RS_PGP_CHECKED_OTHER)
+    {
+        rs_buf_addstr(why, ", by another key");
+    }
+    return verdict == RS_PGP_CHECKED_BAD;
+}
+
 int rs_cmd_sign(const struct rs_options *o)
 {
     char                *path;
@@ -2091,11 +2131,12 @@ int rs_cmd_sign(const struct rs_options *o)
     struct rs_buf        sig_pq;
     struct rs_buf        err;
     struct rs_pgp_signer signer[2];
+    struct rs_signing   *keys[2] = { NULL, NULL };
     const char          *key[2];
     bool                 second[2] = { false, false };
+    bool                 replace[2] = { false, false };
+    bool                 snapshot;
     struct rs_jval      *list;
-    char                *dir;
-    char                *data = NULL;
     size_t               k;
     bool                 ok;
 
@@ -2118,51 +2159,71 @@ int rs_cmd_sign(const struct rs_options *o)
     signing_keys(o, &key[0], &key[1]);
     memset(signer, 0, sizeof(signer));
     path = sign_ref(o->args[0]);
+    {
+        char *dir;
+        char *name;
+
+        snapshot = rs_repo_ref(path, &dir, &name);
+        if (snapshot)
+        {
+            free(dir);
+            free(name);
+        }
+    }
     rs_buf_init(&index_part);
     rs_buf_init(&sig);
     rs_buf_init(&sig_pq);
     rs_buf_init(&err);
     ok = rs_image_signed_bytes(path, &index_part, &sig, &err) &&
          rs_image_signature_pq(path, &sig_pq, &err);
-    /* Every place checked before anything is signed: never half of it. */
+    for (k = 0; ok && k < 2 && key[k]; k++)
+    {
+        keys[k] = rs_signing_open(key[k], &err);
+        if (!keys[k])
+        {
+            struct rs_buf why;
+
+            rs_buf_init(&why);
+            rs_buf_addf(&why, "--sign-with %s: %s", key[k], err.data ? err.data : "");
+            rs_buf_reset(&err);
+            rs_buf_addstr(&err, why.data);
+            rs_buf_free(&why);
+            ok = false;
+        }
+    }
+    /* Every place checked before anything is signed: never half of it. A
+     * place taken by this key's own signature, no longer good over the index
+     * as it is now, is a snapshot's to sign again. */
     for (k = 0; ok && k < 2 && key[k]; k++)
     {
         const char *why;
 
         if (!sign_place(key[k], key[1] != NULL, &sig, &sig_pq, &second[k], &why))
         {
-            rs_buf_addf(&err, "%s: %s", path, why);
-            ok = false;
-        }
-    }
-    rs_buf_reset(&sig);
-    dir = ok ? rs_pgp_home(&err) : NULL;
-    ok = ok && dir;
-    if (ok)
-    {
-        int fd;
+            struct rs_buf by;
 
-        data = rs_xasprintf("%s/index", dir);
-        fd = open(data, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        ok = fd >= 0 && rs_write_all(fd, index_part.data, index_part.len);
-        if (fd >= 0 && close(fd) != 0)
-        {
-            ok = false;
-        }
-        if (!ok)
-        {
-            rs_buf_addf(&err, "%s: %s", data, strerror(errno));
+            rs_buf_init(&by);
+            if (snapshot && sign_replaceable(keys[k], &index_part, &sig, &sig_pq, &second[k],
+                                             &by))
+            {
+                replace[k] = true;
+            } else
+            {
+                rs_buf_addf(&err, "%s: %s%s", path, why, by.data ? by.data : "");
+                ok = false;
+            }
+            rs_buf_free(&by);
         }
     }
     for (k = 0; ok && k < 2 && key[k]; k++)
     {
-        rs_buf_reset(&sig);
-        ok = rs_sign_with(key[k], data, &sig, &signer[k], &err) &&
-             (second[k] ? rs_image_add_signature_pq(path, sig.data, sig.len, &err)
-                        : rs_image_add_signature(path, sig.data, sig.len, &err));
+        ok = rs_signing_sign(keys[k], index_part.data, index_part.len, &sig, &signer[k], &err) &&
+             (replace[k]  ? rs_image_replace_signature(path, second[k], sig.data, sig.len, &err)
+              : second[k] ? rs_image_add_signature_pq(path, sig.data, sig.len, &err)
+                          : rs_image_add_signature(path, sig.data, sig.len, &err));
     }
-    free(data);
-    rs_pgp_home_remove(dir);
+    rs_signing_close(keys[0]);
+    rs_signing_close(keys[1]);
     rs_buf_free(&index_part);
     rs_buf_free(&sig);
     rs_buf_free(&sig_pq);
@@ -2190,9 +2251,14 @@ int rs_cmd_sign(const struct rs_options *o)
                     rs_sign_file_kind(key[k]) != RS_SIGN_NOT_OURS ? "post_quantum" : "openpgp");
         rs_jobj_str(j, "signer", signer[k].fpr);
         rs_jobj_str(j, "signer_name", signer[k].who[0] ? signer[k].who : NULL);
+        /* 5.5: in place of this key's own, no longer good over the index. */
+        rs_jobj_bool(j, "replaced", replace[k]);
         if (!o->quiet)
         {
-            say_signer(k == 0 ? "signed by" : "and by", &signer[k]);
+            say_signer(replace[k] ? (k == 0 ? "signed again, in place of a bad signature, by"
+                                            : "and again by")
+                                  : (k == 0 ? "signed by" : "and by"),
+                       &signer[k]);
         }
     }
     free(path);
@@ -3325,6 +3391,16 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     rs_jobj_u64(j, "already_post_quantum", k->already);
     rs_jobj_u64(j, "passphrase_only", k->left);
     rs_jobj_u64(j, "failed", k->failed);
+    /* 5.5: the signed snapshots whose indexes it rewrites (or would), and
+     * what became of their signatures. */
+    rs_jobj_u64(j, "signed_snapshots", k->signed_);
+    rs_jobj_u64(j, "resigned", k->resigned);
+    rs_jobj_u64(j, "signatures_dropped", k->dropped);
+    if (o->dry_run)
+    {
+        rs_jobj_u64(j, "unkeyed_openpgp", k->unkeyed_openpgp);
+        rs_jobj_u64(j, "unkeyed_post_quantum", k->unkeyed_post_quantum);
+    }
     if (k->nfailures > 0)
     {
         struct rs_jval *f = rs_jobj_add(j, "failures");
@@ -3485,16 +3561,69 @@ static int rekey_undo(const struct rs_options *o)
     return status;
 }
 
+/* The keys --sign-with gave a rekey, open, by kind, into `sg`: false, having
+ * said why, if one cannot be used. */
+static bool rekey_signers(const struct rs_options *o, struct rs_repo_resigning *sg)
+{
+    const char *key[2];
+    size_t      k;
+
+    memset(sg, 0, sizeof(*sg));
+    sg->drop = o->drop_signatures;
+    if (!o->sign_with)
+    {
+        return true;
+    }
+    if (o->drop_signatures)
+    {
+        rs_error("rekey: --sign-with signs again what --drop-signatures removes; give one of "
+                 "them");
+        return false;
+    }
+    if (!signing_keys_usable(o))
+    {
+        return false;
+    }
+    signing_keys(o, &key[0], &key[1]);
+    for (k = 0; k < 2 && key[k]; k++)
+    {
+        struct rs_buf      err;
+        struct rs_signing *s;
+
+        rs_buf_init(&err);
+        s = rs_signing_open(key[k], &err);
+        if (!s)
+        {
+            rs_error("--sign-with %s: %s", key[k], err.data ? err.data : "it cannot sign");
+            rs_buf_free(&err);
+            rs_signing_close(sg->openpgp);
+            rs_signing_close(sg->post_quantum);
+            memset(sg, 0, sizeof(*sg));
+            return false;
+        }
+        rs_buf_free(&err);
+        if (rs_signing_post_quantum(s))
+        {
+            sg->post_quantum = s;
+        } else
+        {
+            sg->openpgp = s;
+        }
+    }
+    return true;
+}
+
 int rs_cmd_rekey(const struct rs_options *o)
 {
-    struct rs_repo_rekeyed k;
-    struct rs_repo        *r;
-    struct rs_buf          err;
-    time_t                 began = time(NULL);
-    size_t                 i;
-    int                    status;
-    bool                   busy;
-    bool                   ok;
+    struct rs_repo_resigning sg;
+    struct rs_repo_rekeyed   k;
+    struct rs_repo          *r;
+    struct rs_buf            err;
+    time_t                   began = time(NULL);
+    size_t                   i;
+    int                      status;
+    bool                     busy;
+    bool                     ok;
 
     if (o->undo || o->drop_undo)
     {
@@ -3520,6 +3649,11 @@ int rs_cmd_rekey(const struct rs_options *o)
         log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
         return RESTATE_EXIT_TROUBLE;
     }
+    if (!rekey_signers(o, &sg))
+    {
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
     rs_buf_init(&err);
     /* A dry run reads the start of each file, which through restate-proxy
      * a pack's content is to a read session, not a look. */
@@ -3532,6 +3666,8 @@ int rs_cmd_rekey(const struct rs_options *o)
     {
         rs_error("%s", err.data);
         rs_buf_free(&err);
+        rs_signing_close(sg.openpgp);
+        rs_signing_close(sg.post_quantum);
         log_outcome(o, busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE, began, "repository=%s",
                     o->args[0]);
         return busy ? RESTATE_EXIT_BUSY : RESTATE_EXIT_TROUBLE;
@@ -3541,9 +3677,11 @@ int rs_cmd_rekey(const struct rs_options *o)
         hold_stops();
         rs_repo_set_stop(r, interrupted);
     }
-    ok = rs_repo_rekey(r, (const char *const *)o->recipients, o->nrecipients, o->dry_run,
-                       (int64_t)time(NULL), &k, &err);
+    ok = rs_repo_rekey_resigning(r, (const char *const *)o->recipients, o->nrecipients,
+                                 o->dry_run, (int64_t)time(NULL), &sg, &k, &err);
     rs_repo_close(r);
+    rs_signing_close(sg.openpgp);
+    rs_signing_close(sg.post_quantum);
     rekey_json(rs_result(), o, &k);
     if (!ok)
     {
@@ -3591,6 +3729,12 @@ int rs_cmd_rekey(const struct rs_options *o)
 
             (void)printf("would rekey %zu files, %s; %zu sealed to post-quantum keys already\n",
                          k.files, size.data, k.already);
+            if (k.signed_ > 0)
+            {
+                (void)printf("  %zu signed snapshot%s would be %s\n", k.signed_,
+                             k.signed_ == 1 ? "" : "s",
+                             o->drop_signatures ? "left unsigned" : "signed again");
+            }
             for (i = 0; i < RS_REKEY_AGES; i++)
             {
                 if (k.ages[i].files > 0)
@@ -3605,6 +3749,18 @@ int rs_cmd_rekey(const struct rs_options *o)
         {
             (void)fprintf(stderr, "restate: rekeyed %zu files (%s) to post-quantum keys; %zu "
                           "were already\n", k.files, size.data, k.already);
+            if (k.resigned > 0)
+            {
+                (void)fprintf(stderr, "restate: signed again %zu snapshot%s, whose ind%s it "
+                              "rewrote\n", k.resigned, k.resigned == 1 ? "" : "s",
+                              k.resigned == 1 ? "ex" : "exes");
+            }
+            if (k.dropped > 0)
+            {
+                (void)fprintf(stderr, "restate: removed the signatures of %zu snapshot%s, whose "
+                              "ind%s it rewrote (--drop-signatures)\n", k.dropped,
+                              k.dropped == 1 ? "" : "s", k.dropped == 1 ? "ex" : "exes");
+            }
         }
         if (k.left > 0)
         {
@@ -3613,12 +3769,21 @@ int rs_cmd_rekey(const struct rs_options *o)
         }
         rs_buf_free(&size);
     }
+    /* A dry run says what the real one would refuse, before it is run. */
+    if (ok && o->dry_run && (k.unkeyed_openpgp > 0 || k.unkeyed_post_quantum > 0))
+    {
+        rs_warn("a rekey would refuse: it would leave bad the signatures of signed snapshots "
+                "(OpenPGP: %zu, post-quantum: %zu), with no key given to sign them again "
+                "(--sign-with) or --drop-signatures", k.unkeyed_openpgp, k.unkeyed_post_quantum);
+    }
     status = !ok                         ? RESTATE_EXIT_TROUBLE
              : k.stopped || k.failed > 0 ? RESTATE_EXIT_INCOMPLETE
                                          : RESTATE_EXIT_OK;
     log_outcome(o, status, began,
-                "repository=%s dry_run=%s files=%zu bytes=%" PRIu64 " already=%zu failed=%zu",
-                o->args[0], o->dry_run ? "yes" : "no", k.files, k.bytes, k.already, k.failed);
+                "repository=%s dry_run=%s files=%zu bytes=%" PRIu64 " already=%zu failed=%zu "
+                "resigned=%zu",
+                o->args[0], o->dry_run ? "yes" : "no", k.files, k.bytes, k.already, k.failed,
+                k.resigned);
     rs_repo_rekeyed_free(&k);
     rs_buf_free(&err);
     return status;
@@ -4649,6 +4814,10 @@ int rs_cmd_features(const struct rs_options *o)
         /* rekey: a local repository's OpenPGP files moved onto post-quantum
          * keys, and rekeyed files read back (seal.h's RS_SEAL_OPENPGP). */
         rs_jobj_bool(e, "rekey", true);
+        /* From 5.5, a rekey signs again (--sign-with) each signed snapshot
+         * whose index it rewrites, or removes its signatures
+         * (--drop-signatures), and refuses rather than leave one bad. */
+        rs_jobj_bool(e, "rekey_resign", true);
         rs_jobj_str(e, "library", rs_crypto_library());
     }
     /* How a snapshot or image can be signed: with an OpenPGP key, through
@@ -4676,6 +4845,11 @@ int rs_cmd_features(const struct rs_options *o)
         rs_jval_set_object(p);
         rs_jobj_str(p, "tls", rs_crypto_library());
         rs_jobj_str(p, "post_quantum_tls", "X25519MLKEM768");
+        /* From 5.5, a session that lapsed -- its lease run out while the
+         * machine slept -- is told from a file not there: a run that reads
+         * opens another and goes on, and any other ends saying so (exit 5,
+         * proxy_reason session-expired), never calling a file missing. */
+        rs_jobj_bool(p, "session_recovery", true);
     }
     list = rs_jobj_add(&doc, "commands");
     rs_jval_set_array(list);

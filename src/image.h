@@ -247,6 +247,12 @@ bool rs_image_signature_pq(const char *path, struct rs_buf *sig, struct rs_buf *
 bool rs_image_add_signature_pq(const char *path, const void *sig, size_t len,
                                struct rs_buf *err);
 
+/* restate sign's replacing, in a repository's snapshot only (an image's
+ * index is never rewritten): `sig` in place of the signature there, in
+ * index.sig or, `second`, index.sig.pq. False, with why. */
+bool rs_image_replace_signature(const char *path, bool second, const void *sig, size_t len,
+                                struct rs_buf *err);
+
 /* What was found of one of an image's or snapshot's signatures, and made of
  * it: sig[0] its index.sig, sig[1] its index.sig.pq (5.4). */
 struct rs_image_sig {

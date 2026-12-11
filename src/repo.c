@@ -7564,6 +7564,29 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
  * already, -1 if it could not be (why into `err`; *fatal where nothing
  * more should be tried).
  */
+static int rekey_put_header(struct rs_repo *r, const char *name, size_t off, uint64_t size,
+                            const struct rs_buf *hdr, bool *fatal, struct rs_buf *err)
+{
+    int rc;
+
+    if (!rs_store_remote(r->st))
+    {
+        rc = rekey_place(r, name, off, size, (const unsigned char *)hdr->data, hdr->len, true,
+                         fatal, err)
+                 ? 1
+                 : -1;
+    } else
+    {
+        int status = rs_store_rekey_put(r->st, name, hdr->data, hdr->len, err);
+
+        rc = status == 201 ? 1 : status == 200 ? 0 : -1;
+        /* What is wrong with this one file is said of it; anything else --
+         * the session gone, the proxy failing -- ends the run. */
+        *fatal = rc < 0 && status != 403 && status != 404 && status != 422;
+    }
+    return rc;
+}
+
 static int rekey_one(struct rs_repo *r, const char *name, size_t off, uint64_t size,
                      const char *const *pubs, size_t n, bool *fatal, struct rs_buf *err)
 {
@@ -7571,28 +7594,23 @@ static int rekey_one(struct rs_repo *r, const char *name, size_t off, uint64_t s
     int           rc = -1;
 
     rs_buf_init(&hdr);
-    if (!rekey_header(r, name, off, size, pubs, n, &hdr, err))
+    if (rekey_header(r, name, off, size, pubs, n, &hdr, err))
     {
-        rs_buf_free(&hdr);
-        return -1;
-    }
-    if (!rs_store_remote(r->st))
-    {
-        rc = rekey_place(r, name, off, size, (const unsigned char *)hdr.data, hdr.len, true,
-                         fatal, err)
-                 ? 1
-                 : -1;
-    } else
-    {
-        int status = rs_store_rekey_put(r->st, name, hdr.data, hdr.len, err);
-
-        rc = status == 201 ? 1 : status == 200 ? 0 : -1;
-        /* What is wrong with this one file is said of it; anything else --
-         * the session gone, the proxy failing -- ends the run. */
-        *fatal = rc < 0 && status != 403 && status != 404 && status != 422;
+        rc = rekey_put_header(r, name, off, size, &hdr, fatal, err);
     }
     rs_buf_free(&hdr);
     return rc;
+}
+
+/* One file that could not be rekeyed, counted, and the first few said. */
+static void rekey_failed(struct rs_repo_rekeyed *out, const char *name, const char *why)
+{
+    out->failed++;
+    if (out->nfailures < RS_REKEY_FAILURES_SHOWN)
+    {
+        out->failures[out->nfailures++] =
+            rs_xasprintf("%s: %s", name, why && why[0] ? why : "it could not be rekeyed");
+    }
 }
 
 /* One file of the repository, `name`, rekeyed, or counted as it would be. */
@@ -7669,11 +7687,7 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
         {
             /* One that cannot be is said and passed: the keys given may not
              * open every file, and the rest are as well rekeyed. */
-            out->failed++;
-            if (out->nfailures < RS_REKEY_FAILURES_SHOWN)
-            {
-                out->failures[out->nfailures++] = rs_xasprintf("%s: %s", name, why.data);
-            }
+            rekey_failed(out, name, why.data);
         }
         rs_buf_free(&why);
     }
@@ -7681,8 +7695,423 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
     return ok;
 }
 
+/* ------------------------------------------------------------------------- */
+/* A rekey's signatures                                                      */
+/* ------------------------------------------------------------------------- */
+
+#define SIG_MAX ((size_t)64 * 1024)
+
+/* The two files a snapshot's signatures are in. */
+static const char *const sig_files[2] = { "index.sig", RS_REPO_SIG_PQ };
+
+bool rs_repo_resign_name(const char *name)
+{
+    const char *slash;
+    char       *snap;
+    bool        ok;
+
+    if (strncmp(name, "snapshots/", 10) != 0)
+    {
+        return false;
+    }
+    slash = strchr(name + 10, '/');
+    if (!slash || (strcmp(slash + 1, sig_files[0]) != 0 && strcmp(slash + 1, sig_files[1]) != 0))
+    {
+        return false;
+    }
+    snap = rs_xstrndup(name + 10, (size_t)(slash - name - 10));
+    ok = rs_repo_name_valid(snap);
+    free(snap);
+    return ok;
+}
+
+/* The snapshot's index beside `sig`, one of its signature files. */
+static char *index_beside(const char *sig)
+{
+    const char *slash = strrchr(sig, '/');
+
+    return rs_xasprintf("%.*s/index.json.gz", (int)(slash - sig), sig);
+}
+
+/* Whether the index `name` is a rekeyed one: sealed with a header of kind
+ * RS_SEAL_OPENPGP. */
+static bool index_rekeyed(const struct rs_repo *r, const char *name)
+{
+    unsigned char    *head = rs_xmalloc(KEYS_HEAD);
+    ssize_t           got = rs_store_peek(r->st, name, head, KEYS_HEAD);
+    char              ids[RS_SEAL_MAX_RECIPIENTS][17];
+    enum rs_seal_kind kind = RS_SEAL_STREAM;
+    bool              ok = got > 0 &&
+              rs_seal_recipients(head, (size_t)got, ids, RS_SEAL_MAX_RECIPIENTS, &kind) > 0 &&
+              kind == RS_SEAL_OPENPGP;
+
+    free(head);
+    return ok;
+}
+
+/* The signature file `name`, if it is there, into `sig`; false only if it is
+ * there and cannot be read (why into `err`). */
+static bool signature_read(const struct rs_repo *r, const char *name, struct rs_buf *sig,
+                           bool *there, struct rs_buf *err)
+{
+    struct rs_store_stat sb;
+    bool                 ok = true;
+
+    rs_buf_reset(sig);
+    *there = rs_store_stat(r->st, name, &sb) == 0;
+    if (*there)
+    {
+        struct rs_buf text;
+
+        ok = rs_store_read(r->st, name, SIG_MAX, &text, err);
+        if (ok)
+        {
+            rs_buf_add(sig, text.data, text.len);
+        }
+        rs_buf_free(&text);
+    }
+    return ok;
+}
+
+/* `len` bytes put in place of the signature file `name` -- written beside it
+ * and renamed over it, through protect's flags -- or with `len` 0, `name`
+ * removed. Locally only: through restate-proxy, rs_store_rekey_put. */
+static bool signature_place(const struct rs_repo *r, const char *name, const void *data,
+                            size_t len, struct rs_buf *err)
+{
+    const char *slash = strrchr(name, '/');
+    char       *dir = slash ? rs_xstrndup(name, (size_t)(slash - name)) : rs_xstrdup("");
+    bool        ok = true;
+
+    if (len == 0)
+    {
+        if (rs_store_remove(r->st, name, true) != 0 && errno != ENOENT)
+        {
+            rs_buf_addf(err, "%s: %s", name, strerror(errno));
+            ok = false;
+        }
+    } else
+    {
+        char *tmp = rekey_tmp_name(name);
+
+        (void)rs_store_remove(r->st, tmp, true);
+        ok = rs_store_write_new_thawed(r->st, tmp, data, len, err);
+        if (ok && rs_store_rename(r->st, tmp, name, true) != 0)
+        {
+            rs_buf_addf(err, "%s: %s", name, strerror(errno));
+            (void)rs_store_remove(r->st, tmp, true);
+            ok = false;
+        }
+        free(tmp);
+    }
+    if (ok)
+    {
+        rs_store_sync_dir(r->st, dir);
+    }
+    free(dir);
+    return ok;
+}
+
+/* A signature put where it goes: here, or through restate-proxy. */
+static bool signature_put(const struct rs_repo *r, const char *name, const void *data,
+                          size_t len, struct rs_buf *err)
+{
+    int status;
+
+    if (!rs_store_remote(r->st))
+    {
+        return signature_place(r, name, data, len, err);
+    }
+    status = rs_store_rekey_put(r->st, name, data, len, err);
+    return status == 200 || status == 201;
+}
+
+/* Whether the snapshot `snap` has a signature, in either file. */
+static bool snapshot_signed(const struct rs_repo *r, const char *snap)
+{
+    struct rs_store_stat sb;
+    bool                 found = false;
+    size_t               i;
+
+    for (i = 0; i < 2 && !found; i++)
+    {
+        char *path = snapshot_file(snap, sig_files[i]);
+
+        found = rs_store_stat(r->st, path, &sb) == 0;
+        free(path);
+    }
+    return found;
+}
+
+/* The key `sg` gives for a signature of `sig`'s kind, or NULL. */
+static struct rs_signing *signer_for(const struct rs_repo_resigning *sg, const struct rs_buf *sig)
+{
+    if (!sg)
+    {
+        return NULL;
+    }
+    return rs_sign_detect(sig->data, sig->len) ? sg->post_quantum : sg->openpgp;
+}
+
+/* Whether `name`'s head says a rekey would rewrite it: an OpenPGP message to
+ * keys; its data's offset into *off. */
+static bool would_rekey(const struct rs_repo *r, const char *name, size_t *off)
+{
+    unsigned char *head = rs_xmalloc(KEYS_HEAD);
+    ssize_t        got = rs_store_peek(r->st, name, head, KEYS_HEAD);
+    bool           to_keys = false;
+
+    *off = got > 0 && !rs_seal_detect(head, (size_t)got) && rs_pgp_detect(head, (size_t)got)
+               ? rs_pgp_data_offset(head, (size_t)got, &to_keys)
+               : 0;
+    free(head);
+    return *off > 0 && to_keys;
+}
+
+/*
+ * Before a rekey: each signed snapshot whose index it would rewrite counted
+ * into `out`, and of them each one with a signature of a kind `sg` has no key
+ * for and does not drop. The survey a dry run gives, and a real run refuses
+ * on.
+ */
+static void survey_signatures(const struct rs_repo *r, char **names, size_t nsnaps,
+                              const struct rs_repo_resigning *sg, struct rs_repo_rekeyed *out)
+{
+    size_t i;
+
+    for (i = 0; i < nsnaps; i++)
+    {
+        char  *index = snapshot_file(names[i], "index.json.gz");
+        size_t off;
+        bool   unkeyed[2] = { false, false };
+        bool   any = false;
+        size_t k;
+
+        if (!snapshot_signed(r, names[i]) || !would_rekey(r, index, &off))
+        {
+            free(index);
+            continue;
+        }
+        for (k = 0; k < 2; k++)
+        {
+            char         *path = snapshot_file(names[i], sig_files[k]);
+            struct rs_buf sig;
+            struct rs_buf ignore;
+            bool          there = false;
+
+            rs_buf_init(&sig);
+            rs_buf_init(&ignore);
+            if (signature_read(r, path, &sig, &there, &ignore) && there)
+            {
+                bool pq = rs_sign_detect(sig.data, sig.len);
+
+                any = true;
+                if (!(sg && sg->drop) && !signer_for(sg, &sig))
+                {
+                    unkeyed[pq ? 1 : 0] = true;
+                }
+            }
+            rs_buf_free(&sig);
+            rs_buf_free(&ignore);
+            free(path);
+        }
+        out->signed_ += any ? 1 : 0;
+        out->unkeyed_openpgp += unkeyed[0] ? 1 : 0;
+        out->unkeyed_post_quantum += unkeyed[1] ? 1 : 0;
+        free(index);
+    }
+}
+
+/*
+ * The index of the signed snapshot `snap` rekeyed, and its signatures made
+ * again over what it is then -- or, with sg->drop, removed. Each signature
+ * there has to be a good one by the key given for its kind, over the index as
+ * it is: one that is not is a failure, counted, and the index is left as it
+ * is. False, with why, where the run should end: above all, an index rekeyed
+ * whose signatures could not then be put in place.
+ */
+static bool rekey_signed_index(struct rs_repo *r, const char *snap, const char *const *pubs,
+                               size_t n, const struct rs_repo_resigning *sg,
+                               struct rs_repo_rekeyed *out, struct rs_buf *err)
+{
+    char         *path = snapshot_file(snap, "index.json.gz");
+    char         *sigpath[2];
+    struct rs_buf old;
+    struct rs_buf hdr;
+    struct rs_buf fresh;
+    struct rs_buf why;
+    struct rs_buf sig[2];
+    struct rs_buf made[2];
+    bool          there[2] = { false, false };
+    bool          drop = sg && sg->drop;
+    bool          ok = true;
+    bool          passed = false;
+    bool          fatal = false;
+    size_t        off = 0;
+    size_t        k;
+    int           rc;
+
+    rs_buf_init(&old);
+    rs_buf_init(&hdr);
+    rs_buf_init(&fresh);
+    rs_buf_init(&why);
+    for (k = 0; k < 2; k++)
+    {
+        sigpath[k] = snapshot_file(snap, sig_files[k]);
+        rs_buf_init(&sig[k]);
+        rs_buf_init(&made[k]);
+    }
+    /* What is not an index a rekey rewrites -- sealed already, to a
+     * passphrase -- is counted as any file is. */
+    if (!would_rekey(r, path, &off) ||
+        !rs_store_read(r->st, path, RS_IMAGE_INDEX_MAX, &old, &why) || old.len <= off)
+    {
+        ok = rekey_file(r, path, pubs, n, false, 0, out, err);
+        goto done;
+    }
+    for (k = 0; k < 2 && !passed; k++)
+    {
+        if (!signature_read(r, sigpath[k], &sig[k], &there[k], &why))
+        {
+            passed = true;
+        } else if (there[k] && !drop)
+        {
+            struct rs_signing *key = signer_for(sg, &sig[k]);
+            bool               pq = rs_sign_detect(sig[k].data, sig[k].len);
+            struct rs_buf      not_good;
+
+            rs_buf_init(&not_good);
+            if (!key)
+            {
+                rs_buf_addf(&why, "it is signed with a%s key, and none was given to sign it "
+                            "again", pq ? " post-quantum" : "n OpenPGP");
+                passed = true;
+            } else if (rs_signing_check(key, old.data, old.len, sig[k].data, sig[k].len,
+                                        &not_good) != RS_PGP_CHECKED_GOOD)
+            {
+                /* Never signed again unless it was signed by this key: a
+                 * rekey makes no bad index good. */
+                rs_buf_addf(&why, "its %s signature is not a good one by %s (%s); it is left as "
+                            "it is", pq ? "post-quantum" : "OpenPGP", rs_signing_file(key),
+                            not_good.data ? not_good.data : "not checked");
+                passed = true;
+            }
+            rs_buf_free(&not_good);
+        }
+    }
+    passed = passed || !rekey_header(r, path, off, old.len, pubs, n, &hdr, &why);
+    if (passed)
+    {
+        rekey_failed(out, path, why.data);
+        goto done;
+    }
+    rs_buf_add(&fresh, hdr.data, hdr.len);
+    rs_buf_add(&fresh, old.data + off, old.len - off);
+    for (k = 0; ok && k < 2; k++)
+    {
+        struct rs_pgp_signer signer;
+
+        if (there[k] && !drop)
+        {
+            ok = rs_signing_sign(signer_for(sg, &sig[k]), fresh.data, fresh.len, &made[k],
+                                 &signer, err);
+        }
+    }
+    if (!ok)
+    {
+        goto done;
+    }
+    rs_buf_reset(&why);
+    rc = rekey_put_header(r, path, off, old.len, &hdr, &fatal, &why);
+    if (rc < 0)
+    {
+        if (fatal)
+        {
+            rs_buf_addf(err, "%s: %s", path, why.data ? why.data : "it could not be rekeyed");
+            ok = false;
+        } else
+        {
+            rekey_failed(out, path, why.data);
+        }
+        goto done;
+    }
+    /* What is there now is what was signed: a header put by another run would
+     * not be ours, and nothing is signed that is not what it was. */
+    {
+        struct rs_buf now;
+
+        rs_buf_init(&now);
+        rs_buf_reset(&why);
+        if (!rs_store_read(r->st, path, RS_IMAGE_INDEX_MAX, &now, &why) ||
+            now.len != fresh.len || memcmp(now.data, fresh.data, fresh.len) != 0)
+        {
+            rs_buf_addf(err, "%s: rekeyed, but not as this rekey wrote it; its signatures are "
+                        "left as they were", path);
+            ok = false;
+        }
+        rs_buf_free(&now);
+    }
+    if (!ok)
+    {
+        goto done;
+    }
+    if (rc > 0)
+    {
+        out->files++;
+        out->bytes += old.len;
+    } else
+    {
+        out->already++;
+    }
+    for (k = 0; ok && k < 2; k++)
+    {
+        if (there[k])
+        {
+            rs_buf_reset(&why);
+            ok = signature_put(r, sigpath[k], made[k].data, made[k].len, &why);
+            if (!ok)
+            {
+                rs_buf_addf(err, "%s: rekeyed, but its signature could not be %s (%s): sign it "
+                            "again with restate sign --sign-with", sigpath[k],
+                            drop ? "removed" : "put in place",
+                            why.data ? why.data : "no answer");
+            }
+        }
+    }
+    if (ok)
+    {
+        if (drop)
+        {
+            out->dropped++;
+        } else
+        {
+            out->resigned++;
+        }
+    }
+done:
+    for (k = 0; k < 2; k++)
+    {
+        free(sigpath[k]);
+        rs_buf_free(&sig[k]);
+        rs_buf_free(&made[k]);
+    }
+    rs_buf_free(&old);
+    rs_buf_free(&hdr);
+    rs_buf_free(&fresh);
+    rs_buf_free(&why);
+    free(path);
+    return ok;
+}
+
 bool rs_repo_rekey(struct rs_repo *r, const char *const *pubs, size_t n, bool dry_run,
                    int64_t now, struct rs_repo_rekeyed *out, struct rs_buf *err)
+{
+    return rs_repo_rekey_resigning(r, pubs, n, dry_run, now, NULL, out, err);
+}
+
+bool rs_repo_rekey_resigning(struct rs_repo *r, const char *const *pubs, size_t n, bool dry_run,
+                             int64_t now, const struct rs_repo_resigning *sg,
+                             struct rs_repo_rekeyed *out, struct rs_buf *err)
 {
     static const char *const pack_ext[] = { "tar.gz", "idx", "sum", "seek" };
     static const char *const snap_files[] = { "index.json.gz", "index.sig", "kit", "info",
@@ -7703,6 +8132,38 @@ bool rs_repo_rekey(struct rs_repo *r, const char *const *pubs, size_t n, bool dr
     }
     list_packs(r);
     names = rs_repo_snapshots(r, &nsnaps);
+    /* Signatures first: a rekey that would leave one bad, with no key to
+     * make it again, changes nothing. */
+    survey_signatures(r, names, nsnaps, sg, out);
+    if (!dry_run && (out->unkeyed_openpgp > 0 || out->unkeyed_post_quantum > 0))
+    {
+        rs_buf_addf(err, "%s: ", r->dir);
+        if (out->unkeyed_openpgp > 0)
+        {
+            rs_buf_addf(err, "%zu snapshot%s signed with an OpenPGP key", out->unkeyed_openpgp,
+                        out->unkeyed_openpgp == 1 ? " is" : "s are");
+        }
+        if (out->unkeyed_post_quantum > 0)
+        {
+            rs_buf_addf(err, "%s%zu snapshot%s signed with a post-quantum key",
+                        out->unkeyed_openpgp > 0 ? " and " : "", out->unkeyed_post_quantum,
+                        out->unkeyed_post_quantum == 1 ? " is" : "s are");
+        }
+        rs_buf_addstr(err, ", whose signatures a rekey would leave bad: give the key of each "
+                           "kind with --sign-with, to sign them again, or --drop-signatures to "
+                           "remove them; nothing is rekeyed");
+        rs_repo_free_names(names, nsnaps);
+        return false;
+    }
+    if (!dry_run && out->signed_ > 0 && !rs_store_takes_signatures(r->st))
+    {
+        rs_buf_addf(err, "%s: %zu signed snapshot%s would need %s signatures put again, which "
+                    "restate-proxy before 5.5 does not take: upgrade the proxy (restate-proxy "
+                    "--features says rekey_resign); nothing is rekeyed", r->dir, out->signed_,
+                    out->signed_ == 1 ? "" : "s", out->signed_ == 1 ? "its" : "their");
+        rs_repo_free_names(names, nsnaps);
+        return false;
+    }
     copies = chunk_key_copies(r->st, &ncopies);
     if (!dry_run && !rs_store_remote(r->st))
     {
@@ -7728,7 +8189,9 @@ bool rs_repo_rekey(struct rs_repo *r, const char *const *pubs, size_t n, bool dr
         {
             char *path = snapshot_file(names[i], snap_files[k]);
 
-            ok = rekey_file(r, path, pubs, n, dry_run, now, out, err);
+            ok = k == 0 && !dry_run && snapshot_signed(r, names[i])
+                     ? rekey_signed_index(r, names[i], pubs, n, sg, out, err)
+                     : rekey_file(r, path, pubs, n, dry_run, now, out, err);
             free(path);
         }
     }
@@ -7881,6 +8344,155 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
     return status;
 }
 
+int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *sig,
+                       size_t len, const char *undo, struct rs_buf *err)
+{
+    struct rs_buf cur;
+    char          issuer[65];
+    char         *index;
+    bool          there = false;
+    bool          pq_file;
+    int           status = 201;
+
+    if (!rs_repo_resign_name(name))
+    {
+        rs_buf_addf(err, "%s: not a snapshot's signature", name);
+        return 422;
+    }
+    pq_file = strcmp(strrchr(name, '/') + 1, RS_REPO_SIG_PQ) == 0;
+    if (len > SIG_MAX ||
+        (len > 0 && !rs_sign_detect(sig, len) &&
+         (pq_file || !rs_pgp_sig_issuer((const unsigned char *)sig, len, issuer))))
+    {
+        rs_buf_addstr(err, "what was sent is not a signature of the kind that file holds");
+        return 422;
+    }
+    /* Only a rekeyed snapshot's: what a rekey makes again, nothing else. */
+    index = index_beside(name);
+    if (!index_rekeyed(r, index))
+    {
+        rs_buf_addf(err, "%s: not a rekeyed index; its signatures are not changed this way",
+                    index);
+        free(index);
+        return 422;
+    }
+    free(index);
+    rs_buf_init(&cur);
+    if (!signature_read(r, name, &cur, &there, err))
+    {
+        rs_buf_free(&cur);
+        return 500;
+    }
+    if (!there || (len > 0 && cur.len == len && memcmp(cur.data, sig, len) == 0))
+    {
+        /* Put already -- this client's, whose answer was lost -- or, for one
+         * not there, removed already, or never there to replace. */
+        rs_buf_free(&cur);
+        if (!there && len > 0)
+        {
+            rs_buf_addf(err, "%s: not in the repository", name);
+            return 404;
+        }
+        return 200;
+    }
+    /* What is replaced, kept first, as a rekey's key packets are: the
+     * storage host's to put back with restate rekey --undo. */
+    if (undo)
+    {
+        struct rs_store     *u;
+        struct rs_store_stat us;
+
+        (void)mkdir(undo, 0700);
+        u = rs_store_local(undo);
+        if (rs_store_stat(u, name, &us) != 0 && !undo_write(u, name, cur.data, cur.len))
+        {
+            int saved = errno;
+
+            rs_buf_addf(err, "%s: keeping what it replaces: %s", name, strerror(saved));
+            status = saved == ENOSPC ? 507 : 500;
+        }
+        rs_store_free(u);
+    }
+    rs_buf_free(&cur);
+    if (status == 201 && !signature_place(r, name, sig, len, err))
+    {
+        status = 500;
+    }
+    return status;
+}
+
+bool rs_repo_replace_signature(struct rs_repo *r, const char *name, bool second, const void *sig,
+                               size_t len, struct rs_buf *err)
+{
+    char                *path;
+    struct rs_store_stat st;
+    bool                 ok;
+
+    if (!rs_repo_name_valid(name))
+    {
+        rs_buf_addf(err, "\"%s\" is not the name of a snapshot", name);
+        return false;
+    }
+    path = snapshot_file(name, second ? RS_REPO_SIG_PQ : "index.sig");
+    ok = rs_store_stat(r->st, path, &st) == 0;
+    if (!ok)
+    {
+        rs_buf_addf(err, "%s" RS_REPO_SEP "%s: not signed, so nothing to replace", r->dir, name);
+    }
+    ok = ok && len > 0 && signature_place(r, path, sig, len, err);
+    free(path);
+    return ok;
+}
+
+/* A signature kept by a rekey through restate-proxy, `name`, put back as it
+ * was: the whole of what was kept. */
+static void undo_signature(const struct rs_repo *r, const struct rs_store *u,
+                           const char *name, struct rs_repo_rekeyed *out)
+{
+    struct rs_buf        kept;
+    struct rs_buf        cur;
+    struct rs_buf        why;
+    struct rs_store_stat sb;
+    char                *index = index_beside(name);
+    bool                 there = false;
+    bool                 done = false;
+
+    rs_buf_init(&kept);
+    rs_buf_init(&cur);
+    rs_buf_init(&why);
+    if (!rs_store_read(u, name, SIG_MAX, &kept, &why) || kept.len == 0)
+    {
+        rs_buf_reset(&why);
+        rs_buf_addstr(&why, "what was kept of it is not a signature");
+    } else if (rs_store_stat(r->st, index, &sb) != 0)
+    {
+        /* The snapshot pruned since. */
+        out->left++;
+        done = true;
+    } else if (signature_read(r, name, &cur, &there, &why) && there && cur.len == kept.len &&
+               memcmp(cur.data, kept.data, kept.len) == 0)
+    {
+        out->already++;
+        done = true;
+    } else if (signature_place(r, name, kept.data, kept.len, &why))
+    {
+        out->files++;
+        out->bytes += kept.len;
+        done = true;
+    }
+    if (done)
+    {
+        (void)rs_store_remove(u, name, false);
+    } else
+    {
+        rekey_failed(out, name, why.data ? why.data : "it could not be put back");
+    }
+    rs_buf_free(&kept);
+    rs_buf_free(&cur);
+    rs_buf_free(&why);
+    free(index);
+}
+
 /* One file kept by a rekey through restate-proxy, `name`, put back: the key
  * packets in `undo` in place of the header it has now. */
 static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *name,
@@ -7896,6 +8508,11 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
     bool                 fatal = false;
     bool                 done = false;
 
+    if (rs_repo_resign_name(name))
+    {
+        undo_signature(r, u, name, out);
+        return;
+    }
     rs_buf_init(&kept);
     rs_buf_init(&why);
     if (!rs_store_read(u, name, KEYS_HEAD, &kept, &why) ||
@@ -8073,15 +8690,23 @@ static void drop_one(const struct rs_repo *r, const struct rs_store *u, const ch
                      struct rs_repo_rekeyed *out)
 {
     struct rs_store_stat kept;
-    unsigned char        head[16];
-    ssize_t              got = -1;
-    bool                 there = rs_store_stat(r->st, name, &kept) == 0;
+    bool                 sig = rs_repo_resign_name(name);
+    char                *index = sig ? index_beside(name) : NULL;
+    bool                 there = rs_store_stat(r->st, sig ? index : name, &kept) == 0;
+    bool                 rekeyed = false;
 
-    if (there)
+    if (there && sig)
     {
-        got = rs_store_peek(r->st, name, head, sizeof(head));
+        rekeyed = index_rekeyed(r, index);
+    } else if (there)
+    {
+        unsigned char head[16];
+        ssize_t       got = rs_store_peek(r->st, name, head, sizeof(head));
+
+        rekeyed = got > 0 && rs_seal_detect(head, (size_t)got);
     }
-    if (there && (got <= 0 || !rs_seal_detect(head, (size_t)got)))
+    free(index);
+    if (there && !rekeyed)
     {
         /* Not rekeyed now: what was kept is what would put it back. */
         out->failed++;

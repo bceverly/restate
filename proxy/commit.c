@@ -240,8 +240,12 @@ void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *n
         rs_buf_free(&err);
         return;
     }
-    status = rs_repo_rekey_put(r, name, header.data, header.len,
-                               (const char (*)[17])g->rekey_to, g->nrekey_to, undo, &err);
+    /* A snapshot's signature, made again over its rekeyed index (5.5); any
+     * other file, its new header. */
+    status = rs_repo_resign_name(name)
+                 ? rs_repo_resign_put(r, name, header.data, header.len, undo, &err)
+                 : rs_repo_rekey_put(r, name, header.data, header.len,
+                                     (const char (*)[17])g->rekey_to, g->nrekey_to, undo, &err);
     rs_repo_close(r);
     rs_buf_free(&header);
     out->status = status;

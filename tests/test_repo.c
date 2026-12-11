@@ -23,6 +23,7 @@
 #include "scan.h"
 #include "seal.h"
 #include "sha256.h"
+#include "sign.h"
 #include "tar.h"
 #include "test.h"
 
@@ -2029,6 +2030,107 @@ static void test_rekey(const char *top)
     if (r)
     {
         rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: restate-proxy puts a rekeyed snapshot's signature, keeping what it "
+              "replaces");
+    {
+        char                  *sbase = rs_xasprintf("%s/sg", dir);
+        char                  *ssec = rs_xasprintf("%s/sg.sec", dir);
+        char                  *sundo = rs_xasprintf("%s/sigundo", dir);
+        char                  *sigfile = rs_xasprintf("snapshots/%s/index.sig", name);
+        char                  *pqfile = rs_xasprintf("snapshots/%s/" RS_REPO_SIG_PQ, name);
+        char                  *onfile = rs_xasprintf("%s/%s", repo, sigfile);
+        char                   sid[17];
+        struct rs_signing     *sg;
+        struct rs_buf          a;
+        struct rs_buf          b;
+        struct rs_buf          got;
+        struct rs_buf          why;
+        struct rs_pgp_signer   who;
+        struct rs_repo_rekeyed u;
+
+        rs_buf_init(&a);
+        rs_buf_init(&b);
+        rs_buf_init(&got);
+        rs_buf_init(&why);
+        CHECK(rs_sign_keygen(sbase, sid, &err));
+        sg = rs_signing_open(ssec, &err);
+        CHECK(sg != NULL);
+        CHECK(sg && rs_signing_post_quantum(sg));
+        CHECK(sg && rs_signing_sign(sg, "one", 3, &a, &who, &err));
+        CHECK(sg && rs_signing_sign(sg, "two", 3, &b, &who, &err));
+        CHECK(sg && rs_signing_check(sg, "one", 3, a.data, a.len, &why) == RS_PGP_CHECKED_GOOD);
+        CHECK(sg && rs_signing_check(sg, "two", 3, a.data, a.len, &why) == RS_PGP_CHECKED_BAD);
+        CHECK(sg && rs_signing_check(sg, "one", 3, "junk", 4, &why) == RS_PGP_CHECKED_OTHER);
+        rs_signing_close(sg);
+        CHECK(rs_repo_resign_name(sigfile));
+        CHECK(rs_repo_resign_name(pqfile));
+        CHECK(!rs_repo_resign_name("snapshots/../index.sig"));
+        CHECK(!rs_repo_resign_name("packs/x/index.sig"));
+        CHECK(!rs_repo_resign_name("snapshots/x/kit"));
+        r = rs_repo_open(repo, RS_REPO_HELD, &busy, &err);
+        CHECK(r != NULL);
+        if (r)
+        {
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 404);
+            put(repo, sigfile, a.data ? a.data : "", 0644);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, "junk", 4, sundo, &err), 422);
+            CHECK_INT(rs_repo_resign_put(r, pqfile, "junk", 4, sundo, &err), 422);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 201);
+            CHECK(slurp(onfile, &got) && got.len == b.len &&
+                  memcmp(got.data, b.data, b.len) == 0);
+            rs_buf_free(&got);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 200);
+            CHECK_INT(rs_repo_resign_put(r, pqfile, "", 0, sundo, &err), 200);
+            rs_repo_close(r);
+        }
+        r = rs_repo_open(orig, RS_REPO_HELD, &busy, &err);
+        CHECK(r != NULL);
+        if (r)
+        {
+            /* Only a rekeyed snapshot's signatures are put this way. */
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, NULL, &err), 422);
+            rs_repo_close(r);
+        }
+        /* Undone on the storage host: the signature as it was. */
+        r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+        CHECK(r && rs_repo_rekey_undo(r, sundo, &u, &err));
+        CHECK_INT((int)u.files, 1);
+        rs_repo_rekeyed_free(&u);
+        CHECK(slurp(onfile, &got) && got.len == a.len && memcmp(got.data, a.data, a.len) == 0);
+        rs_buf_free(&got);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+        /* Removed (--drop-signatures), and that undone too. */
+        r = rs_repo_open(repo, RS_REPO_HELD, &busy, &err);
+        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, &err) == 201);
+        CHECK(access(onfile, F_OK) != 0);
+        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, &err) == 200);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+        r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+        CHECK(r && rs_repo_rekey_drop_undo(r, sundo, &u, &err));
+        CHECK_INT((int)u.files, 1);
+        rs_repo_rekeyed_free(&u);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+        CHECK(access(onfile, F_OK) != 0);
+        rs_buf_free(&a);
+        rs_buf_free(&b);
+        rs_buf_free(&why);
+        free(sbase);
+        free(ssec);
+        free(sundo);
+        free(sigfile);
+        free(pqfile);
+        free(onfile);
     }
 
     TEST_CASE("repo: restate-proxy puts a client's header in place, keeping what it replaces");

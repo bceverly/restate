@@ -212,6 +212,12 @@ static bool serve_one(struct rs_tls *t, unsigned conn)
         {
             (void)answer(t, 403, "Connection: close\r\n", "no");
             break;
+        } else if (strcmp(path, "/slow") == 0)
+        {
+            /* An answer a while coming: the client's wait for it is
+             * interrupted by a signal meanwhile. */
+            (void)sleep(2);
+            (void)answer(t, 200, "", "late");
         } else if (strcmp(path, "/range") == 0)
         {
             header(head, "Range", v, sizeof(v));
@@ -540,6 +546,13 @@ static int get(struct run *r, const char *host, const char *path)
     return code;
 }
 
+/* A signal's handler that does nothing: a system call it interrupts fails,
+ * EINTR, as it is not restarted. */
+static void interrupt(int sig)
+{
+    (void)sig;
+}
+
 static char *body(const struct run *r, const char *name)
 {
     char  *path = rs_xasprintf("%s/%s", r->dir, name);
@@ -704,6 +717,27 @@ static void against(const char *dir, const char *crt, const char *key, const cha
             free(os[i]);
         }
         free(up);
+    }
+
+    TEST_CASE("https: a wait for an answer interrupted by a signal, as by a stop and continue");
+    {
+        struct sigaction sa;
+        struct sigaction was;
+
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = interrupt;
+        (void)sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        (void)sigaction(SIGALRM, &sa, &was);
+        (void)alarm(1);
+        /* Waited for still, not taken for a timeout (before 5.5, a run
+         * stopped and continued failed so, at once). */
+        CHECK_INT(get(&r, "localhost", "/slow"), 0);
+        (void)alarm(0);
+        (void)sigaction(SIGALRM, &was, NULL);
+        text = body(&r, "o");
+        CHECK_STR(text, "late");
+        free(text);
     }
 
     TEST_CASE("https: an answer that ends short, none at all, or with no length");

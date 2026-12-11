@@ -660,6 +660,9 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
         case OPT_SIGNING:
             o->signing = true;
             break;
+        case OPT_DROP_SIGNATURES:
+            o->drop_signatures = true;
+            break;
         case OPT_TMPDIR:
             if (optarg[0] != '/')
             {

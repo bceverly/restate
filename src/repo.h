@@ -468,6 +468,30 @@ struct rs_repo_rekeyed {
     int64_t  newest;
     bool     stopped;    /* by a signal: a rerun goes on from there */
     bool     removed;    /* --drop-undo's: the journal's directory, emptied */
+    /* Snapshots that are signed and whose index a rekey rewrites (with a dry
+     * run, would): re-signed, their signatures dropped (--drop-signatures),
+     * and of those to be, how many have a signature of each kind no key was
+     * given for. */
+    size_t   signed_;
+    size_t   resigned;
+    size_t   dropped;
+    size_t   unkeyed_openpgp;
+    size_t   unkeyed_post_quantum;
+};
+
+/*
+ * What a rekey does about signatures. A snapshot's signatures are over its
+ * index as stored, which a rekey rewrites, so each one a rekey would leave
+ * bad is checked against the key given for its kind -- it has to be a good
+ * one by that key -- and made again over the new index, or with `drop`
+ * removed. Without a key for a kind, and without `drop`, a rekey refuses
+ * before it changes anything.
+ */
+struct rs_signing;
+struct rs_repo_resigning {
+    struct rs_signing *openpgp;
+    struct rs_signing *post_quantum;
+    bool               drop;
 };
 
 /*
@@ -485,6 +509,31 @@ struct rs_repo_rekeyed {
  */
 int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, size_t len,
                       const char (*ids)[17], size_t nids, const char *undo, struct rs_buf *err);
+
+/*
+ * restate-proxy's half of a rekey's signing: `sig`, `len` bytes, put in place
+ * of `name`, a snapshot's index.sig or RS_REPO_SIG_PQ -- or with `len` 0 that
+ * removed -- where the snapshot's index is a rekeyed one and the signature
+ * is there. What it replaces is kept first under `undo`, as
+ * rs_repo_rekey_put keeps key packets, unless something is kept already.
+ * 201 put, 200 as it is already, 404 no such signature, 422 not a
+ * signature or the index not rekeyed, 507 or 500; why into `err`.
+ */
+int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *sig,
+                       size_t len, const char *undo, struct rs_buf *err);
+
+/* Whether `name` is one rs_repo_resign_put takes: snapshots/NAME/index.sig or
+ * snapshots/NAME/index.sig.pq. */
+bool rs_repo_resign_name(const char *name);
+
+/*
+ * restate sign's replacing: the snapshot `name`'s signature in index.sig (or,
+ * `second`, RS_REPO_SIG_PQ) written again as `sig`, `len` bytes, in place of
+ * the one there. The caller has checked that the one there is the same key's
+ * and no longer good. False, with why.
+ */
+bool rs_repo_replace_signature(struct rs_repo *r, const char *name, bool second, const void *sig,
+                               size_t len, struct rs_buf *err);
 
 /*
  * What rekeys through restate-proxy kept in `undo` put back (restate rekey
@@ -522,6 +571,15 @@ bool rs_repo_rekey_drop_undo(struct rs_repo *r, const char *undo, struct rs_repo
  */
 bool rs_repo_rekey(struct rs_repo *r, const char *const *pubs, size_t n, bool dry_run,
                    int64_t now, struct rs_repo_rekeyed *out, struct rs_buf *err);
+/* The same, doing what `sg` says about signatures (NULL: no key, no drop).
+ * A rekey that would leave a signature bad that `sg` gives no key for, and
+ * does not drop, is refused before anything is changed; through
+ * restate-proxy, so is one with signatures to put that the proxy does not
+ * take (before 5.5). A snapshot whose signature is not a good one by the
+ * key given is passed, as a failure, and its index is not rekeyed. */
+bool rs_repo_rekey_resigning(struct rs_repo *r, const char *const *pubs, size_t n, bool dry_run,
+                             int64_t now, const struct rs_repo_resigning *sg,
+                             struct rs_repo_rekeyed *out, struct rs_buf *err);
 void rs_repo_rekeyed_free(struct rs_repo_rekeyed *k);
 
 /* The keys the repository's packs, snapshots and chunking key are encrypted
