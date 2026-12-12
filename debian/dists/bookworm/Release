@@ -1,0 +1,28 @@
+Architectures: amd64 arm64
+Codename: bookworm
+Components: main
+Date: Sat, 12 Dec 2026 00:22:27 +0000
+Description: restate for Debian bookworm
+Label: restate
+Origin: restate
+Suite: bookworm
+MD5Sum:
+ 2466267d91dd63e0ce432e4fce23a479            17315 main/binary-amd64/Packages
+ 312cbc4236fc615b922b3b73f3d04b46             3374 main/binary-amd64/Packages.gz
+ 9caa6b074f8149a56b5bdd05f5fb0a46            17315 main/binary-arm64/Packages
+ 93ec19c835aeabb101ab57d65ce089b4             3371 main/binary-arm64/Packages.gz
+SHA1:
+ 685e157c33abbff9eee30e95a62b81e1249ef51b            17315 main/binary-amd64/Packages
+ 247fedb67d8d17236a6f5b4fe101781c4c342745             3374 main/binary-amd64/Packages.gz
+ 3bc52531103aa8b4fcc30dce37a2d4a962424772            17315 main/binary-arm64/Packages
+ 8f05a29595d162499153dcce8baf120360efa9c4             3371 main/binary-arm64/Packages.gz
+SHA256:
+ f12c70cbc4a0485d521ff626c70835fb315e63645ece8720562ef75d4ac0315a            17315 main/binary-amd64/Packages
+ 952182775ec614890f8b5370070213ff605ecd3fa23d7c85bc93f19d439a4b9d             3374 main/binary-amd64/Packages.gz
+ d580d7d5f9d776b20df41eb5e0fe578019e055288d4265d003acfb6820321d39            17315 main/binary-arm64/Packages
+ 5f2db5c040e2a1d73518d1c00f3d14bac9c05b722b7e082a31db186ab11f0a59             3371 main/binary-arm64/Packages.gz
+SHA512:
+ de3dcd5c2aa7b93f884deb2087ff41d2aedaae5ee043a8551338bb0454eb8e703a863309ca441b6a2aaf2fb18d0ebdb50dae5a64d1697960a5303e376eb45ec4            17315 main/binary-amd64/Packages
+ deac4eb1926dd72f562023e3d3c9091c466d95c8d5726d77e7b1e2a95af0ed8834d9bb2a8fc5d8aacd8f58f248af36296967f746fef2b8829fc2fda428b8175a             3374 main/binary-amd64/Packages.gz
+ 4702c144203a4cf791b56646de33d3e132ef45fe8984bf5f4987eab1b87515f0dae4b599c19b033e28fe9280525196c492f74509f4dd75333be9abfb2fc9e7b9            17315 main/binary-arm64/Packages
+ 714c2fb46156eb510f6dc7700e301fc8946a60b0b405a993180139ef5d091d0dbaf946db02153a79b76b13360e7e8e5219c0599a6adade3c56318b93b7440ebb             3371 main/binary-arm64/Packages.gz
