@@ -2481,7 +2481,7 @@ $ restate snapshots --trusted-key backup-signing.pub /srv/restate/web01
 A snapshot whose signatures could not be read -- the proxy unreachable, a
 file there not readable -- is never said to be unsigned. Its line says why
 it was not read, with neither `signed` nor `trusted` in `--json` but a
-`signature_error`, and the run exits 2 after listing the rest (from 5.5.1).
+`signature_error`, and the run exits 2 after listing the rest (from 5.5.0.1).
 
 **Post-quantum signatures.** An OpenPGP signature is RSA or elliptic-curve
 cryptography, which a large enough quantum computer could forge. `restate
