@@ -1773,6 +1773,12 @@ jobs:
                 while read -r repo arch; do
                   osc remotebuildlog "$OBS_PROJECT" restate "$repo" "$arch" | tail -60 || true
                 done
+              # An unresolvable repository has no log: OBS found a
+              # BuildRequires its distribution does not provide, and the
+              # verbose results name it ("nothing provides ...").
+              if printf '%s\n' "$RESULTS" | grep -q unresolvable; then
+                osc results -v "$OBS_PROJECT" restate 2> /dev/null | grep -A3 unresolvable || true
+              fi
               echo "::error::OBS could not build it: see above"
               exit 1
             fi

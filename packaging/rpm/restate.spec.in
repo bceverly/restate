@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Bryan C. Everly
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# restate's RPM, one spec for Fedora, RHEL and its rebuilds (EL 9 and 10),
-# and openSUSE. scripts/build-rpm.sh writes restate.spec from this, with the
+# restate's RPM, one spec for Fedora, RHEL and its rebuilds (EL 8, 9 and
+# 10), openSUSE and openEuler. scripts/build-rpm.sh writes restate.spec from this, with the
 # version from VERSION, so the number lives in one place; the release workflow
 # builds and installs it on each before a release, and sends the same spec to
 # Fedora COPR and the openSUSE Build Service, which build it for every
@@ -23,7 +23,13 @@ Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 BuildRequires:  bash
 BuildRequires:  gcc
 BuildRequires:  make
+# The systemd macros: in systemd itself on openEuler, which has no
+# systemd-rpm-macros.
+%if 0%{?openEuler}
+BuildRequires:  systemd
+%else
 BuildRequires:  systemd-rpm-macros
+%endif
 # perl, whole, for OpenSSL's Configure: restate and restate-proxy link the
 # pinned OpenSSL, built statically from its source in the tarball
 # (scripts/openssl.sh), not the distribution's.
