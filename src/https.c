@@ -405,12 +405,19 @@ bool rs_https_proxy_parse(const char *url, char *host, size_t hsize, char *port,
     const char   *at;
     const char   *end;
 
-    if (strncmp(rest, "http://", 7) == 0)
+    /* A scheme, if it names one, as RFC 3986 has them: in any case, and
+     * only plain HTTP, the one way to reach a proxy this client speaks. */
     {
-        rest += 7;
-    } else if (strstr(rest, "://"))
-    {
-        return false;
+        const char *sep = strstr(rest, "://");
+
+        if (sep)
+        {
+            if (sep - rest != 4 || strncasecmp(rest, "http", 4) != 0)
+            {
+                return false;
+            }
+            rest = sep + 3;
+        }
     }
     end = rest + strcspn(rest, "/");
     at = memchr(rest, '@', (size_t)(end - rest));
@@ -1177,7 +1184,8 @@ static int one(struct run *r, struct conn *c, const struct rs_https_request *q,
     {
         struct stat st;
 
-        up = open(q->upload, O_RDONLY | O_CLOEXEC);
+        /* restate's own file, made for this: never through a symlink. */
+        up = open(q->upload, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (up < 0 || fstat(up, &st) != 0 || !S_ISREG(st.st_mode))
         {
             fail(r, RS_HTTPS_READ_FAILED, "%s: %s", q->upload,

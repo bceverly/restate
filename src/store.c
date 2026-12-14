@@ -737,7 +737,7 @@ static bool adopt(int fd, const char *path)
          * remove its own file that the ACL gave it. */
         if (ok && (parent.st_mode & S_IRGRP))
         {
-            mode |= S_IRGRP | (S_ISDIR(st.st_mode) ? S_IXGRP : 0);
+            mode |= (mode_t)(S_IRGRP | (S_ISDIR(st.st_mode) ? S_IXGRP : 0));
         }
         if (mode != (st.st_mode & 07777) && fchmod(fd, mode) != 0)
         {

@@ -3236,8 +3236,10 @@ if command -v flock > /dev/null 2>&1; then
   wait "$holder" 2> /dev/null
 fi
 # One snapshot as protect leaves it where there are no flags: read-only.
-SNAP="$(ls store/site/web01/snapshots | head -1)"
-chmod 0550 "store/site/web01/snapshots/$SNAP"
+for SNAP in store/site/web01/snapshots/2*; do
+  break
+done
+chmod 0550 "$SNAP"
 expect 0 "repos sees it" -- "$BIN" repos --json store
 contains "$OUT" '"protected_snapshots": 1' "and counts the protected snapshot"
 expect 2 "destroy refuses a protected repository" -- \

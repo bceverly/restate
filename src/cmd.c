@@ -195,7 +195,9 @@ static void record_classification(const struct rs_options *o, const struct rs_ru
  * a real leak there is still found at run time, by ASan, LeakSanitizer and
  * valgrind, which the tests all run under.
  */
-#if defined(__GNUC__) && !defined(__clang__)
+/* The analyzer, and its warning's name, came with gcc 10: an older gcc
+ * rejects the name under -Werror=pragmas (EL 8's gcc 8). */
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 10
 #define OUTPUT_HELD_BEGIN \
     _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wanalyzer-malloc-leak\"")
 #define OUTPUT_HELD_END _Pragma("GCC diagnostic pop")

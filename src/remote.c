@@ -2464,11 +2464,50 @@ static int unlink_staged(const struct rs_remote *rm, const char *name)
     return rc;
 }
 
-/* The size of `name` in the stage, or -1 if it is not there as a file. */
+/* Whether `name` is one a file in the stage can have, and so one that may be
+ * sent: relative, and every part of it a name -- none empty, "." or "..".
+ * Whatever is uploaded is read from the stage by this name, and a name that
+ * climbed out of it would send a file of this machine's that is not the
+ * repository's, wherever the name came from. */
+static bool sendable(const char *name)
+{
+    const char *p = name;
+
+    if (!*name || *name == '/')
+    {
+        return false;
+    }
+    while (*p)
+    {
+        size_t len = strcspn(p, "/");
+
+        if (len == 0 || (len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.'))
+        {
+            return false;
+        }
+        p += len;
+        if (*p == '/')
+        {
+            p++;
+            if (!*p)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* The size of `name` in the stage, or -1 if it is not there as a file, or is
+ * not a name that may be sent. */
 static int64_t staged_size(const struct rs_remote *rm, const char *name)
 {
     struct rs_store_stat st;
 
+    if (!sendable(name))
+    {
+        return -1;
+    }
     return rs_store_stat(rm->stage, name, &st) == 0 && st.kind == RS_STORE_FILE
                ? (int64_t)st.size : -1;
 }

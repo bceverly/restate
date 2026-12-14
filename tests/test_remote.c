@@ -1247,6 +1247,17 @@ static void remote_writing(void)
     CHECK(rs_store_write_new(st, "packs/.ck.tmp", "a key\n", 6, &err));
     CHECK_INT(rs_store_place_new(st, "packs/.ck.tmp", "chunk-key"), 1);
     CHECK_INT(rs_store_place_new(st, "packs/.ck.tmp", "chunk-key"), 0);
+    /* Nothing is sent by a name that climbs out of the stage: what is sent
+     * is read from the stage by that name, which would then be another file
+     * of this machine's. */
+    before = f.requests;
+    CHECK(rs_store_place_new(st, "../../../../../../etc/passwd", "chunk-key.1") < 0);
+    CHECK(rs_store_place_new(st, "/etc/passwd", "chunk-key.1") < 0);
+    CHECK(rs_store_place_new(st, "packs/./x", "chunk-key.1") < 0);
+    CHECK(rs_store_place_new(st, "packs//x", "chunk-key.1") < 0);
+    CHECK(rs_store_place_new(st, "packs/", "chunk-key.1") < 0);
+    CHECK_CONTAINS(rs_store_said(st) ? rs_store_said(st) : "", "not made here");
+    CHECK_INT(f.requests, before);
     CHECK(rs_store_place_new(st, "packs/.ck.tmp", "packs/other") < 0);
     CHECK(rs_store_place_new(st, "packs/.none", "chunk-key.x") < 0);
     CHECK_INT(rs_store_remove(st, "packs/.ck.tmp", false), 0);

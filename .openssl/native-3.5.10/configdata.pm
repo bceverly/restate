@@ -19,7 +19,7 @@ our %config = (
         "qc"
     ],
     "ASFLAGS" => [],
-    "CC" => "cc",
+    "CC" => "gcc",
     "CFLAGS" => [
         "-Wall -O3",
         "-fPIC",
@@ -296,7 +296,7 @@ our %config = (
     "perlenv" => {
         "AR" => undef,
         "BUILDFILE" => undef,
-        "CC" => "cc",
+        "CC" => "gcc",
         "CFLAGS" => undef,
         "CPPFLAGS" => undef,
         "CROSS_COMPILE" => undef,

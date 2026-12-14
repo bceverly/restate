@@ -31,8 +31,17 @@ void test_httpsurl(void)
     CHECK(rs_https_proxy_parse("10.0.0.1", host, sizeof(host), port, sizeof(port), auth,
                                sizeof(auth)));
     CHECK_STR(port, "1080");
+    /* A scheme is the same in any case (RFC 3986). */
+    CHECK(rs_https_proxy_parse("HTTP://Proxy.Example:3128", host, sizeof(host), port,
+                               sizeof(port), auth, sizeof(auth)));
+    CHECK_STR(host, "Proxy.Example");
+    CHECK_STR(port, "3128");
 
     TEST_CASE("https: what is not one");
+    CHECK(!rs_https_proxy_parse("https://proxy.example:3128", host, sizeof(host), port,
+                                sizeof(port), auth, sizeof(auth)));
+    CHECK(!rs_https_proxy_parse("htt://proxy.example:3128", host, sizeof(host), port,
+                                sizeof(port), auth, sizeof(auth)));
     CHECK(!rs_https_proxy_parse("socks5://10.0.0.1:1080", host, sizeof(host), port,
                                 sizeof(port), auth, sizeof(auth)));
     CHECK(!rs_https_proxy_parse("http://", host, sizeof(host), port, sizeof(port), auth,

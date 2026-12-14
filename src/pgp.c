@@ -1730,31 +1730,61 @@ static bool import_secret(const char *home, const char *keyfile, struct rs_buf *
  * not be, a passphrase given; for the error the run then ends with. */
 static char *first_said;
 
+/* Whether this gpg is built on libgcrypt 1.12, the one that refuses an
+ * imported key (see first_use): asked of gpg --version, which names it. */
+static bool gcrypt_112(const char *home)
+{
+    const char   *version[] = { "--version" };
+    struct rs_buf out;
+    struct rs_buf ignored;
+    bool          is;
+
+    rs_buf_init(&out);
+    rs_buf_init(&ignored);
+    is = gpg_in(home, version, 1, &out, &ignored) && out.data &&
+         strstr(out.data, "libgcrypt 1.12") != NULL;
+    rs_buf_free(&out);
+    rs_buf_free(&ignored);
+    return is;
+}
+
 static bool first_open(const char *home, const char *const *open_)
 {
     struct rs_buf said;
     bool          opened = false;
     bool          usable = true;
+    bool          bad_passphrase;
     int           tries;
 
     rs_buf_init(&said);
     for (tries = 0; !opened && tries < 3; tries++)
     {
         rs_buf_reset(&said);
-        opened = gpg_in(home, open_, 5, NULL, &said);
+        opened = gpg_in(home, open_, 7, NULL, &said);
     }
-    if (!opened && said.data &&
-        (strstr(said.data, "No secret key") || strstr(said.data, "Bad secret key")))
+    /* A passphrase given and refused is what is wrong then, not the key,
+     * though gpg 2.2 (EL 8's) says "No secret key" of it as well. */
+    bad_passphrase = !opened && passphrase && said.data &&
+                     (strstr(said.data, "BAD_PASSPHRASE") || strstr(said.data, "Bad passphrase"));
+
+    /* Refused for want of the key: on libgcrypt 1.12, the key as imported,
+     * which no passphrase helps. Anywhere else gpg says the same of a wrong
+     * passphrase (gpg 2.2, EL 8's, asks for none, and says "No secret key"),
+     * which is then for the run's own decrypting to say. */
+    if (!opened && said.data && !bad_passphrase &&
+        (strstr(said.data, "No secret key") || strstr(said.data, "Bad secret key")) &&
+        gcrypt_112(home))
     {
         usable = false;
     } else if (!opened && passphrase)
     {
         /* A passphrase was given and gpg still would not: what it said, the
          * one clue to why, since the run's own decrypting fails the same way
-         * and says only that it did. Its first line, without "gpg: ". */
-        const char *why = said.data ? strstr(said.data, "failed: gpg: ") : NULL;
+         * and says only that it did. Its first message, without "gpg: ", and
+         * not its status lines ("[GNUPG:] ..."). */
+        const char *why = said.data ? strstr(said.data, "gpg: ") : NULL;
 
-        why = why ? why + strlen("failed: gpg: ") : "gpg failed";
+        why = bad_passphrase ? "Bad passphrase" : why ? why + strlen("gpg: ") : "gpg failed";
         free(first_said);
         first_said = rs_xstrndup(why, strcspn(why, "\n"));
     }
@@ -1786,7 +1816,11 @@ static bool first_use(const char *home)
                              "--recipient", fpr, "--encrypt", plain };
     /* Decrypted into the private home, never to /dev/null: gpg removes its
      * output file when a decrypt fails, and as root that is the device. */
-    const char   *open_[] = { "--yes", "--output", outfile, "--decrypt", sealed };
+    /* gpg's status lines too, on its stderr: --quiet keeps gpg 2.2 from saying
+     * "Bad passphrase", and BAD_PASSPHRASE is the one way it tells a wrong
+     * passphrase from a key it cannot use ("No secret key" for both). */
+    const char   *open_[] = { "--decrypt", "--status-fd", "2", "--yes", "--output", outfile,
+                              sealed };
     struct rs_buf keys;
     struct rs_buf ignored;
     const char   *p;

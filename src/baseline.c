@@ -146,7 +146,7 @@ char *rs_baseline_uri_for(const char *uri, const char *arch)
     if (arch && split_uri(uri, &host, &path))
     {
         const char *scheme = rs_starts_with(uri, "https://") ? "https://" : "http://";
-        bool        main = strcmp(path, "ubuntu") == 0 &&
+        bool        primary = strcmp(path, "ubuntu") == 0 &&
                     (strcmp(host, "archive.ubuntu.com") == 0 ||
                      ends_with(host, ".archive.ubuntu.com") ||
                      strcmp(host, "security.ubuntu.com") == 0);
@@ -154,7 +154,7 @@ char *rs_baseline_uri_for(const char *uri, const char *arch)
                      (strcmp(host, "ports.ubuntu.com") == 0 ||
                       ends_with(host, ".ports.ubuntu.com"));
 
-        if (main && !pc)
+        if (primary && !pc)
         {
             out = rs_xasprintf("%sports.ubuntu.com/ubuntu-ports/", scheme);
         } else if (ports && pc)

@@ -437,6 +437,12 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    - Neither command works through restate-proxy, which lets no client
      remove anything.
    - `features` says `repos` and `destroy`.
+   5.6.0.1: restate-proxy uploads refuse a name that leaves the stage
+   (absolute, or with an empty, `.` or `..` part), and open with
+   `O_NOFOLLOW`; a proxy URL's scheme is read in any case; EL 8's gcc 8
+   builds with `-Werror` again; a wrong passphrase with EL 8's gpg 2.2 is
+   no longer blamed on libgcrypt 1.12; the Tumbleweed package check keeps
+   manpages whatever its image calls the drop-in that drops them.
 
 ## Done — 0.1
 

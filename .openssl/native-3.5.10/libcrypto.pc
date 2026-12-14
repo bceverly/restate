@@ -1,5 +1,5 @@
 # This file should be used when building against this OpenSSL build, and should never be installed
-prefix=/home/bceverly/dev/restate/.openssl/native-3.5.10.3788390
+prefix=/home/bceverly/dev/restate/.openssl/native-3.5.10.1771786
 exec_prefix=${prefix}
 libdir=${exec_prefix}
 includedir=${prefix}/include ${prefix}/../../third_party/openssl-3.5.10/include 

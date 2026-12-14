@@ -1335,8 +1335,12 @@ EOF
   contains "$ERR" "is not prefer or require" "says what the modes are"
   start
   ask --curves X25519 /v1/
+  CURVES=""
   if [ "$CODE" = 200 ]; then
     ok
+    # This curl can choose its key exchange (--curves, curl 7.73 and later):
+    # the checks below that need a client known to be classical use it.
+    CURVES=1
     contains "$(cat server.log)" "tls-classical peer=127.0.0.1" "a classical client is named"
     stop
     start --post-quantum-tls require
@@ -1365,10 +1369,12 @@ EOF
   start
   contains "$(cat server.log)" "post_quantum_tls=require config=$WORK/proxy.conf" \
     "the settings file's post_quantum_tls is in force, and said so"
-  ask --curves X25519 /v1/
-  if [ "$CODE" != 200 ]; then ok; else fail "a classical client, required by the file"; fi
-  contains "$(cat server.log)" "reason=\"a post-quantum key exchange is required" \
-    "is refused, saying why"
+  if [ -n "$CURVES" ]; then
+    ask --curves X25519 /v1/
+    if [ "$CODE" != 200 ]; then ok; else fail "a classical client, required by the file"; fi
+    contains "$(cat server.log)" "reason=\"a post-quantum key exchange is required" \
+      "is refused, saying why"
+  fi
   # restate's own client: post-quantum whatever this machine's curl is.
   if [ -n "${RUN+x}" ] && [ -f "$WORK/up01.token" ]; then
     URL="https://127.0.0.1:$PORT/v1/up01"
@@ -1389,8 +1395,10 @@ EOF
   done
   contains "$(cat server.log)" "config file=$WORK/proxy.conf post_quantum_tls=prefer" \
     "a change to the file is seen, with no SIGHUP"
-  ask --curves X25519 /v1/
-  is 200 "and a classical client is let in again"
+  if [ -n "$CURVES" ]; then
+    ask --curves X25519 /v1/
+    is 200 "and a classical client is let in again"
+  fi
   printf 'post_quantum_tls = always\n' > proxy.conf.new
   chmod 0644 proxy.conf.new
   mv proxy.conf.new proxy.conf
@@ -1400,8 +1408,10 @@ EOF
     "a file that is not good is said, and what is in force kept"
   if [ "$(grep -c '"always", not prefer or require' server.log)" = 1 ]; then ok
   else fail "and said once: $(grep -c '"always", not prefer' server.log) times"; fi
-  ask --curves X25519 /v1/
-  is 200 "the setting in force is still prefer"
+  if [ -n "$CURVES" ]; then
+    ask --curves X25519 /v1/
+    is 200 "the setting in force is still prefer"
+  fi
   stop
   expect 2 "--serve with a settings file that is not good" -- \
     "$BIN" --serve --listen 127.0.0.1:0 --cert cert.pem --key key.pem --grants proxy.d \
@@ -1422,8 +1432,12 @@ EOF
   start --post-quantum-tls prefer
   contains "$(cat server.log)" "post_quantum_tls=require overridden=\"--post-quantum-tls prefer\"" \
     "--post-quantum-tls wins over the file, and says so"
-  ask --curves X25519 /v1/
-  is 200 "a classical client, the file overridden"
+  if [ -n "$CURVES" ]; then
+    ask --curves X25519 /v1/
+    is 200 "a classical client, the file overridden"
+  else
+    printf '  - the classical clients of the settings file not tried: this curl cannot choose its key exchange\n'
+  fi
   stop
   rm -f proxy.conf
 

@@ -72,13 +72,20 @@ if command -v dnf > /dev/null 2>&1; then
   proxy_add() { pm dnf install -y -q /usr/bin/openssl /usr/bin/curl && pm dnf install -y -q "$1"; }
   proxy_remove() { dnf remove -y -q restate-proxy; }
 elif command -v zypper > /dev/null 2>&1; then
-  # Leap says so in zypp.conf; Tumbleweed in a drop-in under /usr/etc, which
-  # one of the same name under /etc replaces.
-  sed -i 's/^rpm.install.excludedocs.*/rpm.install.excludedocs = no/' /etc/zypp/zypp.conf || true
-  if [ -f /usr/etc/zypp/zypp.conf.d/excludedocs.conf ]; then
-    mkdir -p /etc/zypp/zypp.conf.d
-    printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/excludedocs.conf
-  fi
+  # The images leave out documentation, the manpage with it. Leap says so in
+  # zypp.conf; Tumbleweed in a drop-in under /usr/etc, whose name has changed
+  # (excludedocs.conf, then 50-excludedocs.conf). One of the same name under
+  # /etc replaces it, whatever it is called, and one sorting last overrides
+  # any that comes after.
+  sed -i 's/^rpm.install.excludedocs.*/rpm.install.excludedocs = no/' /etc/zypp/zypp.conf \
+    2> /dev/null || true
+  mkdir -p /etc/zypp/zypp.conf.d
+  for f in /usr/etc/zypp/zypp.conf.d/*.conf; do
+    if [ -f "$f" ] && grep -q 'rpm.install.excludedocs' "$f"; then
+      printf '[main]\nrpm.install.excludedocs = no\n' > "/etc/zypp/zypp.conf.d/${f##*/}"
+    fi
+  done
+  printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/99-restate-docs.conf
   pm zypper --non-interactive install -y man findutils diffutils
   pm zypper --non-interactive install -y --allow-unsigned-rpm "$RPM"
   remove() { zypper --non-interactive remove -y restate; }
