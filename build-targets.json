@@ -1,0 +1,162 @@
+{
+  "comment": "Every operating system restate is built for, which releases and processors, and where each build is declared. scripts/os-freshness.py checks it weekly against endoflife.date, the workflows and the build services (.github/workflows/os-freshness.yml). Rules: all_supported (every release not past its end of life), lts (every LTS release not past it), newest (the newest `count`), newest_point_per_major (the newest point release of each supported major), floor (`min` and later, one build for all), rolling (no release numbers).",
+  "schema": 1,
+  "systems": [
+    {
+      "name": "Ubuntu",
+      "slug": "ubuntu",
+      "rule": "lts",
+      "releases": ["22.04", "24.04", "26.04"],
+      "launchpad": {
+        "archive": "~bceverly/+archive/ubuntu/restate",
+        "page": "https://launchpad.net/~bceverly/+archive/ubuntu/restate",
+        "series": {"22.04": "jammy", "24.04": "noble", "26.04": "resolute"},
+        "processors": ["amd64", "arm64", "ppc64el", "riscv64", "s390x"]
+      },
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "variable": "LAUNCHPAD_SERIES",
+         "default_series": true}
+      ]
+    },
+    {
+      "name": "Debian",
+      "slug": "debian",
+      "rule": "all_supported",
+      "releases": ["12", "13"],
+      "processors": ["amd64", "arm64"],
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "debian", "axis": "version"}
+      ]
+    },
+    {
+      "name": "Fedora",
+      "slug": "fedora",
+      "rule": "all_supported",
+      "releases": ["44", "45"],
+      "copr": {"chroot": "fedora-{release}-{arch}",
+               "processors": ["x86_64", "aarch64", "ppc64le", "s390x", "riscv64"]}
+    },
+    {
+      "name": "RHEL and its rebuilds",
+      "slug": "almalinux",
+      "rule": "all_supported",
+      "releases": ["8", "9", "10"],
+      "processors": ["x86_64", "aarch64"],
+      "copr": {"chroot": "epel-{release}-{arch}",
+               "processors": ["x86_64", "aarch64", "ppc64le", "s390x"]},
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "rpm", "axis": "distro",
+         "map": {"el8": "8", "el9": "9", "el10": "10"}}
+      ]
+    },
+    {
+      "name": "CentOS Stream",
+      "slug": "centos-stream",
+      "rule": "all_supported",
+      "releases": ["9", "10"],
+      "copr": {"chroot": "centos-stream-{release}-{arch}",
+               "processors": ["x86_64", "aarch64", "ppc64le", "s390x"]},
+      "note": "COPR's own builds, or the release's EL RPM of the same number"
+    },
+    {
+      "name": "Amazon Linux",
+      "slug": "amazon-linux",
+      "rule": "all_supported",
+      "releases": ["2023"],
+      "copr": {"chroot": "amazonlinux-{release}-{arch}", "processors": ["x86_64", "aarch64"]},
+      "note": "COPR's own build, or the release's EL 9 RPM, tested there by the al2023 job; either after dnf swap gnupg2-minimal gnupg2-full"
+    },
+    {
+      "name": "openSUSE Leap",
+      "slug": "opensuse",
+      "rule": "all_supported",
+      "releases": ["16.0", "16.1"],
+      "obs": {"repository": "{release}", "processors": ["x86_64", "aarch64", "ppc64le", "s390x"]},
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "rpm", "axis": "distro",
+         "map": {"leap16": "16.0", "leap161": "16.1"}}
+      ]
+    },
+    {
+      "name": "SUSE Linux Enterprise",
+      "slug": "sles",
+      "rule": "all_supported",
+      "releases": ["15.7", "16.0", "16.1"],
+      "obs": {"repository": "{release}", "processors": ["x86_64", "aarch64", "ppc64le", "s390x"]}
+    },
+    {
+      "name": "openSUSE Tumbleweed",
+      "rule": "rolling",
+      "obs": {"repository": "openSUSE_Tumbleweed", "processors": ["x86_64"]}
+    },
+    {
+      "name": "Arch Linux",
+      "rule": "rolling",
+      "processors": ["x86_64"]
+    },
+    {
+      "name": "Alpine",
+      "slug": "alpine-linux",
+      "rule": "all_supported",
+      "releases": ["3.22", "3.23", "3.24", "3.25"],
+      "processors": ["x86_64", "aarch64"],
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "alpine", "axis": "version"}
+      ]
+    },
+    {
+      "name": "FreeBSD",
+      "slug": "freebsd",
+      "rule": "newest_point_per_major",
+      "releases": ["14.5", "15.1"],
+      "processors": ["amd64"],
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "bsd", "axis": "version",
+         "filter": {"os": "freebsd"}},
+        {"file": ".github/workflows/ci.yml", "job": "freebsd", "axis": "version"}
+      ]
+    },
+    {
+      "name": "OpenBSD",
+      "slug": "openbsd",
+      "rule": "newest",
+      "count": 2,
+      "releases": ["7.9", "8.0"],
+      "processors": ["amd64"],
+      "note": "7.9 in the bsd job, 8.0 in the openbsd-8 job"
+    },
+    {
+      "name": "NetBSD",
+      "slug": "netbsd",
+      "rule": "all_supported",
+      "cycle": "major",
+      "releases": ["10.2", "11.1"],
+      "processors": ["amd64"],
+      "workflows": [
+        {"file": ".github/workflows/release.yml", "job": "bsd", "axis": "version",
+         "filter": {"os": "netbsd"}},
+        {"file": ".github/workflows/ci.yml", "job": "netbsd", "axis": "version"}
+      ]
+    },
+    {
+      "name": "macOS",
+      "slug": "macos",
+      "rule": "floor",
+      "min": "15",
+      "processors": ["arm64", "x86_64"]
+    },
+    {
+      "name": "Windows",
+      "rule": "rolling",
+      "releases": ["10", "11"],
+      "processors": ["x86_64", "aarch64"]
+    }
+  ],
+  "services": {
+    "copr": {"project": "bceverly/restate",
+             "settings": "https://copr.fedorainfracloud.org/coprs/bceverly/restate/edit/"},
+    "obs": {"project": "home:bryaneverly", "package": "restate",
+            "download": "https://download.opensuse.org/repositories/home:/bryaneverly",
+            "settings": "https://build.opensuse.org/repositories/home:bryaneverly"}
+  }
+}

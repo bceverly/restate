@@ -47,6 +47,7 @@
 #include "reinstall.h"
 #include "remote.h"
 #include "repo.h"
+#include "repos.h"
 #include "restore.h"
 #include "result.h"
 #include "rules.h"
@@ -4636,6 +4637,303 @@ int rs_cmd_du(const struct rs_options *o)
     return output_close(&out, ok) ? RESTATE_EXIT_OK : RESTATE_EXIT_TROUBLE;
 }
 
+/* "20261207T025917Z", a snapshot's name, as the time it names: into `out`,
+ * or "" where the name is not one restate made from a time. */
+static void name_time(const char *name, char out[32])
+{
+    size_t i;
+
+    out[0] = '\0';
+    if (!name || strlen(name) < 16 || name[8] != 'T' || name[15] != 'Z')
+    {
+        return;
+    }
+    for (i = 0; i < 15; i++)
+    {
+        if (i != 8 && (name[i] < '0' || name[i] > '9'))
+        {
+            return;
+        }
+    }
+    (void)snprintf(out, 32, "%.4s-%.2s-%.2sT%.2s:%.2s:%.2sZ", name, name + 4, name + 6,
+                   name + 9, name + 11, name + 13);
+}
+
+static void names_array(struct rs_jval *obj, const char *key, char *const *names, size_t n)
+{
+    struct rs_jval *a = rs_jobj_add(obj, key);
+    size_t          i;
+
+    rs_jval_set_array(a);
+    for (i = 0; i < n; i++)
+    {
+        rs_jval_set_string(rs_jarr_add(a), names[i]);
+    }
+}
+
+/* One repository, as restate repos says it in JSON. */
+static void repos_entry_json(struct rs_jval *j, const struct rs_repos_entry *e, bool grants)
+{
+    char when[32];
+
+    rs_jval_set_object(j);
+    rs_jobj_str(j, "path", e->path);
+    rs_jobj_str(j, "id", e->id);
+    rs_jobj_u64(j, "format", (uint64_t)e->version);
+    rs_jobj_bool(j, "encrypted", e->encrypted);
+    rs_jobj_bool(j, "post_quantum", e->post_quantum);
+    rs_jobj_u64(j, "snapshots", e->snapshots);
+    if (e->oldest)
+    {
+        rs_jobj_str(j, "oldest", e->oldest);
+        name_time(e->oldest, when);
+        rs_jobj_str(j, "oldest_time", when);
+        rs_jobj_str(j, "newest", e->newest);
+        name_time(e->newest, when);
+        rs_jobj_str(j, "newest_time", when);
+    } else
+    {
+        (void)rs_jobj_add(j, "oldest");
+        (void)rs_jobj_add(j, "oldest_time");
+        (void)rs_jobj_add(j, "newest");
+        (void)rs_jobj_add(j, "newest_time");
+    }
+    /* Every file's size added up, as they are now: exact, not estimated. */
+    rs_jobj_u64(j, "bytes", e->bytes);
+    rs_jobj_u64(j, "files", e->files);
+    rs_jobj_bool(j, "protected", e->protected_snapshots > 0 || e->append_only);
+    rs_jobj_u64(j, "protected_snapshots", e->protected_snapshots);
+    rs_jobj_bool(j, "append_only", e->append_only);
+    /* Who writes to it: the hosts its snapshots' summaries name (none to
+     * read where it is encrypted), and the clients whose grant is for it. */
+    names_array(j, "hosts", e->hosts, e->nhosts);
+    if (e->newest_host)
+    {
+        rs_jobj_str(j, "newest_host", e->newest_host);
+    } else
+    {
+        (void)rs_jobj_add(j, "newest_host");
+    }
+    rs_jobj_u64(j, "summaries_unread", e->summaries_unread);
+    if (grants)
+    {
+        names_array(j, "grants", e->grants, e->ngrants);
+    } else
+    {
+        (void)rs_jobj_add(j, "grants");
+    }
+}
+
+/* One repository, as restate repos says it to a person. */
+static void repos_entry_text(struct rs_buf *text, const struct rs_repos_entry *e, bool grants)
+{
+    char   size[32];
+    size_t k;
+
+    rs_human_size(e->bytes, size, sizeof(size));
+    rs_buf_addf(text, "%s\n  id %s%s, %zu snapshot%s", e->path, e->id[0] ? e->id : "(none)",
+                e->encrypted ? ", encrypted" : "", e->snapshots, e->snapshots == 1 ? "" : "s");
+    if (e->oldest)
+    {
+        rs_buf_addf(text, " (%s to %s)", e->oldest, e->newest);
+    }
+    rs_buf_addf(text, ", %s", size);
+    if (e->protected_snapshots > 0 || e->append_only)
+    {
+        rs_buf_addstr(text, ", protected");
+    }
+    rs_buf_addstr(text, "\n  hosts:");
+    for (k = 0; k < e->nhosts; k++)
+    {
+        rs_buf_addf(text, " %s", e->hosts[k]);
+    }
+    if (e->nhosts == 0)
+    {
+        rs_buf_addstr(text, e->summaries_unread > 0 ? " (its summaries are encrypted)"
+                                                    : " (none recorded)");
+    }
+    if (grants)
+    {
+        rs_buf_addstr(text, "\n  restate-proxy clients:");
+        for (k = 0; k < e->ngrants; k++)
+        {
+            rs_buf_addf(text, " %s", e->grants[k]);
+        }
+        if (e->ngrants == 0)
+        {
+            rs_buf_addstr(text, " (no grant is for it)");
+        }
+    }
+    rs_buf_addc(text, '\n');
+}
+
+int rs_cmd_repos(const struct rs_options *o)
+{
+    struct rs_repos_found f;
+    struct rs_buf         err;
+    struct rs_buf         text;
+    struct rs_jval        doc;
+    struct rs_jval       *list;
+    struct output         out;
+    struct stat           st;
+    const char           *grants = o->grants ? o->grants : "/etc/restate/proxy.d";
+    size_t                i;
+    bool                  whole;
+    bool                  ok;
+
+    if (o->grants && (stat(o->grants, &st) != 0 || !S_ISDIR(st.st_mode)))
+    {
+        rs_error("--grants: %s: not a directory", o->grants);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    rs_buf_init(&err);
+    if (!rs_repos_find(o->args[0], grants, &f, &err))
+    {
+        rs_error("%s", err.data);
+        rs_buf_free(&err);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    rs_buf_free(&err);
+    memset(&doc, 0, sizeof(doc));
+    rs_jval_set_object(&doc);
+    rs_jobj_str(&doc, "root", o->args[0]);
+    if (f.grants_read)
+    {
+        rs_jobj_str(&doc, "grants", grants);
+    } else
+    {
+        (void)rs_jobj_add(&doc, "grants");
+    }
+    list = rs_jobj_add(&doc, "repositories");
+    rs_jval_set_array(list);
+    rs_buf_init(&text);
+    for (i = 0; i < f.nrepos; i++)
+    {
+        repos_entry_json(rs_jarr_add(list), &f.repos[i], f.grants_read);
+        repos_entry_text(&text, &f.repos[i], f.grants_read);
+    }
+    list = rs_jobj_add(&doc, "leftovers");
+    rs_jval_set_array(list);
+    for (i = 0; i < f.nleftovers; i++)
+    {
+        struct rs_jval *j = rs_jarr_add(list);
+
+        rs_jval_set_object(j);
+        rs_jobj_str(j, "path", f.leftovers[i].path);
+        rs_jobj_str(j, "id", f.leftovers[i].id);
+        rs_buf_addf(&text, "%s\n  what is left of repository %s, whose removal was cut off: "
+                    "restate destroy %s --confirm %s finishes it\n",
+                    f.leftovers[i].path, f.leftovers[i].id, f.leftovers[i].path,
+                    f.leftovers[i].id);
+    }
+    list = rs_jobj_add(&doc, "unreadable");
+    rs_jval_set_array(list);
+    for (i = 0; i < f.nunread; i++)
+    {
+        struct rs_jval *j = rs_jarr_add(list);
+
+        rs_jval_set_object(j);
+        rs_jobj_str(j, "path", f.unread[i].path);
+        rs_jobj_str(j, "error", f.unread[i].why);
+        rs_warn("%s: %s", f.unread[i].path, f.unread[i].why);
+    }
+    if (f.nrepos == 0 && f.nleftovers == 0)
+    {
+        rs_buf_addf(&text, "no repository under %s\n", o->args[0]);
+    }
+    rs_jval_copy(rs_jobj_add(rs_result(), "repos"), &doc);
+    if (o->json)
+    {
+        rs_buf_reset(&text);
+        rs_json_write(&text, &doc, 2, 0);
+        rs_buf_addc(&text, '\n');
+    }
+    whole = f.nunread == 0;
+    rs_jval_free(&doc);
+    rs_repos_found_free(&f);
+    if (!output_open(o, &out))
+    {
+        rs_buf_free(&text);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    ok = fwrite(text.data, 1, text.len, out.fp) == text.len;
+    rs_buf_free(&text);
+    if (!output_close(&out, ok))
+    {
+        return RESTATE_EXIT_TROUBLE;
+    }
+    /* Something under the root could not be looked at, so the list may be
+     * missing a repository: said, and never folded into a clean exit. */
+    if (!whole)
+    {
+        rs_error("%s: %zu director%s could not be looked at (each is said above); the list "
+                 "may not be whole",
+                 o->args[0], f.nunread, f.nunread == 1 ? "y" : "ies");
+        return RESTATE_EXIT_INCOMPLETE;
+    }
+    return RESTATE_EXIT_OK;
+}
+
+int rs_cmd_destroy(const struct rs_options *o)
+{
+    struct rs_repos_destroyed d;
+    struct rs_buf             err;
+    struct rs_jval           *res;
+    time_t                    began = time(NULL);
+    char                      size[32];
+    int                       status;
+
+    rs_buf_init(&err);
+    if (!o->dry_run)
+    {
+        hold_stops();
+    }
+    status = rs_repos_destroy(o->args[0], o->confirm, o->even_protected, o->dry_run, &d, &err);
+    res = rs_jobj_add(rs_result(), "destroy");
+    rs_jval_set_object(res);
+    rs_jobj_str(res, "repository", o->args[0]);
+    rs_jobj_str(res, "id", d.id);
+    rs_jobj_bool(res, "dry_run", o->dry_run);
+    rs_jobj_bool(res, "resumed", d.resumed);
+    rs_jobj_u64(res, "snapshots", d.snapshots);
+    rs_jobj_u64(res, "files", d.files);
+    rs_jobj_u64(res, "bytes", d.bytes);
+    rs_jobj_u64(res, "protected_snapshots", d.protected_snapshots);
+    rs_jobj_bool(res, "removed", d.removed);
+    if (d.staged && !d.removed)
+    {
+        rs_jobj_str(res, "left_at", d.staged);
+    } else
+    {
+        (void)rs_jobj_add(res, "left_at");
+    }
+    rs_human_size(d.bytes, size, sizeof(size));
+    if (status != RESTATE_EXIT_OK)
+    {
+        rs_error("%s", err.data);
+    } else if (o->json)
+    {
+        struct rs_buf text;
+
+        rs_buf_init(&text);
+        rs_json_write(&text, res, 2, 0);
+        rs_buf_addc(&text, '\n');
+        (void)fputs(text.data, stdout);
+        rs_buf_free(&text);
+    } else if (!o->quiet)
+    {
+        printf("%s: %s repository %s: %zu snapshot%s, %" PRIu64 " files, %s%s\n", o->args[0],
+               o->dry_run ? "would remove" : d.resumed ? "finished removing" : "removed", d.id,
+               d.snapshots, d.snapshots == 1 ? "" : "s", d.files, size,
+               d.protected_snapshots > 0 ? " (protected)" : "");
+    }
+    log_outcome(o, status, began, "repository=%s id=%s snapshots=%zu bytes=%" PRIu64 "%s",
+                o->args[0], d.id, d.snapshots, d.bytes, o->dry_run ? " dry_run=1" : "");
+    rs_repos_destroyed_free(&d);
+    rs_buf_free(&err);
+    return status;
+}
+
 OUTPUT_HELD_END
 
 /* "/var/lib" for "/var/lib/mysql/ibdata1", "/etc" for "/etc/passwd": the
@@ -4975,6 +5273,10 @@ int rs_cmd_features(const struct rs_options *o)
      * append-only (chattr +i and +a) in place of a sticky bit: Linux's. */
     rs_jobj_bool(&doc, "protect_flags", rs_fsflags_supported());
     rs_jobj_bool(&doc, "du_keys", true);
+    /* From 5.6, on the storage host: repos lists the repositories under a
+     * directory, and destroy removes one whole, once told its identity. */
+    rs_jobj_bool(&doc, "repos", true);
+    rs_jobj_bool(&doc, "destroy", true);
     rs_jobj_bool(&doc, "chunk_key_reseal", true);
     rs_jobj_bool(&doc, "keep_yearly", true);
     /* prune --keep-snapshot, and the "held" it says it kept. */
@@ -8426,6 +8728,10 @@ static int dispatch(const struct rs_options *o)
         return rs_cmd_ingest(o);
     case CMD_DU:
         return rs_cmd_du(o);
+    case CMD_REPOS:
+        return rs_cmd_repos(o);
+    case CMD_DESTROY:
+        return rs_cmd_destroy(o);
     case CMD_ESTIMATE:
         return rs_cmd_estimate(o);
     case CMD_FEATURES:

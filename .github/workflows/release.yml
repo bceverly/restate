@@ -14,12 +14,18 @@
 #            and NetBSD (openbsd-8 for OpenBSD 8.0), each built from the
 #            tarball in that release's VM with its own package tool, then
 #            installed, checked and removed (scripts/verify-bsd-pkg.sh)
-#   rpm      an RPM for Fedora, EL 9 and 10, openSUSE Leap 16 and Tumbleweed,
-#            x86_64 and aarch64, each built from the tarball in a bare
+#   rpm      an RPM for Fedora, EL 8, 9 and 10, openSUSE Leap 16.0 and 16.1 and
+#            Tumbleweed, x86_64 and aarch64, each built from the tarball in a bare
 #            container of that distribution, then installed, used and removed
 #            in a fresh one (scripts/build-rpm.sh, scripts/verify-rpm.sh)
-#   alpine   Alpine's package for 3.21 to 3.24, x86_64 and aarch64, the same
+#   al2023   the EL 9 RPMs installed, used and removed on Amazon Linux 2023,
+#            x86_64 and aarch64, which has no package of its own
+#            (scripts/verify-rpm.sh)
+#   alpine   Alpine's package for 3.22 to 3.25, x86_64 and aarch64, the same
 #            way (scripts/build-apk.sh, scripts/verify-apk.sh)
+#   arch     Arch Linux's packages, x86_64, the same way
+#            (packaging/arch/PKGBUILD.in, scripts/build-arch.sh,
+#            scripts/verify-arch.sh)
 #   macos    restate and restate-proxy built on arm64 and on x86_64 macOS,
 #            made one universal binary each, in an unsigned installer
 #            package and a tarball, installed, checked and removed
@@ -91,7 +97,7 @@
 #
 # Variables -- optional, defaults shown:
 #   COPR_PROJECT        bceverly/restate: made on COPR, with the chroots it is
-#                       to build for (Fedora, EPEL 9 and 10, openSUSE...)
+#                       to build for (Fedora, EPEL 8, 9 and 10, openSUSE...)
 #   OBS_PROJECT         home:OBS_USERNAME: holding a package named restate,
 #                       with the repositories it is to build for
 #
@@ -276,17 +282,15 @@ jobs:
       matrix:
         include:
           - os: freebsd
-            version: "14.4"
-          - os: freebsd
             version: "14.5"
           - os: freebsd
             version: "15.1"
           - os: openbsd
             version: "7.9"
           - os: netbsd
-            version: "10.1"
+            version: "10.2"
           - os: netbsd
-            version: "11.0"
+            version: "11.1"
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -408,7 +412,7 @@ jobs:
 
   # ==========================================================================
   # An RPM for each distribution it is built for -- Fedora, RHEL's rebuilds
-  # (EL 9 and 10, AlmaLinux standing in for RHEL) and openSUSE -- on each
+  # (EL 8, 9 and 10, AlmaLinux standing in for RHEL) and openSUSE -- on each
   # architecture, built from the tarball in a bare container of that
   # distribution with only what the spec asks for (scripts/build-rpm.sh
   # --deps), then installed with dnf or zypper in a fresh one, used and
@@ -432,17 +436,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [fedora, el9, el10, leap16, tumbleweed]
+        distro: [fedora, el8, el9, el10, leap16, leap161, tumbleweed]
         arch: [x86_64, aarch64]
         include:
           - distro: fedora
             image: registry.fedoraproject.org/fedora:latest
+          - distro: el8
+            image: docker.io/library/almalinux:8
           - distro: el9
             image: docker.io/library/almalinux:9
           - distro: el10
             image: docker.io/library/almalinux:10
           - distro: leap16
             image: registry.opensuse.org/opensuse/leap:16.0
+          - distro: leap161
+            image: registry.opensuse.org/opensuse/leap:16.1
           - distro: tumbleweed
             image: registry.opensuse.org/opensuse/tumbleweed:latest
     steps:
@@ -506,6 +514,53 @@ jobs:
           if-no-files-found: error
 
   # ==========================================================================
+  # Amazon Linux 2023 has no RPM of its own: the EL 9 one is its, with glibc
+  # 2.34 as EL 9's and OpenSSL built into restate. Installed there with dnf,
+  # used and removed (scripts/verify-rpm.sh), after the one step it needs:
+  # its image has gnupg2-minimal, which has no gpgv and conflicts with the
+  # gnupg2 that has, so gnupg2-full is swapped in for it first, as the
+  # release notes tell anyone installing it to. Left out, as an RPM that
+  # fails is, rather than holding the release back.
+  al2023:
+    name: Install the EL 9 RPM on Amazon Linux 2023 (${{ matrix.arch }})
+    needs: [build, rpm]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-rpm-el9-${{ matrix.arch }}
+          path: packages
+
+      - name: Unpack the tarball
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          tar -xzf "source/restate-$V.tar.gz"
+
+      - name: Install it, use it and remove it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+            amazonlinux:2023 \
+            sh -c 'dnf swap -y -q gnupg2-minimal gnupg2-full && sh /s/verify-rpm.sh /packages'
+
+  # ==========================================================================
   # Alpine's package for each supported release and architecture, built with
   # abuild from the tarball in that release's container (scripts/build-apk.sh)
   # and installed with apk in a fresh one, used and removed
@@ -523,7 +578,7 @@ jobs:
       fail-fast: true
       # Every release Alpine supports: each is supported for two years.
       matrix:
-        version: ["3.21", "3.22", "3.23", "3.24"]
+        version: ["3.22", "3.23", "3.24", "3.25"]
         arch: [x86_64, aarch64]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -561,6 +616,62 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-alpine-${{ matrix.version }}-${{ matrix.arch }}
+          path: packages/
+          retention-days: 30
+          if-no-files-found: error
+
+  # ==========================================================================
+  # Arch Linux's packages, restate and restate-proxy, built with makepkg from
+  # the tarball in Arch's container (scripts/build-arch.sh) and installed with
+  # pacman in a fresh one, used and removed (scripts/verify-arch.sh). x86_64
+  # alone: Arch's own image is, and Arch Linux ARM is another distribution.
+  # Signed by no key Arch knows: the release's checksums and attestation vouch
+  # for them, and pacman -U installs them. Arch is a rolling release, as
+  # Tumbleweed is, its mirrors at times partway through a sync: a build that
+  # fails is left out of the release rather than holding it back, and the
+  # notes name Arch only when its packages are there.
+  arch:
+    name: Build the Arch Linux packages (x86_64)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - name: Unpack the tarball
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          tar -xzf "source/restate-$V.tar.gz"
+
+      - name: Build it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p packages
+          docker run --rm -v "$PWD:/w" -w "/w/restate-$V" archlinux:latest \
+            sh scripts/build-arch.sh "/w/source/restate-$V.tar.gz" /w/packages
+          ls -l packages
+
+      - name: Install it in a fresh container, use it and remove it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+            archlinux:latest sh /s/verify-arch.sh /packages
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-arch-x86_64
           path: packages/
           retention-days: 30
           if-no-files-found: error
@@ -859,7 +970,7 @@ jobs:
   # Everything the release holds, checksummed and attested together.
   sign:
     name: Checksum and attest the release files
-    needs: [build, bsd, openbsd-8, rpm, alpine, debian, macos, windows]
+    needs: [build, bsd, openbsd-8, rpm, al2023, alpine, arch, debian, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -984,6 +1095,18 @@ jobs:
               *) printf '    sudo zypper install --allow-unsigned-rpm ./%s\n' "$f" ;;
             esac
           done)"
+          ARCH_PKGS="$(cd dist && for f in restate-"$V"-*-archlinux-*.pkg.tar.zst \
+                                           restate-proxy-"$V"-*-archlinux-*.pkg.tar.zst; do
+            [ -e "$f" ] || continue
+            printf '    sudo pacman -U %s\n' "$f"
+          done)"
+          ARCH_NOTE=""
+          if [ -n "$ARCH_PKGS" ]; then
+            ARCH_NOTE="$(printf '%s\n%s\n\n%s' \
+              "Install on Arch Linux, x86_64, from the packages here, signed by no" \
+              "key Arch knows (the checksums and the attestation vouch for them):" \
+              "$ARCH_PKGS")"
+          fi
           DEBS="$(cd dist && for f in restate-"$V"-debian*.deb restate-proxy-"$V"-debian*.deb; do
             [ -e "$f" ] || continue
             printf '    sudo apt install ./%s\n' "$f"
@@ -1037,7 +1160,7 @@ jobs:
           that stores them, is a package of its own on each, of the same
           version: its service is installed and not enabled (restate-proxy(8)).
 
-          Install on Fedora, RHEL 9 or 10 and their rebuilds, from COPR, or on
+          Install on Fedora, RHEL 8, 9 or 10 and their rebuilds, from COPR, or on
           openSUSE, from the openSUSE Build Service, once each has built it:
 
               sudo dnf copr enable $COPR && sudo dnf install restate    # and restate-proxy
@@ -1048,13 +1171,22 @@ jobs:
 
           $RPMS
 
-          Install on Alpine 3.21 to 3.24 from the packages here, the program
+          Install on Amazon Linux 2023 from the EL 9 package here for your
+          architecture, tested there, after swapping in the GnuPG that has
+          gpgv for the minimal one its image has:
+
+              sudo dnf swap gnupg2-minimal gnupg2-full
+              sudo dnf install ./restate-$V-1.el9.ARCH.rpm    # and restate-proxy
+
+          Install on Alpine 3.22 to 3.25 from the packages here, the program
           and its manual, signed by no key Alpine knows (the checksums and the
           attestation vouch for them):
 
               apk add --allow-untrusted restate-$V-r0-alpineREL-ARCH.apk \\
                   restate-doc-$V-r0-alpineREL-ARCH.apk
               apk add --allow-untrusted restate-proxy-$V-r0-alpineREL-ARCH.apk
+
+          $ARCH_NOTE
 
           Install on macOS 15 or later, Apple silicon or Intel, from the
           package here (unsigned: the checksums and the attestation vouch for
@@ -1465,7 +1597,7 @@ jobs:
 
   # ==========================================================================
   # Fedora COPR: the source package, which COPR builds for every chroot the
-  # project has (Fedora, EPEL 9 and 10, openSUSE, each architecture). Only
+  # project has (Fedora, EPEL 8, 9 and 10, openSUSE, each architecture). Only
   # once the RPMs have installed: a build there is published as it finishes.
   # The project and its chroots are set up on COPR, not here -- see the top.
   copr:

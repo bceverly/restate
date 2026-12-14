@@ -87,7 +87,10 @@ enum {
     OPT_UNDO,
     OPT_DROP_UNDO,
     OPT_SIGNING,
-    OPT_DROP_SIGNATURES
+    OPT_DROP_SIGNATURES,
+    OPT_CONFIRM,
+    OPT_EVEN_PROTECTED,
+    OPT_GRANTS
 };
 
 enum rs_command {
@@ -192,6 +195,9 @@ struct rs_options {
     const char     *drop_undo;      /* --drop-undo DIR: rekey */
     bool            drop_signatures; /* --drop-signatures: rekey (5.5) */
     bool            signing;        /* --signing: keygen */
+    const char     *confirm;        /* --confirm ID: destroy (5.6) */
+    bool            even_protected; /* --even-protected: destroy (5.6) */
+    const char     *grants;         /* --grants DIR: repos (5.6) */
     /* A repository behind restate-proxy: --repository-token-file and the
      * rest, or a job's keys of those names. */
     const char     *repository_token_file;

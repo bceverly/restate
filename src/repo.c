@@ -992,6 +992,22 @@ bool rs_repo_parse_marker(const char *text, int *version, bool *encrypted, bool 
     return ok;
 }
 
+bool rs_repo_parse_marker_id(const char *text, int *version, bool *encrypted, bool *post_quantum,
+                             char id[RS_REPO_ID_SIZE])
+{
+    struct rs_repo r;
+    bool           newer;
+    bool           ok;
+
+    memset(&r, 0, sizeof(r));
+    ok = parse_marker(text, &r, &newer);
+    *version = ok ? r.version : 0;
+    *encrypted = ok && r.encrypted;
+    *post_quantum = ok && r.post_quantum;
+    (void)snprintf(id, RS_REPO_ID_SIZE, "%s", ok ? r.id : "");
+    return ok;
+}
+
 static bool parse_marker(const char *text, struct rs_repo *r, bool *newer)
 {
     const char *p;

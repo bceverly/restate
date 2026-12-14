@@ -81,6 +81,15 @@ RS_CMD(CMD_DU,       "du",       "REPO",       1,  1,
        "say how much a repository holds, what each snapshot needs of it, adds to it and "
        "would free if it were dropped, and which keys an encrypted one's files are "
        "encrypted to, without reading any pack or needing any key")
+RS_CMD(CMD_REPOS,    "repos",    "DIR",        1,  1,
+       "on the storage host: list the repositories under DIR, each with its identity, "
+       "snapshots, size, whether protect guards it, and the hosts and restate-proxy clients "
+       "that write to it (--grants), reading no pack, taking no lock and following no "
+       "symlink")
+RS_CMD(CMD_DESTROY,  "destroy",  "REPO",       1,  1,
+       "on the storage host: remove the repository REPO whole, once --confirm gives its "
+       "identity: refused while anything holds its lock, and where protect guards it unless "
+       "--even-protected; --dry-run says what would go")
 RS_CMD(CMD_EXPORT,   "export",   "SNAPSHOT",   1,  1,
        "write a snapshot as an image (-o FILE.tar) to take elsewhere, encrypted and "
        "signed if asked")

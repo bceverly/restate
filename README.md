@@ -346,6 +346,16 @@ Commands:
                           dropped, and which keys an encrypted one's files are
                           encrypted to, without reading any pack or needing any
                           key
+  repos DIR               on the storage host: list the repositories under DIR,
+                          each with its identity, snapshots, size, whether
+                          protect guards it, and the hosts and restate-proxy
+                          clients that write to it (--grants), reading no pack,
+                          taking no lock and following no symlink
+  destroy REPO            on the storage host: remove the repository REPO
+                          whole, once --confirm gives its identity: refused
+                          while anything holds its lock, and where protect
+                          guards it unless --even-protected; --dry-run says
+                          what would go
   export SNAPSHOT         write a snapshot as an image (-o FILE.tar) to take
                           elsewhere, encrypted and signed if asked
   restore IMAGE           put an image's files back under the root (--root,
@@ -684,6 +694,14 @@ Options:
       --drop-signatures   rekey: remove the signatures of each snapshot whose
                           index it rewrites, rather than sign them again, where
                           the signing keys are not to hand
+      --confirm=ID        destroy: the identity of the repository to remove, as
+                          restate repos says it: nothing is removed unless it
+                          is that repository's
+      --even-protected    destroy: remove a repository even where protect has
+                          made its snapshots read-only or immutable
+      --grants=DIR        repos: the restate-proxy grants directory, to name
+                          the clients whose grant is for each repository
+                          (default /etc/restate/proxy.d, where it is there)
       --signing           keygen: make a post-quantum signing key pair
                           (ML-DSA-87 with Ed448) instead: NAME.sec to sign with
                           (--sign-with), NAME.pub to trust (--trusted-key)
@@ -2118,6 +2136,82 @@ restate du /srv/restate/web01
 - **Images too.** `--tmpdir DIR` stages an image's content on the machine
   rather than beside the image on the share.
 
+### Listing and retiring repositories
+
+When a machine is decommissioned its repository stays behind. Two commands,
+run on the storage host itself against the directories (never through
+restate-proxy, whose clients can add to a repository and remove nothing),
+find such repositories and remove them:
+
+```console
+$ restate repos /srv/restate
+/srv/restate/db02
+  id 9c41e2b07d5f38a6c1e0f4b2a7d98e13, encrypted, 41 snapshots (20261001T020000Z to 20261214T020000Z), 18 GiB
+  hosts: (its summaries are encrypted)
+  restate-proxy clients: db02
+/srv/restate/web01
+  id 4b5230bad3b6eaa6917b50e7e7c6d5fc, 30 snapshots (20261115T021500Z to 20261214T021500Z), 13 GiB, protected
+  hosts: web01
+  restate-proxy clients: web01
+$ sudo restate destroy --dry-run /srv/restate/db02 --confirm 9c41e2b07d5f38a6c1e0f4b2a7d98e13
+/srv/restate/db02: would remove repository 9c41e2b07d5f38a6c1e0f4b2a7d98e13: 41 snapshots, 1312 files, 18 GiB
+$ sudo rm /etc/restate/proxy.d/db02.conf      # its grant first, so nothing writes to it again
+$ sudo restate destroy /srv/restate/db02 --confirm 9c41e2b07d5f38a6c1e0f4b2a7d98e13
+/srv/restate/db02: removed repository 9c41e2b07d5f38a6c1e0f4b2a7d98e13: 41 snapshots, 1312 files, 18 GiB
+```
+
+`repos DIR` looks for repositories, meaning directories with a
+`restate-repository` marker. It looks at DIR itself and up to eight levels
+below it. It takes no lock and reads no pack, so it is safe while captures
+run. It never looks inside a repository, never follows a symbolic link, and
+never enters a directory whose name begins with a dot, such as `.zfs`. For
+each repository it reports:
+
+- its identity, format, and whether it is encrypted;
+- its snapshots: how many, and the oldest and newest, by name and time;
+- its size: every file's size added up, an exact figure rather than an
+  estimate;
+- whether `protect` has made any snapshot read-only or immutable, or the
+  repository append-only;
+- who writes to it:
+  - the hosts its snapshots' summaries name (an encrypted repository's
+    summaries are sealed, so it says so instead);
+  - the restate-proxy clients whose grant names it as their `repository`.
+    It reads grants from `/etc/restate/proxy.d`, or from the directory
+    given with `--grants DIR`.
+
+`--json` gives all of this as `repositories`, `leftovers` and `unreadable`.
+It exits 0, or 3 if some directory under DIR could not be read, because the
+list may then be missing a repository.
+
+`destroy REPO --confirm ID` removes one repository, whole:
+
+- It removes nothing unless `ID` is that repository's identity, as `repos`
+  reports it.
+- It takes the lock a prune takes. While a capture, restore, prune or
+  restate-proxy session holds that lock, it exits 5 (busy) and removes
+  nothing.
+- It refuses a repository that `protect` guards unless given
+  `--even-protected`. With that option, on Linux, it clears protect's
+  immutable and append-only flags, which needs root.
+- It first renames the repository to a hidden name beside it
+  (`.restate-destroying-ID`), then removes its marker, then the rest. It
+  never follows a symbolic link.
+- If a removal is cut off part way, what is left looks like no repository.
+  `repos` lists it under `leftovers`, and `destroy` given that hidden path
+  and the same `--confirm` finishes the job.
+- `--dry-run` says what would go. `--json` gives `id`, `snapshots`, `files`,
+  `bytes`, `protected_snapshots`, `removed`, `resumed`, and, for a removal
+  that stopped part way, `left_at`.
+- It exits 0, 2 (nothing removed, or, with `left_at`, removed in part) or 5.
+
+A repository's off-site copy (`restate copy`) is a whole repository of its
+own: its packs, its snapshots with their signatures, and an encrypted
+repository's chunking key. Restoring from it needs only that copy, the secret
+key if it is encrypted, and the signer's public key if its snapshots are
+signed. It does not need the original repository, a cache, or the machine.
+`destroy` the original once the copy has passed a `check`.
+
 ## Storage behind restate-proxy
 
 The same repositories, on the same storage host, can be reached over HTTPS
@@ -2717,8 +2811,8 @@ Debian it runs on.
 
 On FreeBSD, OpenBSD and NetBSD, from the binary package attached to each
 [release](https://github.com/bceverly/restate/releases) for every release
-each system supports -- FreeBSD 14.4, 14.5 and 15.1, OpenBSD 7.9 and 8.0,
-NetBSD 10.1 and 11.0 -- each built with that system's own package tool on
+each system supports -- FreeBSD 14.5 and 15.1, OpenBSD 7.9 and 8.0,
+NetBSD 10.2 and 11.1 -- each built with that system's own package tool on
 that release, and installed, checked and removed there before the release is
 published. Check it against the release's `SHA256SUMS` first, then, for
 example:
@@ -2727,7 +2821,7 @@ example:
 pkg add restate-VERSION-freebsd-15.1-amd64.pkg               # FreeBSD
 cp restate-VERSION-openbsd-8.0-amd64.tgz restate-VERSION.tgz   # OpenBSD
 pkg_add -D unsigned ./restate-VERSION.tgz
-pkg_add restate-VERSION-netbsd-11.0-amd64.tgz                # NetBSD
+pkg_add restate-VERSION-netbsd-11.1-amd64.tgz                # NetBSD
 ```
 
 OpenBSD's `pkg_add` refuses a file whose name is not the package's own
@@ -2741,7 +2835,7 @@ own packages are signed by OpenBSD's means, which these are not -- hence
 them instead. `pkg delete restate` (FreeBSD) or `pkg_delete restate` removes
 it. `make bsd-pkg` builds the same package on the system it runs on.
 
-On Fedora, RHEL 9 and 10 and their rebuilds (AlmaLinux, Rocky), from
+On Fedora, RHEL 8, 9 and 10 and their rebuilds (AlmaLinux, Rocky), from
 [COPR](https://copr.fedorainfracloud.org/coprs/bceverly/restate/), which
 builds each release for every Fedora and EPEL release and architecture it
 has; on openSUSE Tumbleweed, Leap and SLE, from the
@@ -2751,8 +2845,8 @@ has; on openSUSE Tumbleweed, Leap and SLE, from the
 sudo dnf copr enable bceverly/restate && sudo dnf install restate   # Fedora, EL
 ```
 
-Or from the RPM attached to each release for Fedora, EL 9, EL 10, Leap 16 and
-Tumbleweed, x86_64 and aarch64, each built in a bare container of that
+Or from the RPM attached to each release for Fedora, EL 8, EL 9, EL 10, Leap 16.0,
+Leap 16.1 and Tumbleweed, x86_64 and aarch64, each built in a bare container of that
 distribution from the release's tarball, then installed, used and removed in
 a fresh one before the release is published:
 
@@ -2768,20 +2862,45 @@ as recommendations, and the `restate-job@` systemd units come with it, enabled
 for no job until one is written. `make rpm` builds the same package on the
 system it runs on.
 
-On Alpine 3.21 to 3.24, from the two packages attached to each release for
+On Amazon Linux 2023, from the EL 9 RPM, which each release installs, uses
+and removes there too, on x86_64 and aarch64. Its image comes with
+`gnupg2-minimal`, which has no `gpgv` and conflicts with the `gnupg2` that
+has, so swap in the full one first:
+
+```bash
+sudo dnf swap gnupg2-minimal gnupg2-full
+sudo dnf install ./restate-VERSION-1.el9.x86_64.rpm
+```
+
+On Alpine 3.22 to 3.25, from the two packages attached to each release for
 each, x86_64 and aarch64 -- the program, and its manual as Alpine splits it
 off -- built with `abuild` on that release and installed, used and removed
 there first:
 
 ```bash
-apk add --allow-untrusted restate-VERSION-r0-alpine3.24-x86_64.apk \
-    restate-doc-VERSION-r0-alpine3.24-x86_64.apk
+apk add --allow-untrusted restate-VERSION-r0-alpine3.25-x86_64.apk \
+    restate-doc-VERSION-r0-alpine3.25-x86_64.apk
 ```
 
 They are signed by no key Alpine knows -- hence `--allow-untrusted`, as with
 OpenBSD's `-D unsigned` -- and the release's checksums and attestation vouch
 for them instead. `make apk` builds the same packages, as root in a
 throwaway Alpine container.
+
+On Arch Linux, x86_64, from the package attached to each release, built with
+`makepkg` on Arch and installed, used and removed there first:
+
+```bash
+sudo pacman -U restate-VERSION-1-archlinux-x86_64.pkg.tar.zst
+```
+
+It puts `restate` in `/usr/bin`, Arch's sbin being bin, its manual in section
+8 and its hooks in `/usr/libexec/restate/hooks`, and brings `gnupg` for
+`gpgv`; `curl` and `pigz` are optional dependencies, and the `restate-job@`
+systemd units come with it, enabled for no job until one is written. It is
+signed by no key Arch knows; the release's checksums and attestation vouch
+for it instead. `make arch-pkg` builds the same packages, as root in a
+throwaway Arch container.
 
 On macOS 15 and later, Apple silicon or Intel, from the installer package
 attached to each release -- one universal binary of each program, built on
@@ -2842,6 +2961,22 @@ Everywhere else, and for what is not released yet, restate is built from
 source and installed into `/usr/local`, which is the place for software the
 administrator installs by hand and is never touched by the package manager.
 
+### Which releases, and how that is kept current
+
+[`build-targets.json`](build-targets.json) is the one list of every system
+restate is built for: its releases and processors, the rule its releases
+follow -- every release not past its end of life, every LTS release (Ubuntu),
+the newest two (OpenBSD), the newest point release of each supported branch
+(FreeBSD), a minimum (macOS) -- and where each is built: the workflows' matrices,
+COPR, the Launchpad PPA and the openSUSE Build Service. Each week the OS
+freshness workflow (`scripts/os-freshness.py`, `make os-freshness`) checks it
+against [endoflife.date](https://endoflife.date), the workflows and what those
+services actually build, and fails, saying step by step what to change and
+where, when a release has reached its end of life, a new one is out, one is
+within 60 days of its end, or a matrix or a service has drifted from the
+list. A service's settings are its owner's to change by hand; the check says
+which page and which box.
+
 ### Installing on Ubuntu 26.04 from source
 
 ```bash
@@ -2880,14 +3015,15 @@ is a package of its own, since it goes on a different machine from the ones
 that capture. It is built from the same source as `restate` and released
 with it, at the same version, everywhere `restate` is: from the PPA,
 COPR and the openSUSE Build Service, as packages attached to each release
-for the BSDs, the RPM distributions, Alpine and macOS.
+for the BSDs, the RPM distributions, Alpine, Arch Linux and macOS.
 
 ```bash
 sudo apt install restate-proxy                     # Ubuntu, from the PPA
 sudo apt install restate-proxy                     # Debian, from restate's apt repository
 sudo dnf install restate-proxy                     # Fedora, EL, from COPR
 pkg add restate-proxy-VERSION-freebsd-15.1-amd64.pkg  # FreeBSD (OpenBSD and NetBSD as restate's)
-apk add --allow-untrusted restate-proxy-VERSION-r0-alpine3.24-x86_64.apk
+apk add --allow-untrusted restate-proxy-VERSION-r0-alpine3.25-x86_64.apk
+sudo pacman -U restate-proxy-VERSION-1-archlinux-x86_64.pkg.tar.zst  # Arch Linux
 sudo installer -pkg restate-VERSION-macos-universal.pkg -target /  # macOS, with restate
 ```
 
@@ -2899,7 +3035,7 @@ enabled: it needs a certificate, its key and a grant first.
 
 | System | The service | Turned on with |
 |---|---|---|
-| Ubuntu, Fedora, EL, openSUSE | `restate-proxy.service` (systemd) | `systemctl enable --now restate-proxy` |
+| Ubuntu, Fedora, EL, openSUSE, Arch | `restate-proxy.service` (systemd) | `systemctl enable --now restate-proxy` |
 | Alpine | `/etc/init.d/restate-proxy` (OpenRC) | `rc-update add restate-proxy && rc-service restate-proxy start` |
 | FreeBSD | `/usr/local/etc/rc.d/restate_proxy` | `sysrc restate_proxy_enable=YES && service restate_proxy start` |
 | OpenBSD | `/etc/rc.d/restate_proxy` | `rcctl enable restate_proxy && rcctl start restate_proxy` |
@@ -3126,6 +3262,8 @@ Run `make` with no arguments for the full list.
 | `make bsd-pkg` | this BSD's binary package, into `dist/`: FreeBSD's `.pkg`, OpenBSD's or NetBSD's `.tgz` |
 | `make rpm` | this distribution's RPM and source RPM, into `dist/`: Fedora, RHEL and its rebuilds, openSUSE |
 | `make apk` | this Alpine release's packages, into `dist/`, as root in a throwaway container |
+| `make os-freshness` / `make test-freshness` | check `build-targets.json` against endoflife.date, the workflows and the build services; the check's offline tests |
+| `make arch-pkg` | Arch Linux's packages, into `dist/`, as root in a throwaway container |
 | `make release` | bump the version, tag and push: `make release VERSION=1.2.3.4` |
 | `make force-release` | the same without `make check` or the pre-push hook; CI still gates the publish |
 | `make install-dev` | the development tools and the git hooks |

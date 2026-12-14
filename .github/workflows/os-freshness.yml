@@ -1,0 +1,69 @@
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Whether restate is built for every operating system release it should be,
+# and for none past its end of life (scripts/os-freshness.py): weekly, and by
+# hand, build-targets.json checked against endoflife.date, the workflows'
+# matrices, and what COPR, the Launchpad PPA and the openSUSE Build Service
+# actually build. A finding fails the job, and says, step by step, what to
+# change and where -- a file here, or a page on a build service only its
+# owner can change. It opens no issue and posts nowhere: the failed run's
+# email is the notice. As SysManage's os-freshness workflow does for its own.
+#
+# Not on pull requests, nor a gate on the release: a release of a security
+# fix must not wait on a distribution's end of life. A change to the check
+# itself, or to build-targets.json, runs its offline tests and the offline
+# part of the check (the workflows against the targets).
+
+name: OS freshness
+
+on:
+  schedule:
+    # Mondays, 07:23 UTC.
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - build-targets.json
+      - scripts/os-freshness.py
+      - tests/freshness/**
+      - .github/workflows/**
+  pull_request:
+    paths:
+      - build-targets.json
+      - scripts/os-freshness.py
+      - tests/freshness/**
+      - .github/workflows/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the operating systems built for
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # PyYAML reads the workflows; the runner's Python has it, and this says
+      # so plainly if one day it does not.
+      - name: PyYAML
+        run: python3 -c 'import yaml' || sudo apt-get install -y -qq python3-yaml
+
+      - name: The check's own tests
+        run: sh tests/freshness/run.sh
+
+      # A push or pull request checks the targets against endoflife.date and
+      # the workflows; the weekly run, and one by hand, the build services too.
+      - name: The check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "$EVENT" in
+            schedule | workflow_dispatch) python3 scripts/os-freshness.py ;;
+            *) python3 scripts/os-freshness.py --no-live ;;
+          esac

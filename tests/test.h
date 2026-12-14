@@ -101,6 +101,7 @@ void test_deflate(void);
 void test_pkgdb(void);
 void test_xattr(void);
 void test_fsflags(void);
+void test_repos(void);
 void test_chflags(void);
 void test_acl(void);
 void test_fda(void);

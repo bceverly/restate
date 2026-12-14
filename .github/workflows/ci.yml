@@ -275,7 +275,7 @@ jobs:
 
   # ==========================================================================
   # The other Linux distributions there are packages for: musl and busybox on
-  # Alpine, and Fedora, EL and openSUSE, each in a container of its own as
+  # Alpine, Arch, and Fedora, EL and openSUSE, each in a container of its own as
   # root. Built and tested from source, then the package built from this tree
   # as the release builds it, and installed, used and removed in a fresh
   # container -- so a change that breaks a package fails here, not after a
@@ -301,8 +301,18 @@ jobs:
             setup: apk add -q build-base perl linux-headers openssl bash gzip gnupg
             package: sh scripts/build-apk.sh "" dist
             verify: verify-apk.sh
+          - name: Arch Linux
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed base-devel perl openssl diffutils findutils gawk gzip tar gnupg
+            package: sh scripts/build-arch.sh "" dist
+            verify: verify-arch.sh
           - name: Fedora
             image: registry.fedoraproject.org/fedora:latest
+            setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
+            package: bash scripts/build-rpm.sh --deps "" dist
+            verify: verify-rpm.sh
+          - name: EL 8
+            image: docker.io/library/almalinux:8
             setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
@@ -602,7 +612,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["14.4", "14.5", "15.1"]
+        version: ["14.5", "15.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -741,7 +751,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["10.1", "11.0"]
+        version: ["10.2", "11.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

@@ -274,6 +274,15 @@ RS_OPT(OPT_DROP_UNDO, "drop-undo",    required_argument, "DIR",
 RS_OPT(OPT_DROP_SIGNATURES, "drop-signatures", no_argument, NULL,
        "rekey: remove the signatures of each snapshot whose index it rewrites, rather than "
        "sign them again, where the signing keys are not to hand")
+RS_OPT(OPT_CONFIRM, "confirm",        required_argument, "ID",
+       "destroy: the identity of the repository to remove, as restate repos says it: "
+       "nothing is removed unless it is that repository's")
+RS_OPT(OPT_EVEN_PROTECTED, "even-protected", no_argument, NULL,
+       "destroy: remove a repository even where protect has made its snapshots read-only "
+       "or immutable")
+RS_OPT(OPT_GRANTS, "grants",          required_argument, "DIR",
+       "repos: the restate-proxy grants directory, to name the clients whose grant is for "
+       "each repository (default /etc/restate/proxy.d, where it is there)")
 RS_OPT(OPT_SIGNING, "signing",        no_argument,       NULL,
        "keygen: make a post-quantum signing key pair (ML-DSA-87 with Ed448) instead: "
        "NAME.sec to sign with (--sign-with), NAME.pub to trust (--trusted-key)")

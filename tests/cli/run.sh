@@ -2579,6 +2579,8 @@ contains "$OUT" '"from_snapshot"' "and that a job can capture from a snapshot"
 contains "$OUT" '"zfs":' "and whether there is a zfs to take one with"
 contains "$OUT" '"programs": {' "and the programs it can use"
 contains "$OUT" '"du_keys": true' "and that du names the keys a repository is encrypted to"
+contains "$OUT" '"repos": true' "and that repos lists the repositories under a directory"
+contains "$OUT" '"destroy": true' "and that destroy removes one"
 contains "$OUT" '"chunk_key_reseal": true' "and that a capture seals the chunking key to its keys"
 contains "$OUT" '"keep_yearly": true' "and that prune keeps yearly snapshots"
 contains "$OUT" '"keep_snapshot": true' "and that prune holds a snapshot it is told to"
@@ -3178,6 +3180,91 @@ printf 'keep /x\n' > bad.rules
 expect 2 "a bad rules file" -- "$BIN" -R bad.rules classify /x
 contains "$ERR" "bad.rules:1: unknown class" "a bad rules file says where"
 expect 2 "a missing rules file" -- "$BIN" -R nonexistent.rules classify /x
+
+# ---------------------------------------------------------------------------
+# repos and destroy: the storage host's view, and removing a repository whole
+# ---------------------------------------------------------------------------
+build_tree
+rm -rf store grants
+mkdir -p store/site store/.zfs/snapshot/x grants
+expect 0 "a repository to find" -- "$BIN" init -q store/site/web01
+expect 0 "a snapshot in it" -- "$BIN" capture -q -r tree --os=linux -o store/site/web01
+expect 0 "and another" -- "$BIN" capture -q -r tree --os=linux -o store/site/web01
+expect 0 "a second, empty" -- "$BIN" init -q store/db02
+# A copy where a ZFS snapshot keeps it, and a symlink to one: neither listed.
+expect 0 "one under .zfs" -- "$BIN" init -q store/.zfs/snapshot/x/old
+ln -s "$WORK/store/site/web01" store/alias
+printf 'repository = %s/store/site/web01\noperations = append\n' "$WORK" > grants/web01.conf
+printf 'repository = /nowhere\n' > grants/other.conf
+expect 0 "repos" -- "$BIN" repos --grants grants store
+contains "$OUT" "store/site/web01" "names a repository a level down"
+contains "$OUT" "store/db02" "and one at the top"
+contains "$OUT" "restate-proxy clients: web01" "and the client whose grant is for it"
+lacks "$OUT" ".zfs" "and not one under .zfs"
+lacks "$OUT" "alias" "nor through a symlink"
+expect 0 "repos --json" -- "$BIN" repos --json --grants grants store
+contains "$OUT" '"snapshots": 2' "counts the snapshots"
+contains "$OUT" '"grants": ["web01"]' "names the grant"
+contains "$OUT" '"protected": false' "says it is not protected"
+contains "$OUT" '"leftovers": []' "and lists no removal cut off"
+WEB_ID="$(sed -n 's/^id //p' store/site/web01/restate-repository)"
+DB_ID="$(sed -n 's/^id //p' store/db02/restate-repository)"
+check "the identity is the marker's" test -n "$WEB_ID"
+contains "$OUT" "\"id\": \"$WEB_ID\"" "and repos says it"
+expect 2 "repos on a symlink" -- "$BIN" repos store/alias
+expect 2 "repos of a file" -- "$BIN" repos grants/web01.conf
+expect 2 "--grants that is not there" -- "$BIN" repos --grants nowhere store
+
+expect 2 "destroy without --confirm" -- "$BIN" destroy store/site/web01
+contains "$ERR" "nothing was removed" "says nothing was removed"
+expect 2 "destroy with the wrong identity" -- "$BIN" destroy store/site/web01 --confirm "$DB_ID"
+check "and it is there still" test -f store/site/web01/restate-repository
+expect 2 "destroy through a symlink" -- "$BIN" destroy store/alias --confirm "$WEB_ID"
+check "and nothing went" test -f store/site/web01/restate-repository
+expect 0 "destroy --dry-run --json" -- \
+  "$BIN" destroy --dry-run --json store/site/web01 --confirm "$WEB_ID"
+contains "$OUT" '"snapshots": 2' "says what would go"
+contains "$OUT" '"dry_run": true' "as a dry run"
+check "and removes nothing" test -f store/site/web01/restate-repository
+if command -v flock > /dev/null 2>&1; then
+  # Let go by itself: its sleep holds the lock, not flock, so no kill.
+  flock -x store/site/web01/lock sleep 2 &
+  holder=$!
+  sleep 1
+  expect 5 "destroy while something holds the lock" -- \
+    "$BIN" destroy store/site/web01 --confirm "$WEB_ID"
+  wait "$holder" 2> /dev/null
+fi
+# One snapshot as protect leaves it where there are no flags: read-only.
+SNAP="$(ls store/site/web01/snapshots | head -1)"
+chmod 0550 "store/site/web01/snapshots/$SNAP"
+expect 0 "repos sees it" -- "$BIN" repos --json store
+contains "$OUT" '"protected_snapshots": 1' "and counts the protected snapshot"
+expect 2 "destroy refuses a protected repository" -- \
+  "$BIN" destroy store/site/web01 --confirm "$WEB_ID"
+contains "$ERR" "--even-protected" "and says how to"
+expect 0 "destroy --even-protected" -- \
+  "$BIN" destroy --json --even-protected store/site/web01 --confirm "$WEB_ID"
+contains "$OUT" '"removed": true' "says it removed it"
+contains "$OUT" '"snapshots": 2' "and how many snapshots"
+check "and it is gone" test ! -e store/site/web01
+check "with nothing left beside it" test -z "$(ls -A store/site)"
+check "and the symlink to it dangles, followed by nothing" test -L store/alias
+# A removal cut off part way: its marker gone, under its hidden name.
+mv store/db02 "store/.restate-destroying-$DB_ID"
+rm "store/.restate-destroying-$DB_ID/restate-repository"
+expect 0 "repos lists what is left" -- "$BIN" repos --json store
+contains "$OUT" "\"id\": \"$DB_ID\"" "by its identity"
+contains "$OUT" '"repositories": []' "and as no repository"
+expect 2 "finishing it wants the identity" -- \
+  "$BIN" destroy "store/.restate-destroying-$DB_ID" --confirm "$WEB_ID"
+expect 0 "destroy finishes it" -- \
+  "$BIN" destroy --json "store/.restate-destroying-$DB_ID" --confirm "$DB_ID"
+contains "$OUT" '"resumed": true' "and says it resumed"
+check "and it is gone" test ! -e "store/.restate-destroying-$DB_ID"
+expect 0 "repos of an empty root" -- "$BIN" repos store
+contains "$OUT" "no repository under store" "says there are none"
+rm -rf store grants
 
 # A repository on this filesystem, read back bit for bit, and every name in it
 # one any filesystem keeps (tests/cli/share.sh; CI runs it on exFAT, FAT and

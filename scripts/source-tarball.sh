@@ -37,6 +37,6 @@ mkdir "$WORK/restate-$VERSION"
     --exclude=./debian/restate --exclude=./debian/restate-proxy --exclude=./debian/.debhelper \
     --exclude=./debian/changelog \
     --exclude='*.o' --exclude='*.gcno' --exclude='*.gcda' --exclude='*.deb' --exclude='*.rpm' \
-    --exclude='*.apk' --exclude='restate-test.*' --exclude='restate-cli.*' . ) |
+    --exclude='*.apk' --exclude='*.pkg.tar.zst' --exclude='restate-test.*' --exclude='restate-cli.*' . ) |
   ( cd "$WORK/restate-$VERSION" && tar -xf - )
 ( cd "$WORK" && tar -cf - "restate-$VERSION" ) | gzip -9n > "$OUT"

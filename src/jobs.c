@@ -1276,7 +1276,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->nincludes || o->tmpdir || o->one_fs || o->no_hash || o->group ||
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
-                o->signing || o->drop_signatures;
+                o->signing || o->drop_signatures || o->confirm || o->even_protected ||
+                o->grants;
 
     return !said;
 }

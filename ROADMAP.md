@@ -416,6 +416,27 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    read, in its one session -- 40 snapshots through the proxy took 3 min 10 s
    and 81 sessions, now 8 s and one -- and a snapshot whose signatures could
    not be read says so (`signature_error`, exit 2), never that it is unsigned.
+8. **5.6: listing and retiring repositories on the storage host** (built,
+   at SysManage's request, for decommissioning a machine).
+   - `restate repos DIR` lists the repositories under a directory:
+     - for each, its identity, encryption, snapshot count, oldest and newest
+       snapshot, exact size, whether `protect` guards it, the hosts its
+       snapshots' summaries name, and the restate-proxy clients whose grant
+       is for it (`--grants DIR`, default `/etc/restate/proxy.d`);
+     - it reads no pack, takes no lock, follows no symlink, and enters no
+       hidden directory;
+     - `--json` gives the same; it exits 3 if some directory could not be
+       read.
+   - `restate destroy REPO --confirm ID` removes one repository whole:
+     - only under the lock a prune takes (exit 5 while anything holds it);
+     - a repository `protect` guards only with `--even-protected`;
+     - it renames the repository to `.restate-destroying-ID` first, then
+       removes the marker, then the rest, so a removal cut off part way is
+       listed by `repos` and finished by running `destroy` again;
+     - `--dry-run` says what would go; `--json` gives the counts.
+   - Neither command works through restate-proxy, which lets no client
+     remove anything.
+   - `features` says `repos` and `destroy`.
 
 ## Done — 0.1
 
@@ -1000,13 +1021,25 @@ aarch64 natively and on the others under QEMU:
       NetBSD on each release, built in that release's VM with its own package
       tool from the release's tarball, installed, checked and removed there
       first; `make bsd-pkg` by hand
-- [x] RPMs for Fedora, RHEL 9 and 10 and their rebuilds, and openSUSE: one
+- [x] RPMs for Fedora, RHEL 8, 9 and 10 and their rebuilds, and openSUSE: one
       spec, built for each release and architecture in a bare container,
       installed and removed in a fresh one, and attached to the release;
       Fedora COPR and the openSUSE Build Service build it for every release
       they have; `make rpm` by hand
 - [x] Alpine packages for every supported release, built with abuild,
       installed and removed there first; `make apk` by hand
+- [x] Amazon Linux 2023 from the EL 9 RPM, installed, used and removed there
+      by each release, x86_64 and aarch64, after `dnf swap gnupg2-minimal
+      gnupg2-full` (its minimal GnuPG has no gpgv)
+- [x] A weekly check that restate is built for every supported release of
+      each system and for none past its end of life: build-targets.json
+      against endoflife.date, the workflows, COPR, the PPA and OBS
+      (scripts/os-freshness.py, .github/workflows/os-freshness.yml), as
+      SysManage checks its own
+- [x] Arch Linux packages, restate and restate-proxy, x86_64, built with
+      makepkg on Arch, installed and removed there first, and attached to the
+      release; `make arch-pkg` by hand. Not in the AUR yet: that needs an AUR
+      account and its SSH key as a repository secret
 - [x] A Homebrew formula in the `bceverly/homebrew-tap` tap -- discontinued
       after 3.5.0.3 (2026-11-30): Homebrew's files are its user's, and
       restate runs as root. In its place, an unsigned macOS installer

@@ -269,6 +269,17 @@ test-cli: build ## Run the end-to-end tests against the built binaries
 	@tests/cli/hooks.sh
 	@$(if $(PROXY_OK),$(MAKE) --no-print-directory proxy && tests/cli/proxy.sh ./$(BIN_DIR)/$(PROXY),$(PROXY_MISSING))
 
+# Whether restate is built for every operating system release it should be
+# and none past its end of life (build-targets.json, scripts/os-freshness.py,
+# .github/workflows/os-freshness.yml): the check, live, and its own tests.
+.PHONY: os-freshness
+os-freshness: ## Check build-targets.json against endoflife.date, the workflows, COPR, Launchpad and OBS
+	@python3 scripts/os-freshness.py
+
+.PHONY: test-freshness
+test-freshness: ## Run the OS freshness check's offline tests
+	@tests/freshness/run.sh
+
 # The repository on other storage: a share, a USB disk, anything mounted.
 .PHONY: test-share
 test-share: build ## Use a repository on SHARE=DIR (exFAT, SMB, NFS...) and read it back bit for bit
@@ -510,9 +521,10 @@ $(WINDOWS_DIR)/unittests.exe: $(WINDOWS_DEPS) $(TEST_SRC) $(wildcard tests/*.h) 
 	  $(filter-out src/main.c,$(SRC)) $(WINDOWS_SRC) $(TEST_SRC) $(WINDOWS_LIBS)
 	@printf '  \033[92m✓\033[0m %s\n' "$@"
 
-# An RPM for the Fedora, EL or openSUSE this runs on, and an Alpine package
-# for the Alpine release it runs on, each from a tarball of this tree
-# (scripts/build-rpm.sh, scripts/build-apk.sh), into dist/.
+# An RPM for the Fedora, EL or openSUSE this runs on, an Alpine package for
+# the Alpine release it runs on, and Arch Linux's packages, each from a
+# tarball of this tree (scripts/build-rpm.sh, scripts/build-apk.sh,
+# scripts/build-arch.sh), into dist/.
 .PHONY: rpm
 rpm: ## Build this distribution's RPM into dist/ (Fedora, RHEL and its rebuilds, openSUSE)
 	@scripts/build-rpm.sh
@@ -520,6 +532,10 @@ rpm: ## Build this distribution's RPM into dist/ (Fedora, RHEL and its rebuilds,
 .PHONY: apk
 apk: ## Build this Alpine release's package into dist/ (as root, in a throwaway container)
 	@scripts/build-apk.sh
+
+.PHONY: arch-pkg
+arch-pkg: ## Build Arch Linux's packages into dist/ (as root, in a throwaway container)
+	@scripts/build-arch.sh
 
 .PHONY: deb-clean
 deb-clean: ## Remove what the package builds left behind

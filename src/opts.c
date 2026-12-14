@@ -663,6 +663,15 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
         case OPT_DROP_SIGNATURES:
             o->drop_signatures = true;
             break;
+        case OPT_CONFIRM:
+            o->confirm = optarg;
+            break;
+        case OPT_EVEN_PROTECTED:
+            o->even_protected = true;
+            break;
+        case OPT_GRANTS:
+            o->grants = optarg;
+            break;
         case OPT_TMPDIR:
             if (optarg[0] != '/')
             {

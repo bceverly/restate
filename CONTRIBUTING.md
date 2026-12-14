@@ -86,9 +86,9 @@ installs them first whenever they differ.
   (llvm-mingw, `scripts/llvm-mingw.sh`), and passes `tests\cli\windows.ps1`
   and the unit tests CI runs there; CI does both on x64 and Arm64 Windows.
 - A change to the packaging builds and installs where it is built for: the
-  RPM, Alpine, BSD and macOS packages are built and installed by the
-  release workflow, and `make rpm`, `make apk`, `make bsd-pkg` and
-  `make macos-pkg` build them by hand.
+  RPM, Alpine, Arch, BSD and macOS packages are built and installed by the
+  release workflow, and `make rpm`, `make apk`, `make arch-pkg`,
+  `make bsd-pkg` and `make macos-pkg` build them by hand.
 
 ## House style
 

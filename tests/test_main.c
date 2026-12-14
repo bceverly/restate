@@ -433,6 +433,7 @@ int main(int argc, char **argv)
     RUN(pkgdb);
     RUN(xattr);
     RUN(fsflags);
+    RUN(repos);
     RUN(chflags);
     RUN(acl);
     RUN(fda);

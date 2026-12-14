@@ -788,6 +788,13 @@ size_t rs_repo_chunk_cut_keyed(const unsigned char key[32], const unsigned char 
  * not one this restate reads. */
 bool rs_repo_parse_marker(const char *text, int *version, bool *encrypted, bool *newer);
 
+/* A repository's identity, as its marker gives it: hex digits, and the NUL. */
+#define RS_REPO_ID_SIZE 33
+/* The same, and its identity (empty for a format 1 repository, which
+ * records none) and whether it is post-quantum besides. */
+bool rs_repo_parse_marker_id(const char *text, int *version, bool *encrypted, bool *post_quantum,
+                             char id[RS_REPO_ID_SIZE]);
+
 /* Replaces where the caches of encrypted repositories go, for the unit
  * tests' benefit; NULL restores the default. Nothing in restate calls it. */
 void rs_repo_set_cache_dir(const char *dir);
