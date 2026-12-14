@@ -69,6 +69,17 @@ if [ "$DEPS" = yes ]; then
     pm dnf install -y -q rpm-build 'dnf-command(builddep)'
   else
     pm zypper --non-interactive -q install -y rpm-build
+    # A Tumbleweed image can be built from a newer snapshot than its mirror
+    # serves yet: rpm 4.20.1-12.2 in the image, rpm-build 4.20.1-12.1 from
+    # the repository, and rpmbuild then dies parsing any spec at all ("PANIC:
+    # unprotected error in call to Lua API"). rpm is brought to rpm-build's
+    # version, older or not, so the two are one build again.
+    rpm_v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' rpm)"
+    build_v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' rpm-build)"
+    if [ "$rpm_v" != "$build_v" ]; then
+      info "rpm $rpm_v is brought to rpm-build's $build_v"
+      pm zypper --non-interactive -q install -y --oldpackage "rpm-$build_v"
+    fi
   fi
 fi
 command -v rpmbuild > /dev/null 2>&1 || die "rpmbuild is not installed (dnf install rpm-build, zypper install rpm-build)"
@@ -93,8 +104,11 @@ if [ "$DEPS" = yes ]; then
   if command -v dnf > /dev/null 2>&1; then
     pm dnf builddep -y -q "$TOP/SPECS/restate.spec"
   else
-    # shellcheck disable=SC2046
-    pm zypper --non-interactive -q install -y $(rpmspec -q --buildrequires "$TOP/SPECS/restate.spec")
+    needs="$(rpmspec -q --buildrequires "$TOP/SPECS/restate.spec")" \
+      || die "rpmspec could not read the spec's BuildRequires"
+    [ -n "$needs" ] || die "rpmspec found no BuildRequires in the spec"
+    # shellcheck disable=SC2086
+    pm zypper --non-interactive -q install -y $needs
   fi
 fi
 if [ "$MODE" = source ]; then
