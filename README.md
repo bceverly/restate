@@ -2839,7 +2839,7 @@ On Fedora, RHEL 8, 9 and 10 and their rebuilds (AlmaLinux, Rocky), from
 [COPR](https://copr.fedorainfracloud.org/coprs/bceverly/restate/), which
 builds each release for every Fedora and EPEL release and architecture it
 has; on openSUSE Tumbleweed, Leap and SLE, from the
-[openSUSE Build Service](https://software.opensuse.org/download/package?package=restate&project=home%3Abceverly):
+[openSUSE Build Service](https://software.opensuse.org/download/package?package=restate&project=home%3Abryaneverly):
 
 ```bash
 sudo dnf copr enable bceverly/restate && sudo dnf install restate   # Fedora, EL

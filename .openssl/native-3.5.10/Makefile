@@ -33,780 +33,783 @@ FIPSMODULENAME=
 PROGRAMS=
 SCRIPTS=util/shlib_wrap.sh util/wrap.pl
 
-DEPS=providers/implementations/keymgmt/libdefault-lib-ml_dsa_kmgmt.d \
-     crypto/asn1/libcrypto-lib-t_bitst.d \
-     crypto/objects/libcrypto-lib-obj_dat.d \
-     ssl/record/methods/libssl-lib-dtls_meth.d \
-     providers/implementations/kdfs/libdefault-lib-pkcs12kdf.d \
-     providers/implementations/encode_decode/libdefault-lib-ml_kem_codecs.d \
-     crypto/bio/libcrypto-lib-bf_nbio.d crypto/evp/libcrypto-lib-e_rc2.d \
-     crypto/dh/libcrypto-lib-dh_check.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_poly1305_hw.d \
-     crypto/cmp/libcrypto-lib-cmp_util.d crypto/cms/libcrypto-lib-cms_dd.d \
-     crypto/aes/libcrypto-lib-aes_ofb.d crypto/rsa/libcrypto-lib-rsa_ameth.d \
-     crypto/pkcs7/libcrypto-lib-bio_pk7.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv_hw.d \
-     crypto/encode_decode/libcrypto-lib-encoder_pkey.d \
-     crypto/evp/libcrypto-lib-legacy_md5_sha1.d \
-     crypto/asn1/libcrypto-lib-a_int.d crypto/bf/libcrypto-lib-bf_ecb.d \
-     crypto/x509/libcrypto-lib-x509_req.d crypto/evp/libcrypto-lib-evp_lib.d \
-     crypto/crmf/libcrypto-lib-crmf_lib.d crypto/libcrypto-lib-o_init.d \
-     crypto/cast/libcrypto-lib-c_skey.d crypto/cms/libcrypto-lib-cms_lib.d \
-     providers/common/der/libcommon-lib-der_slh_dsa_gen.d \
-     crypto/modes/libcrypto-lib-cts128.d crypto/x509/libcrypto-lib-v3_int.d \
-     crypto/bn/libcrypto-lib-bn_exp.d crypto/asn1/libcrypto-lib-p5_pbe.d \
-     crypto/ct/libcrypto-lib-ct_vfy.d crypto/ec/libcrypto-lib-ec_asn1.d \
-     crypto/libcrypto-lib-cryptlib.d crypto/rsa/libcrypto-lib-rsa_backend.d \
-     crypto/modes/libcrypto-lib-ctr128.d \
-     crypto/ec/curve448/arch_64/libcrypto-lib-f_impl64.d \
-     crypto/bn/libcrypto-lib-bn_kron.d \
-     crypto/ec/curve448/libcrypto-lib-scalar.d \
-     crypto/encode_decode/libcrypto-lib-decoder_err.d \
-     crypto/pkcs12/libcrypto-lib-p12_p8e.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_spki2typespki.d \
-     providers/implementations/macs/libdefault-lib-cmac_prov.d \
-     providers/implementations/kdfs/libdefault-lib-argon2.d \
-     crypto/bn/libcrypto-lib-bn_recp.d crypto/ec/libcrypto-lib-ec_curve.d \
-     ssl/libssl-lib-tls13_enc.d crypto/whrlpool/libcrypto-lib-wp_dgst.d \
-     crypto/rsa/libcrypto-lib-rsa_err.d crypto/dh/libcrypto-lib-dh_rfc5114.d \
-     crypto/x509/libcrypto-lib-v3_rolespec.d \
-     crypto/kdf/libcrypto-lib-kdf_err.d crypto/evp/libcrypto-lib-c_alld.d \
-     crypto/x509/libcrypto-lib-v3_conf.d crypto/x509/libcrypto-lib-v3_genn.d \
-     crypto/encode_decode/libcrypto-lib-encoder_lib.d \
-     crypto/dso/libcrypto-lib-dso_openssl.d \
-     crypto/slh_dsa/libcrypto-lib-slh_dsa.d \
-     providers/implementations/encode_decode/libdefault-lib-endecoder_common.d \
-     crypto/evp/libcrypto-lib-evp_cnf.d ssl/statem/libssl-lib-statem_dtls.d \
-     crypto/evp/libcrypto-lib-ec_ctrl.d \
-     crypto/store/libcrypto-lib-store_strings.d \
-     crypto/rsa/libcrypto-lib-rsa_gen.d \
-     ssl/record/methods/libssl-lib-tls_multib.d \
-     crypto/camellia/libcrypto-lib-cmll_ofb.d \
-     crypto/asn1/libcrypto-lib-tasn_new.d \
-     crypto/asn1/libcrypto-lib-bio_ndef.d \
-     crypto/property/libcrypto-lib-property.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_msblob2key.d \
-     providers/implementations/exchange/libdefault-lib-dh_exch.d \
-     providers/common/der/libdefault-lib-der_sm2_gen.d \
-     crypto/x509/libcrypto-lib-x509name.d \
-     providers/implementations/digests/libdefault-lib-digestcommon.d \
-     crypto/des/libcrypto-lib-rand_key.d crypto/bn/libcrypto-lib-rsaz_exp.d \
-     providers/implementations/rands/seeding/libdefault-lib-rand_tsc.d \
-     crypto/x509/libcrypto-lib-x509_cmp.d \
-     crypto/asn1/libcrypto-lib-a_utctm.d \
-     providers/implementations/keymgmt/libdefault-lib-rsa_kmgmt.d \
-     providers/implementations/macs/libdefault-lib-blake2b_mac.d \
-     crypto/conf/libcrypto-lib-conf_mall.d crypto/sm4/libcrypto-lib-sm4.d \
-     crypto/libcrypto-lib-params_idx.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_common.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_pem2der.d \
-     crypto/libcrypto-lib-defaults.d crypto/x509/libcrypto-lib-v3err.d \
-     crypto/rand/libcrypto-lib-rand_meth.d \
-     crypto/x509/libcrypto-lib-v3_attrdesc.d \
-     crypto/ffc/libcrypto-lib-ffc_backend.d crypto/libcrypto-lib-getenv.d \
-     crypto/bio/libcrypto-lib-bio_sock.d crypto/des/libcrypto-lib-xcbc_enc.d \
-     crypto/md4/libcrypto-lib-md4_dgst.d \
-     crypto/conf/libcrypto-lib-conf_err.d \
-     crypto/async/libcrypto-lib-async_err.d \
-     ssl/statem/libssl-lib-extensions_cust.d \
-     crypto/txt_db/libcrypto-lib-txt_db.d \
-     crypto/libcrypto-lib-threads_pthread.d \
-     providers/implementations/kdfs/libdefault-lib-x942kdf.d \
-     providers/implementations/kdfs/libdefault-lib-sskdf.d \
-     crypto/pem/libcrypto-lib-pem_x509.d crypto/evp/libcrypto-lib-s_lib.d \
-     crypto/x509/libcrypto-lib-v3_timespec.d \
-     crypto/bio/libcrypto-lib-bf_null.d \
-     crypto/evp/libcrypto-lib-e_rc4_hmac_md5.d \
-     crypto/ec/libcrypto-lib-ec2_oct.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_matrix.d ssl/libssl-lib-pqueue.d \
-     crypto/asn1/libcrypto-lib-tasn_prn.d \
-     crypto/x509/libcrypto-lib-v3_sxnet.d crypto/libcrypto-lib-initthread.d \
-     crypto/hashtable/libcrypto-lib-hashfunc.d \
-     crypto/asn1/libcrypto-lib-nsseq.d crypto/ec/libcrypto-lib-ec_mult.d \
-     crypto/ui/libcrypto-lib-ui_openssl.d \
-     crypto/ec/curve448/libcrypto-lib-eddsa.d ssl/libssl-lib-ssl_txt.d \
-     crypto/bio/libcrypto-lib-bss_dgram_pair.d \
-     crypto/dsa/libcrypto-lib-dsa_vrf.d crypto/des/libcrypto-lib-set_key.d \
-     crypto/evp/libcrypto-lib-m_null.d crypto/asn1/libcrypto-lib-asn1_err.d \
-     crypto/dsa/libcrypto-lib-dsa_ameth.d crypto/sm2/libcrypto-lib-sm2_key.d \
-     crypto/evp/libcrypto-lib-e_cast.d \
-     crypto/rsa/libcrypto-lib-rsa_mp_names.d \
-     crypto/rc2/libcrypto-lib-rc2_ecb.d \
-     providers/implementations/ciphers/libdefault-lib-ciphercommon_ccm.d \
-     crypto/idea/libcrypto-lib-i_cfb64.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_null.d \
-     crypto/x509/libcrypto-lib-v3_enum.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_hw.d \
-     crypto/dso/libcrypto-lib-dso_err.d \
-     crypto/pkcs12/libcrypto-lib-p12_key.d \
-     crypto/bio/libcrypto-lib-bss_log.d crypto/x509/libcrypto-lib-v3_akid.d \
-     providers/implementations/kdfs/libdefault-lib-scrypt.d \
-     crypto/libcrypto-lib-packet.d crypto/pkcs12/libcrypto-lib-p12_utl.d \
-     crypto/des/libcrypto-lib-ofb64ede.d \
-     crypto/x509/libcrypto-lib-x509_obj.d \
-     crypto/x509/libcrypto-lib-x509type.d crypto/aes/libcrypto-lib-aes_ige.d \
-     ssl/libssl-lib-t1_trce.d crypto/evp/libcrypto-lib-m_sigver.d \
-     crypto/des/libcrypto-lib-cfb64enc.d \
-     crypto/cms/libcrypto-lib-cms_smime.d \
-     crypto/ffc/libcrypto-lib-ffc_params.d ssl/libssl-lib-ssl_cert.d \
-     crypto/ec/libcrypto-lib-ecp_mont.d crypto/bn/libcrypto-lib-bn_srp.d \
-     crypto/ffc/libcrypto-lib-ffc_key_generate.d \
-     crypto/bn/asm/libcrypto-lib-x86_64-gcc.d \
-     crypto/libcrypto-lib-cversion.d crypto/x509/libcrypto-lib-by_store.d \
-     ssl/libssl-lib-methods.d crypto/x509/libcrypto-lib-t_acert.d \
-     crypto/x509/libcrypto-lib-x_exten.d \
-     providers/implementations/rands/libdefault-lib-seed_src_jitter.d \
-     crypto/mdc2/libcrypto-lib-mdc2_one.d crypto/bn/libcrypto-lib-bn_const.d \
-     crypto/evp/libcrypto-lib-p_lib.d crypto/pem/libcrypto-lib-pem_sign.d \
-     crypto/evp/libcrypto-lib-bio_ok.d crypto/asn1/libcrypto-lib-bio_asn1.d \
-     crypto/thread/arch/libcrypto-lib-thread_posix.d \
-     providers/implementations/skeymgmt/libdefault-lib-generic.d \
-     crypto/evp/libcrypto-lib-asymcipher.d crypto/asn1/libcrypto-lib-f_int.d \
-     crypto/rsa/libcrypto-lib-rsa_none.d crypto/ts/libcrypto-lib-ts_conf.d \
-     ssl/libssl-lib-ssl_err_legacy.d crypto/libcrypto-lib-params_dup.d \
-     providers/common/der/libcommon-lib-der_ec_sig.d \
-     crypto/hpke/libcrypto-lib-hpke_util.d \
-     ssl/record/methods/libssl-lib-ssl3_meth.d \
-     providers/implementations/kdfs/libdefault-lib-pbkdf2_fips.d \
-     crypto/bio/libcrypto-lib-bio_lib.d crypto/dsa/libcrypto-lib-dsa_check.d \
-     crypto/err/libcrypto-lib-err_all.d crypto/asn1/libcrypto-lib-a_dup.d \
-     crypto/evp/libcrypto-lib-encode.d crypto/asn1/libcrypto-lib-tasn_fre.d \
-     crypto/x509/libcrypto-lib-by_file.d crypto/x509/libcrypto-lib-v3_prn.d \
-     crypto/evp/libcrypto-lib-skeymgmt_meth.d \
-     crypto/asn1/libcrypto-lib-a_type.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha1_hw.d \
-     crypto/pem/libcrypto-lib-pvkfmt.d crypto/x509/libcrypto-lib-v3_sda.d \
-     crypto/asn1/libcrypto-lib-asn1_item_list.d \
-     providers/libcrypto-lib-baseprov.d \
-     providers/implementations/keymgmt/libdefault-lib-ecx_kmgmt.d \
-     crypto/bio/libcrypto-lib-bss_core.d \
-     providers/implementations/signature/libdefault-lib-ml_dsa_sig.d \
-     crypto/x509/libcrypto-lib-t_x509.d crypto/x509/libcrypto-lib-pcy_tree.d \
-     crypto/x509/libcrypto-lib-x509_err.d \
-     crypto/x509/libcrypto-lib-pcy_data.d \
-     crypto/ocsp/libcrypto-lib-ocsp_prn.d crypto/evp/libcrypto-lib-evp_pbe.d \
-     crypto/rand/libcrypto-lib-randfile.d \
-     ssl/statem/libssl-lib-extensions_srvr.d \
-     crypto/x509/libcrypto-lib-v3_skid.d \
-     crypto/x509/libcrypto-lib-v3_group_ac.d \
-     crypto/dh/libcrypto-lib-dh_gen.d crypto/pkcs12/libcrypto-lib-p12_sbag.d \
-     crypto/conf/libcrypto-lib-conf_mod.d crypto/evp/libcrypto-lib-bio_md.d \
-     crypto/evp/libcrypto-lib-digest.d crypto/ess/libcrypto-lib-ess_lib.d \
-     providers/common/der/libdefault-lib-der_sm2_key.d \
-     crypto/modes/libcrypto-lib-cfb128.d crypto/ec/libcrypto-lib-ec_ameth.d \
-     crypto/libcrypto-lib-core_algorithm.d \
-     crypto/encode_decode/libcrypto-lib-decoder_lib.d \
-     crypto/mdc2/libcrypto-lib-mdc2dgst.d \
-     crypto/md5/libcrypto-lib-md5_sha1.d crypto/libcrypto-lib-context.d \
-     crypto/x509/libcrypto-lib-x509_def.d \
-     crypto/asn1/libcrypto-lib-a_bitstr.d \
-     crypto/ml_kem/libcrypto-lib-ml_kem.d \
-     crypto/libcrypto-lib-sparse_array.d crypto/evp/libcrypto-lib-e_aes.d \
-     ssl/libssl-lib-ssl_mcnf.d crypto/crmf/libcrypto-lib-crmf_err.d \
-     crypto/store/libcrypto-lib-store_init.d \
-     crypto/dh/libcrypto-lib-dh_group_params.d \
-     providers/implementations/digests/libdefault-lib-blake2s_prov.d \
-     crypto/bn/libcrypto-lib-bn_print.d crypto/ec/libcrypto-lib-ecx_key.d \
-     crypto/evp/libcrypto-lib-pmeth_gn.d \
-     crypto/property/libcrypto-lib-defn_cache.d \
-     crypto/dh/libcrypto-lib-dh_kdf.d crypto/asn1/libcrypto-lib-tasn_enc.d \
-     ssl/statem/libssl-lib-statem_lib.d crypto/cast/libcrypto-lib-c_ecb.d \
-     ssl/libssl-lib-tls_depr.d crypto/bf/libcrypto-lib-bf_enc.d \
-     crypto/bio/libcrypto-lib-bio_sock2.d crypto/bn/libcrypto-lib-bn_depr.d \
-     crypto/cms/libcrypto-lib-cms_cd.d crypto/bn/libcrypto-lib-bn_shift.d \
-     ssl/libssl-lib-ssl_lib.d crypto/bio/libcrypto-lib-bss_file.d \
-     crypto/rsa/libcrypto-lib-rsa_ossl.d crypto/x509/libcrypto-lib-x_name.d \
-     crypto/libcrypto-lib-o_time.d \
-     providers/implementations/rands/seeding/libdefault-lib-rand_cpu_x86.d \
-     crypto/ec/libcrypto-lib-ecdsa_vrf.d \
-     crypto/ripemd/libcrypto-lib-rmd_dgst.d \
-     crypto/ocsp/libcrypto-lib-ocsp_cl.d crypto/libcrypto-lib-core_namemap.d \
-     crypto/cast/libcrypto-lib-c_enc.d crypto/x509/libcrypto-lib-x_crl.d \
-     crypto/x509/libcrypto-lib-x_x509a.d \
-     providers/common/libdefault-lib-digest_to_nid.d \
-     ssl/libssl-lib-tls_srp.d crypto/bio/libcrypto-lib-bss_null.d \
-     ssl/statem/libssl-lib-statem_srvr.d crypto/evp/libcrypto-lib-kdf_meth.d \
-     crypto/x509/libcrypto-lib-x509_meth.d \
-     crypto/modes/libcrypto-lib-siv128.d \
-     crypto/ec/curve448/arch_32/libcrypto-lib-f_impl32.d \
-     crypto/des/libcrypto-lib-fcrypt.d crypto/rc2/libcrypto-lib-rc2ofb64.d \
-     providers/implementations/signature/libdefault-lib-sm2_sig.d \
-     crypto/asn1/libcrypto-lib-a_digest.d \
-     crypto/evp/libcrypto-lib-e_xcbc_d.d \
-     crypto/siphash/libcrypto-lib-siphash.d \
-     providers/common/libdefault-lib-bio_prov.d \
-     crypto/x509/libcrypto-lib-v3_crld.d \
-     crypto/rsa/libcrypto-lib-rsa_sp800_56b_check.d \
-     crypto/http/libcrypto-lib-http_client.d \
-     crypto/asn1/libcrypto-lib-x_algor.d \
-     crypto/ec/libcrypto-lib-ec_backend.d crypto/asn1/libcrypto-lib-x_info.d \
-     crypto/dsa/libcrypto-lib-dsa_lib.d crypto/pem/libcrypto-lib-pem_pkey.d \
-     providers/implementations/digests/libdefault-lib-null_prov.d \
-     crypto/cmp/libcrypto-lib-cmp_server.d \
-     providers/implementations/asymciphers/libdefault-lib-rsa_enc.d \
-     crypto/bf/libcrypto-lib-bf_skey.d crypto/bio/libcrypto-lib-bss_dgram.d \
-     crypto/bn/libcrypto-lib-bn_conv.d crypto/libcrypto-lib-params.d \
-     crypto/ec/libcrypto-lib-eck_prn.d crypto/x509/libcrypto-lib-v3_aaa.d \
-     crypto/evp/libcrypto-lib-p_legacy.d crypto/ec/libcrypto-lib-ecdh_kdf.d \
-     crypto/evp/libcrypto-lib-e_idea.d crypto/bn/libcrypto-lib-bn_mod.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_params.d \
-     providers/implementations/keymgmt/libdefault-lib-slh_dsa_kmgmt.d \
-     crypto/evp/libcrypto-lib-p_seal.d crypto/evp/libcrypto-lib-e_sm4.d \
-     crypto/camellia/libcrypto-lib-cmll_ecb.d \
-     crypto/bio/libcrypto-lib-bf_buff.d crypto/evp/libcrypto-lib-cmeth_lib.d \
-     crypto/libcrypto-lib-param_build_set.d \
-     crypto/pkcs12/libcrypto-lib-pk12err.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_cts.d \
-     ssl/quic/libssl-lib-quic_tls_api.d crypto/rsa/libcrypto-lib-rsa_x931.d \
-     crypto/rand/libcrypto-lib-rand_uniform.d \
-     crypto/x509/libcrypto-lib-x_x509.d \
-     providers/implementations/keymgmt/libtemplate-lib-template_kmgmt.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha256_hw.d \
-     crypto/ec/libcrypto-lib-ec_deprecated.d \
-     crypto/property/libcrypto-lib-property_err.d \
-     providers/implementations/kem/libdefault-lib-kem_util.d \
-     crypto/asn1/libcrypto-lib-asn1_parse.d \
-     crypto/ripemd/libcrypto-lib-rmd_one.d ssl/libssl-lib-t1_lib.d \
-     crypto/aes/libcrypto-lib-aes_wrap.d crypto/libcrypto-lib-init.d \
-     ssl/statem/libssl-lib-statem.d \
-     providers/implementations/storemgmt/libdefault-lib-file_store.d \
-     crypto/dh/libcrypto-lib-dh_asn1.d \
-     crypto/evp/libcrypto-lib-pmeth_check.d \
-     crypto/libcrypto-lib-provider_predefined.d \
-     crypto/ec/libcrypto-lib-ec_pmeth.d crypto/asn1/libcrypto-lib-a_strex.d \
-     crypto/evp/libcrypto-lib-e_des3.d \
-     providers/implementations/encode_decode/libdefault-lib-encode_key2text.d \
-     crypto/evp/libcrypto-lib-p_verify.d \
-     crypto/conf/libcrypto-lib-conf_api.d \
-     crypto/des/libcrypto-lib-qud_cksm.d \
-     providers/libcrypto-lib-prov_running.d \
-     crypto/x509/libcrypto-lib-v3_single_use.d \
-     crypto/rsa/libcrypto-lib-rsa_asn1.d \
-     crypto/ec/libcrypto-lib-ecx_backend.d \
-     crypto/ess/libcrypto-lib-ess_asn1.d \
-     providers/implementations/asymciphers/libdefault-lib-sm2_enc.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_wrap.d \
-     crypto/ess/libcrypto-lib-ess_err.d \
-     providers/common/der/libcommon-lib-der_digests_gen.d \
-     crypto/objects/libcrypto-lib-obj_xref.d \
-     crypto/x509/libcrypto-lib-v3_battcons.d ssl/libssl-lib-s3_lib.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria_gcm.d \
-     crypto/evp/libcrypto-lib-mac_meth.d \
-     crypto/rsa/libcrypto-lib-rsa_schemes.d crypto/libcrypto-lib-bsearch.d \
-     crypto/sm2/libcrypto-lib-sm2_sign.d crypto/md4/libcrypto-lib-md4_one.d \
-     crypto/x509/libcrypto-lib-v3_pku.d \
-     crypto/pkcs12/libcrypto-lib-p12_kiss.d \
-     crypto/pkcs12/libcrypto-lib-p12_decr.d \
-     crypto/rand/libcrypto-lib-prov_seed.d \
-     crypto/ec/libcrypto-lib-ecdsa_sign.d crypto/libcrypto-lib-asn1_dsa.d \
-     crypto/libcrypto-lib-info.d crypto/objects/libcrypto-lib-o_names.d \
-     crypto/ec/libcrypto-lib-ec_check.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_ocb.d \
-     crypto/err/libcrypto-lib-err_blocks.d ssl/libssl-lib-s3_msg.d \
-     crypto/evp/libcrypto-lib-pbe_scrypt.d \
-     providers/implementations/keymgmt/libdefault-lib-kdf_legacy_kmgmt.d \
-     providers/implementations/signature/libdefault-lib-dsa_sig.d \
-     crypto/modes/libcrypto-lib-cbc128.d ssl/libssl-lib-bio_ssl.d \
-     crypto/seed/libcrypto-lib-seed.d crypto/evp/libcrypto-lib-bio_enc.d \
-     crypto/seed/libcrypto-lib-seed_ecb.d \
-     crypto/conf/libcrypto-lib-conf_def.d \
-     crypto/slh_dsa/libcrypto-lib-slh_dsa_hash_ctx.d \
-     crypto/asn1/libcrypto-lib-a_mbstr.d \
-     providers/implementations/skeymgmt/libdefault-lib-aes_skmgmt.d \
-     crypto/bn/libcrypto-lib-bn_lib.d crypto/ec/libcrypto-lib-ecp_oct.d \
-     crypto/evp/libcrypto-lib-p_enc.d crypto/err/libcrypto-lib-err_mark.d \
-     crypto/srp/libcrypto-lib-srp_vfy.d crypto/bn/libcrypto-lib-bn_mul.d \
-     crypto/pem/libcrypto-lib-pem_err.d crypto/modes/libcrypto-lib-gcm128.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria_ccm.d \
-     crypto/dso/libcrypto-lib-dso_vms.d crypto/x509/libcrypto-lib-x509_txt.d \
-     crypto/sha/libcrypto-lib-sha256.d crypto/md5/libcrypto-lib-md5_one.d \
-     crypto/slh_dsa/libcrypto-lib-slh_dsa_key.d \
-     crypto/dsa/libcrypto-lib-dsa_sign.d \
-     crypto/pkcs7/libcrypto-lib-pk7_mime.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_hw.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes.d \
-     crypto/x509/libcrypto-lib-x_attrib.d \
-     crypto/encode_decode/libcrypto-lib-encoder_err.d \
-     crypto/store/libcrypto-lib-store_result.d ssl/libssl-lib-ssl_asn1.d \
-     crypto/asn1/libcrypto-lib-tasn_typ.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_encoders.d \
-     crypto/bn/libcrypto-lib-bn_rsa_fips186_4.d \
-     crypto/libcrypto-lib-comp_methods.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts_fips.d \
-     crypto/md5/libcrypto-lib-md5_dgst.d crypto/libcrypto-lib-threads_win.d \
-     crypto/asn1/libcrypto-lib-p5_pbev2.d \
-     providers/implementations/rands/seeding/libdefault-lib-rand_unix.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv.d \
-     crypto/cms/libcrypto-lib-cms_err.d crypto/ct/libcrypto-lib-ct_prn.d \
-     providers/implementations/ciphers/libcommon-lib-ciphercommon_gcm_hw.d \
-     crypto/ct/libcrypto-lib-ct_sct.d \
-     providers/implementations/digests/libdefault-lib-ripemd_prov.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_key_compress.d \
-     crypto/cmp/libcrypto-lib-cmp_err.d \
-     providers/implementations/keymgmt/libdefault-lib-dsa_kmgmt.d \
-     crypto/x509/libcrypto-lib-x509rset.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_gcm.d \
-     crypto/x509/libcrypto-lib-x509aset.d crypto/dso/libcrypto-lib-dso_lib.d \
-     crypto/slh_dsa/libcrypto-lib-slh_hash.d \
-     crypto/evp/libcrypto-lib-dh_support.d \
-     providers/implementations/kdfs/libdefault-lib-hkdf.d \
-     crypto/asn1/libcrypto-lib-a_utf8.d \
-     providers/implementations/exchange/libdefault-lib-ecdh_exch.d \
-     crypto/x509/libcrypto-lib-v3_akeya.d \
-     crypto/pkcs7/libcrypto-lib-pk7_attr.d crypto/libcrypto-lib-quic_vlint.d \
-     crypto/bn/libcrypto-lib-bn_mont.d crypto/bio/libcrypto-lib-bio_dump.d \
-     crypto/dsa/libcrypto-lib-dsa_depr.d crypto/libcrypto-lib-ebcdic.d \
-     providers/implementations/digests/libdefault-lib-md5_prov.d \
-     crypto/modes/libcrypto-lib-wrap128.d ssl/libssl-lib-ssl_utst.d \
-     providers/implementations/signature/libdefault-lib-ecdsa_sig.d \
-     crypto/libcrypto-lib-provider_child.d \
-     crypto/rsa/libcrypto-lib-rsa_depr.d crypto/evp/libcrypto-lib-e_seed.d \
-     crypto/bn/libcrypto-lib-bn_prime.d \
-     crypto/ts/libcrypto-lib-ts_rsp_verify.d \
-     crypto/des/libcrypto-lib-ofb_enc.d crypto/pem/libcrypto-lib-pem_all.d \
-     crypto/x509/libcrypto-lib-v3_iobo.d crypto/ec/libcrypto-lib-ec_oct.d \
-     crypto/sha/libcrypto-lib-sha512.d crypto/x509/libcrypto-lib-v3_purp.d \
-     crypto/x509/libcrypto-lib-pcy_cache.d \
-     crypto/x509/libcrypto-lib-v3_pcons.d crypto/evp/libcrypto-lib-e_rc4.d \
-     ssl/libssl-lib-ssl_stat.d crypto/bf/libcrypto-lib-bf_ofb64.d \
-     ssl/libssl-lib-ssl_ciph.d crypto/ocsp/libcrypto-lib-ocsp_srv.d \
-     crypto/async/libcrypto-lib-async.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_ocb_hw.d \
-     crypto/cmp/libcrypto-lib-cmp_client.d \
-     crypto/http/libcrypto-lib-http_lib.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_epki2pki.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_default.d \
-     crypto/seed/libcrypto-lib-seed_cbc.d \
-     crypto/ec/libcrypto-lib-ecdh_ossl.d \
-     crypto/x509/libcrypto-lib-v3_extku.d crypto/cms/libcrypto-lib-cms_enc.d \
-     crypto/cms/libcrypto-lib-cms_ess.d crypto/asn1/libcrypto-lib-a_print.d \
-     crypto/cms/libcrypto-lib-cms_asn1.d \
-     crypto/slh_dsa/libcrypto-lib-slh_xmss.d \
-     providers/common/libdefault-lib-provider_util.d \
-     ssl/record/methods/libssl-lib-tls_common.d \
-     crypto/x509/libcrypto-lib-v3_attrmap.d \
-     ssl/record/methods/libssl-lib-tls1_meth.d \
-     crypto/bio/libcrypto-lib-bio_err.d crypto/dso/libcrypto-lib-dso_win32.d \
-     crypto/cast/libcrypto-lib-c_ofb64.d \
-     providers/implementations/kem/libdefault-lib-ecx_kem.d \
-     providers/implementations/exchange/libdefault-lib-kdf_exch.d \
-     crypto/evp/libcrypto-lib-legacy_mdc2.d \
-     providers/common/der/libcommon-lib-der_rsa_gen.d \
-     crypto/x509/libcrypto-lib-v3_authattid.d \
-     providers/implementations/encode_decode/libdefault-lib-encode_key2blob.d \
-     crypto/asn1/libcrypto-lib-x_sig.d crypto/rsa/libcrypto-lib-rsa_meth.d \
-     crypto/ec/libcrypto-lib-curve25519.d \
-     crypto/x509/libcrypto-lib-v3_ac_tgt.d \
-     crypto/objects/libcrypto-lib-obj_lib.d \
-     crypto/rand/libcrypto-lib-rand_err.d crypto/thread/libcrypto-lib-arch.d \
-     crypto/evp/libcrypto-lib-p_dec.d crypto/libcrypto-lib-ssl_err.d \
-     crypto/des/libcrypto-lib-ecb3_enc.d crypto/x509/libcrypto-lib-v3_addr.d \
-     crypto/evp/libcrypto-lib-legacy_blake2.d \
-     crypto/libcrypto-lib-punycode.d \
-     crypto/rsa/libcrypto-lib-rsa_sp800_56b_gen.d \
-     crypto/pkcs12/libcrypto-lib-p12_mutl.d crypto/libcrypto-lib-o_dir.d \
-     crypto/aes/libcrypto-lib-aes_misc.d crypto/bf/libcrypto-lib-bf_cfb64.d \
-     crypto/x509/libcrypto-lib-x509_lu.d crypto/ts/libcrypto-lib-ts_err.d \
-     ssl/rio/libssl-lib-poll_immediate.d crypto/evp/libcrypto-lib-dh_ctrl.d \
-     crypto/libcrypto-lib-trace.d crypto/asn1/libcrypto-lib-evp_asn1.d \
-     crypto/x509/libcrypto-lib-v3_no_rev_avail.d \
-     crypto/ec/libcrypto-lib-ecdsa_ossl.d \
-     crypto/x509/libcrypto-lib-v3_soa_id.d \
-     crypto/evp/libcrypto-lib-legacy_md5.d \
-     crypto/dsa/libcrypto-lib-dsa_err.d \
-     providers/implementations/macs/libdefault-lib-gmac_prov.d \
-     crypto/asn1/libcrypto-lib-d2i_param.d \
-     crypto/store/libcrypto-lib-store_lib.d crypto/libcrypto-lib-sleep.d \
-     crypto/cmac/libcrypto-lib-cmac.d \
-     providers/implementations/macs/libdefault-lib-siphash_prov.d \
-     crypto/ocsp/libcrypto-lib-ocsp_err.d \
-     crypto/pkcs12/libcrypto-lib-p12_init.d \
-     crypto/dh/libcrypto-lib-dh_pmeth.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria.d \
-     providers/common/libcommon-lib-provider_err.d \
-     crypto/asn1/libcrypto-lib-t_spki.d ssl/statem/libssl-lib-extensions.d \
-     ssl/record/methods/libssl-lib-tlsany_meth.d \
-     crypto/thread/arch/libcrypto-lib-thread_none.d \
-     crypto/ts/libcrypto-lib-ts_rsp_sign.d \
-     crypto/rsa/libcrypto-lib-rsa_pk1.d crypto/libcrypto-lib-provider_core.d \
-     crypto/evp/libcrypto-lib-kdf_lib.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_sign.d \
-     crypto/x509/libcrypto-lib-x_all.d crypto/cms/libcrypto-lib-cms_dh.d \
-     crypto/x509/libcrypto-lib-v3_lib.d crypto/rbtree/libcrypto-lib-rbtree.d \
-     crypto/srp/libcrypto-lib-srp_lib.d ssl/libssl-lib-ssl_rsa_legacy.d \
-     crypto/dsa/libcrypto-lib-dsa_pmeth.d \
-     crypto/dsa/libcrypto-lib-dsa_ossl.d crypto/dh/libcrypto-lib-dh_err.d \
-     providers/implementations/rands/libdefault-lib-drbg_ctr.d \
-     crypto/evp/libcrypto-lib-ec_support.d crypto/evp/libcrypto-lib-e_bf.d \
-     crypto/bn/libcrypto-lib-bn_exp2.d \
-     crypto/store/libcrypto-lib-store_register.d \
-     crypto/evp/libcrypto-lib-evp_key.d \
-     crypto/ts/libcrypto-lib-ts_req_utils.d \
-     crypto/http/libcrypto-lib-http_err.d \
-     crypto/ec/curve448/libcrypto-lib-curve448.d \
-     crypto/des/libcrypto-lib-cbc_enc.d \
-     crypto/buffer/libcrypto-lib-buf_err.d \
-     crypto/x509/libcrypto-lib-x509_vpm.d crypto/sm2/libcrypto-lib-sm2_err.d \
-     crypto/cms/libcrypto-lib-cms_sd.d crypto/dh/libcrypto-lib-dh_depr.d \
-     crypto/bn/libcrypto-lib-bn_gf2m.d \
-     providers/implementations/exchange/libdefault-lib-ecx_exch.d \
-     crypto/sm3/libcrypto-lib-sm3.d crypto/asn1/libcrypto-lib-i2d_evp.d \
+DEPS=crypto/evp/libcrypto-lib-p_legacy.d \
      crypto/pkcs12/libcrypto-lib-p12_crt.d \
-     providers/implementations/rands/libdefault-lib-test_rng.d \
-     providers/common/der/libcommon-lib-der_ec_key.d \
-     crypto/evp/libcrypto-lib-evp_enc.d ssl/libssl-lib-ssl_sess.d \
-     crypto/x509/libcrypto-lib-x_ietfatt.d \
-     crypto/cms/libcrypto-lib-cms_pwri.d crypto/ec/libcrypto-lib-ec_print.d \
-     crypto/rsa/libcrypto-lib-rsa_pss.d \
-     providers/implementations/kdfs/libdefault-lib-hmacdrbg_kdf.d \
-     ssl/record/methods/libcommon-lib-tls_pad.d \
-     crypto/evp/libcrypto-lib-p5_crpt.d crypto/x509/libcrypto-lib-x509cset.d \
-     crypto/cms/libcrypto-lib-cms_rsa.d \
-     crypto/ts/libcrypto-lib-ts_req_print.d crypto/evp/libcrypto-lib-names.d \
-     crypto/asn1/libcrypto-lib-asn1_lib.d \
-     providers/implementations/kdfs/libdefault-lib-kbkdf.d \
-     ssl/libssl-lib-t1_enc.d \
-     providers/implementations/kem/libdefault-lib-ec_kem.d \
-     crypto/bn/libcrypto-lib-bn_sqr.d crypto/bio/libcrypto-lib-bio_meth.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes.d \
-     providers/implementations/rands/libdefault-lib-drbg_hash.d \
-     crypto/bn/libcrypto-lib-bn_blind.d crypto/idea/libcrypto-lib-i_skey.d \
-     crypto/ct/libcrypto-lib-ct_x509v3.d crypto/rsa/libcrypto-lib-rsa_oaep.d \
-     crypto/ocsp/libcrypto-lib-ocsp_lib.d crypto/libcrypto-lib-ctype.d \
-     crypto/slh_dsa/libcrypto-lib-slh_fors.d \
-     providers/common/der/libcommon-lib-der_wrap_gen.d \
-     crypto/cmp/libcrypto-lib-cmp_http.d \
-     providers/implementations/digests/libdefault-lib-sha2_prov.d \
-     crypto/asn1/libcrypto-lib-x_long.d ssl/libssl-lib-s3_enc.d \
-     crypto/x509/libcrypto-lib-v3_info.d crypto/asn1/libcrypto-lib-a_sign.d \
-     crypto/asn1/libcrypto-lib-tasn_utl.d crypto/err/libcrypto-lib-err.d \
-     crypto/asn1/libcrypto-lib-p8_pkey.d \
-     crypto/crmf/libcrypto-lib-crmf_pbm.d \
-     crypto/x509/libcrypto-lib-v3_asid.d \
-     crypto/modes/libcrypto-lib-xts128gb.d \
-     crypto/pkcs7/libcrypto-lib-pk7_asn1.d crypto/thread/libcrypto-lib-api.d \
-     crypto/ocsp/libcrypto-lib-v3_ocsp.d crypto/pem/libcrypto-lib-pem_xaux.d \
-     crypto/buffer/libcrypto-lib-buffer.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts_hw.d \
-     crypto/ec/curve448/libcrypto-lib-f_generic.d \
-     crypto/rc2/libcrypto-lib-rc2_skey.d crypto/rc2/libcrypto-lib-rc2cfb64.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria_gcm_hw.d \
-     crypto/des/libcrypto-lib-ofb64enc.d \
-     providers/common/der/libcommon-lib-der_dsa_sig.d \
-     crypto/x509/libcrypto-lib-v3_ia5.d crypto/bn/libcrypto-lib-bn_mpi.d \
-     crypto/slh_dsa/libcrypto-lib-slh_adrs.d crypto/bn/libcrypto-lib-bn_dh.d \
-     crypto/bn/libcrypto-lib-bn_intern.d \
-     crypto/asn1/libcrypto-lib-asn_mime.d \
-     crypto/asn1/libcrypto-lib-a_object.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_wrp.d \
-     providers/implementations/ciphers/libdefault-lib-ciphercommon.d \
-     crypto/asn1/libcrypto-lib-a_d2i_fp.d crypto/bn/libcrypto-lib-bn_word.d \
-     crypto/asn1/libcrypto-lib-ameth_lib.d \
-     crypto/x509/libcrypto-lib-x509_set.d \
-     crypto/pkcs12/libcrypto-lib-p12_p8d.d \
-     ssl/record/methods/libssl-lib-tls13_meth.d \
-     crypto/store/libcrypto-lib-store_err.d ssl/libssl-lib-d1_srtp.d \
-     crypto/async/arch/libcrypto-lib-async_win.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_der2key.d \
-     crypto/conf/libcrypto-lib-conf_lib.d \
-     crypto/async/arch/libcrypto-lib-async_null.d \
-     crypto/bio/libcrypto-lib-bss_conn.d \
-     crypto/asn1/libcrypto-lib-x_bignum.d crypto/ui/libcrypto-lib-ui_util.d \
-     crypto/async/libcrypto-lib-async_wait.d \
-     crypto/des/libcrypto-lib-pcbc_enc.d \
-     providers/implementations/keymgmt/libdefault-lib-mlx_kmgmt.d \
-     ssl/libssl-lib-ssl_rsa.d providers/libcrypto-lib-defltprov.d \
-     crypto/libcrypto-lib-threads_none.d crypto/ct/libcrypto-lib-ct_err.d \
-     providers/implementations/digests/libdefault-lib-sha3_prov.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_hw.d \
-     crypto/cms/libcrypto-lib-cms_kari.d \
-     crypto/asn1/libcrypto-lib-asn_mstbl.d \
-     crypto/pkcs12/libcrypto-lib-p12_npas.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_camellia.d \
-     crypto/pkcs7/libcrypto-lib-pk7_smime.d \
-     crypto/bn/libcrypto-lib-rsaz_exp_x2.d \
-     crypto/ocsp/libcrypto-lib-ocsp_http.d \
-     crypto/err/libcrypto-lib-err_save.d crypto/des/libcrypto-lib-fcrypt_b.d \
-     crypto/err/libcrypto-lib-err_prn.d \
-     providers/implementations/rands/libdefault-lib-drbg.d \
-     crypto/libcrypto-lib-passphrase.d crypto/ocsp/libcrypto-lib-ocsp_ext.d \
-     ssl/record/libssl-lib-rec_layer_d1.d \
-     crypto/ct/libcrypto-lib-ct_policy.d crypto/asn1/libcrypto-lib-a_gentm.d \
-     crypto/des/libcrypto-lib-des_enc.d \
-     crypto/ffc/libcrypto-lib-ffc_params_validate.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_key.d \
-     crypto/des/libcrypto-lib-cfb_enc.d crypto/x509/libcrypto-lib-x509spki.d \
-     crypto/bio/libcrypto-lib-bf_lbuf.d providers/libcrypto-lib-nullprov.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha.d \
-     crypto/bio/libcrypto-lib-bss_fd.d crypto/bio/libcrypto-lib-bss_bio.d \
-     crypto/bn/libcrypto-lib-bn_rand.d \
-     providers/implementations/kem/libdefault-lib-rsa_kem.d \
-     crypto/x509/libcrypto-lib-x_req.d crypto/asn1/libcrypto-lib-asn_moid.d \
-     crypto/bn/libcrypto-lib-bn_gcd.d \
-     providers/implementations/encode_decode/libdefault-lib-ml_common_codecs.d \
-     crypto/x509/libcrypto-lib-v3_cpols.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_sample.d \
-     crypto/sha/libcrypto-lib-sha3.d \
-     crypto/evp/libcrypto-lib-e_chacha20_poly1305.d \
-     crypto/cmp/libcrypto-lib-cmp_protect.d \
-     crypto/x509/libcrypto-lib-v3_bcons.d \
-     crypto/camellia/libcrypto-lib-cmll_ctr.d \
-     crypto/sha/libcrypto-lib-sha1_one.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria_hw.d \
-     crypto/dsa/libcrypto-lib-dsa_backend.d ssl/libssl-lib-ssl_cert_comp.d \
-     crypto/asn1/libcrypto-lib-a_verify.d crypto/ec/libcrypto-lib-ecx_meth.d \
-     ssl/record/libssl-lib-rec_layer_s3.d \
-     providers/common/der/libcommon-lib-der_ml_dsa_gen.d \
+     crypto/dsa/libcrypto-lib-dsa_asn1.d crypto/pem/libcrypto-lib-pem_pk8.d \
+     crypto/evp/libcrypto-lib-evp_cnf.d crypto/ec/libcrypto-lib-ecp_nist.d \
+     crypto/err/libcrypto-lib-err.d \
      crypto/evp/libcrypto-lib-e_aes_cbc_hmac_sha256.d \
-     crypto/evp/libcrypto-lib-bio_b64.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_camellia_hw.d \
-     crypto/libcrypto-lib-mem_sec.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm.d \
-     crypto/bio/libcrypto-lib-bss_sock.d crypto/idea/libcrypto-lib-i_ecb.d \
-     ssl/libssl-lib-ssl_conf.d crypto/evp/libcrypto-lib-evp_err.d \
-     providers/common/der/libcommon-lib-der_dsa_gen.d \
-     crypto/libcrypto-lib-core_fetch.d \
-     providers/implementations/kem/libdefault-lib-mlx_kem.d \
-     providers/common/libdefault-lib-securitycheck_default.d \
-     crypto/cmp/libcrypto-lib-cmp_asn.d crypto/x509/libcrypto-lib-v3_pmaps.d \
-     crypto/x509/libcrypto-lib-v3_tlsf.d crypto/bn/libcrypto-lib-bn_ctx.d \
-     crypto/evp/libcrypto-lib-legacy_sha.d \
-     crypto/sha/libcrypto-lib-sha1dgst.d crypto/x509/libcrypto-lib-x509_v3.d \
-     providers/implementations/digests/libdefault-lib-md5_sha1_prov.d \
-     crypto/ec/libcrypto-lib-ecp_nistz256.d \
-     providers/implementations/signature/libdefault-lib-slh_dsa_sig.d \
-     crypto/modes/libcrypto-lib-xts128.d crypto/bio/libcrypto-lib-bss_mem.d \
-     crypto/libcrypto-lib-o_fopen.d \
-     crypto/property/libcrypto-lib-property_string.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_gcm_hw.d \
-     providers/common/der/libcommon-lib-der_slh_dsa_key.d \
-     crypto/cmp/libcrypto-lib-cmp_genm.d \
-     providers/implementations/kem/libtemplate-lib-template_kem.d \
-     crypto/evp/libcrypto-lib-evp_fetch.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_ccm.d \
-     crypto/modes/libcrypto-lib-ccm128.d crypto/aes/libcrypto-lib-aes_ecb.d \
-     crypto/bio/libcrypto-lib-bf_readbuff.d \
-     crypto/asn1/libcrypto-lib-t_pkey.d \
-     crypto/slh_dsa/libcrypto-lib-slh_hypertree.d \
-     crypto/ct/libcrypto-lib-ct_sct_ctx.d crypto/dsa/libcrypto-lib-dsa_prn.d \
-     crypto/asn1/libcrypto-lib-tasn_dec.d crypto/rsa/libcrypto-lib-rsa_mp.d \
-     crypto/libcrypto-lib-threads_lib.d \
-     providers/implementations/kdfs/libdefault-lib-pbkdf2.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_siv.d \
-     crypto/dsa/libcrypto-lib-dsa_asn1.d \
-     crypto/evp/libcrypto-lib-keymgmt_meth.d \
-     crypto/hashtable/libcrypto-lib-hashtable.d \
-     crypto/pkcs12/libcrypto-lib-p12_add.d \
-     crypto/evp/libcrypto-lib-legacy_ripemd.d \
-     crypto/evp/libcrypto-lib-e_old.d crypto/libcrypto-lib-ex_data.d \
-     crypto/asn1/libcrypto-lib-a_strnid.d \
-     crypto/conf/libcrypto-lib-conf_ssl.d \
-     crypto/evp/libcrypto-lib-e_aes_cbc_hmac_sha1.d \
-     crypto/bn/libcrypto-lib-bn_sqrt.d crypto/ct/libcrypto-lib-ct_log.d \
-     providers/implementations/ciphers/libcommon-lib-ciphercommon_block.d \
-     providers/implementations/macs/libdefault-lib-kmac_prov.d \
-     crypto/pem/libcrypto-lib-pem_oth.d crypto/asn1/libcrypto-lib-a_time.d \
-     crypto/des/libcrypto-lib-cfb64ede.d \
-     crypto/ml_dsa/libcrypto-lib-ml_dsa_ntt.d \
-     crypto/cast/libcrypto-lib-c_cfb64.d \
-     crypto/x509/libcrypto-lib-x_pubkey.d crypto/asn1/libcrypto-lib-n_pkey.d \
-     crypto/encode_decode/libcrypto-lib-decoder_pkey.d \
-     crypto/x509/libcrypto-lib-x509_ext.d crypto/asn1/libcrypto-lib-d2i_pu.d \
-     crypto/camellia/libcrypto-lib-cmll_misc.d \
-     crypto/libcrypto-lib-cpt_err.d crypto/des/libcrypto-lib-ecb_enc.d \
-     crypto/x509/libcrypto-lib-t_req.d \
-     crypto/property/libcrypto-lib-property_parse.d \
-     crypto/des/libcrypto-lib-cbc_cksm.d crypto/bn/libcrypto-lib-bn_nist.d \
-     providers/implementations/digests/libdefault-lib-blake2_prov.d \
-     crypto/bio/libcrypto-lib-bf_prefix.d \
-     crypto/evp/libcrypto-lib-ctrl_params_translate.d \
-     crypto/rsa/libcrypto-lib-rsa_crpt.d \
-     providers/implementations/keymgmt/libdefault-lib-mac_legacy_kmgmt.d \
-     crypto/modes/libcrypto-lib-ocb128.d crypto/cmp/libcrypto-lib-cmp_msg.d \
-     crypto/poly1305/libcrypto-lib-poly1305.d \
-     crypto/ec/libcrypto-lib-ec_err.d \
-     providers/common/libdefault-lib-securitycheck.d \
-     crypto/bio/libcrypto-lib-bss_acpt.d crypto/aria/libcrypto-lib-aria.d \
-     providers/implementations/kdfs/libdefault-lib-tls1_prf.d \
-     providers/implementations/kdfs/libdefault-lib-sshkdf.d \
-     crypto/pem/libcrypto-lib-pem_lib.d crypto/cmp/libcrypto-lib-cmp_vfy.d \
-     providers/implementations/signature/libdefault-lib-eddsa_sig.d \
-     providers/common/der/libcommon-lib-der_ecx_key.d \
-     crypto/libcrypto-lib-indicator_core.d \
-     providers/implementations/kdfs/libdefault-lib-krb5kdf.d \
-     crypto/evp/libcrypto-lib-e_camellia.d \
-     crypto/stack/libcrypto-lib-stack.d crypto/modes/libcrypto-lib-ofb128.d \
-     providers/common/der/libcommon-lib-der_ml_dsa_key.d \
-     crypto/lhash/libcrypto-lib-lh_stats.d \
-     crypto/property/libcrypto-lib-property_query.d \
-     crypto/rsa/libcrypto-lib-rsa_x931g.d \
-     crypto/pkcs12/libcrypto-lib-p12_asn.d \
-     crypto/ocsp/libcrypto-lib-ocsp_vfy.d \
-     crypto/pkcs7/libcrypto-lib-pk7_lib.d \
-     crypto/conf/libcrypto-lib-conf_sap.d \
-     crypto/rand/libcrypto-lib-rand_deprecated.d \
-     crypto/ui/libcrypto-lib-ui_err.d \
-     crypto/thread/arch/libcrypto-lib-thread_win.d \
-     crypto/ec/libcrypto-lib-ec_cvt.d crypto/bio/libcrypto-lib-bio_addr.d \
-     crypto/libcrypto-lib-cpuid.d crypto/ts/libcrypto-lib-ts_asn1.d \
-     crypto/x509/libcrypto-lib-x509_trust.d \
-     crypto/asn1/libcrypto-lib-x_int64.d crypto/ec/libcrypto-lib-ec_kmeth.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aria_ccm_hw.d \
-     crypto/cmp/libcrypto-lib-cmp_ctx.d \
-     crypto/ec/curve448/libcrypto-lib-curve448_tables.d \
-     crypto/thread/libcrypto-lib-internal.d crypto/bn/libcrypto-lib-bn_err.d \
-     providers/implementations/macs/libdefault-lib-hmac_prov.d \
-     providers/implementations/macs/libdefault-lib-poly1305_prov.d \
-     crypto/crmf/libcrypto-lib-crmf_asn.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv_polyval.d \
-     crypto/seed/libcrypto-lib-seed_ofb.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_hw.d \
-     crypto/dsa/libcrypto-lib-dsa_meth.d \
-     crypto/x509/libcrypto-lib-v3_usernotice.d \
-     crypto/dh/libcrypto-lib-dh_key.d crypto/x509/libcrypto-lib-by_dir.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_ccm_hw.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_ccm_hw.d \
-     crypto/rsa/libcrypto-lib-rsa_sign.d \
-     providers/common/der/libdefault-lib-der_sm2_sig.d \
-     crypto/pem/libcrypto-lib-pem_pk8.d crypto/asn1/libcrypto-lib-tasn_scn.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_default_hw.d \
-     providers/implementations/rands/libdefault-lib-seed_src.d \
-     crypto/asn1/libcrypto-lib-d2i_pr.d crypto/ffc/libcrypto-lib-ffc_dh.d \
-     crypto/cmp/libcrypto-lib-cmp_hdr.d crypto/dh/libcrypto-lib-dh_meth.d \
-     crypto/err/libcrypto-lib-err_all_legacy.d \
-     crypto/cms/libcrypto-lib-cms_io.d crypto/libcrypto-lib-self_test_core.d \
-     providers/implementations/keymgmt/libdefault-lib-ec_kmgmt.d \
-     providers/implementations/encode_decode/libdefault-lib-decode_pvk2key.d \
-     crypto/x509/libcrypto-lib-x509_acert.d \
-     crypto/x509/libcrypto-lib-x509_att.d \
-     crypto/pkcs12/libcrypto-lib-p12_crpt.d \
-     crypto/asn1/libcrypto-lib-x_spki.d crypto/x509/libcrypto-lib-v3_utf8.d \
-     crypto/x509/libcrypto-lib-x509_d2.d \
-     providers/common/libdefault-lib-provider_seeding.d \
-     crypto/slh_dsa/libcrypto-lib-slh_wots.d \
-     crypto/rsa/libcrypto-lib-rsa_lib.d \
-     providers/implementations/encode_decode/libdefault-lib-encode_key2any.d \
-     crypto/x509/libcrypto-lib-v3_bitst.d \
-     providers/implementations/encode_decode/libdefault-lib-encode_key2ms.d \
-     crypto/evp/libcrypto-lib-pmeth_lib.d \
-     providers/common/der/libdefault-lib-der_rsa_sig.d \
-     crypto/evp/libcrypto-lib-dsa_ctrl.d \
-     crypto/pkcs12/libcrypto-lib-p12_attr.d \
-     crypto/x509/libcrypto-lib-x509_vfy.d \
-     providers/implementations/macs/libdefault-lib-blake2s_mac.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_chacha20.d \
-     crypto/dh/libcrypto-lib-dh_lib.d crypto/cms/libcrypto-lib-cms_ec.d \
-     crypto/evp/libcrypto-lib-mac_lib.d \
-     crypto/objects/libcrypto-lib-obj_err.d \
-     crypto/des/libcrypto-lib-str2key.d crypto/evp/libcrypto-lib-e_des.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_poly1305.d \
-     crypto/bio/libcrypto-lib-bio_print.d crypto/x509/libcrypto-lib-v3_san.d \
-     crypto/rsa/libcrypto-lib-rsa_prn.d crypto/rsa/libcrypto-lib-rsa_pmeth.d \
-     crypto/ec/libcrypto-lib-ecp_nist.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_hw.d \
-     crypto/evp/libcrypto-lib-kem.d crypto/cmp/libcrypto-lib-cmp_status.d \
-     crypto/libcrypto-lib-provider.d crypto/x509/libcrypto-lib-v3_ind_iss.d \
-     crypto/dh/libcrypto-lib-dh_prn.d crypto/rsa/libcrypto-lib-rsa_chk.d \
-     crypto/hmac/libcrypto-lib-hmac.d \
-     providers/implementations/ciphers/libcommon-lib-ciphercommon_ccm_hw.d \
-     crypto/evp/libcrypto-lib-e_rc5.d crypto/libcrypto-lib-param_build.d \
-     crypto/libcrypto-lib-deterministic_nonce.d \
-     crypto/evp/libcrypto-lib-p_sign.d \
-     crypto/camellia/libcrypto-lib-cmll_cfb.d \
-     crypto/libcrypto-lib-params_from_text.d \
-     crypto/asn1/libcrypto-lib-asn_pack.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_xts_hw.d \
-     providers/common/libcommon-lib-provider_ctx.d \
-     crypto/dsa/libcrypto-lib-dsa_key.d crypto/evp/libcrypto-lib-e_null.d \
-     ssl/libssl-lib-d1_lib.d crypto/asn1/libcrypto-lib-asn1_gen.d \
-     crypto/x509/libcrypto-lib-x509_r2x.d ssl/quic/libssl-lib-quic_tls.d \
-     crypto/ffc/libcrypto-lib-ffc_key_validate.d \
-     crypto/libcrypto-lib-der_writer.d crypto/x509/libcrypto-lib-v3_admis.d \
-     crypto/idea/libcrypto-lib-i_cbc.d crypto/evp/libcrypto-lib-legacy_wp.d \
-     crypto/evp/libcrypto-lib-c_allc.d \
-     providers/implementations/encode_decode/libdefault-lib-ml_dsa_codecs.d \
-     crypto/ui/libcrypto-lib-ui_null.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_xts.d \
-     ssl/libssl-lib-ssl_init.d crypto/evp/libcrypto-lib-legacy_md4.d \
-     crypto/async/arch/libcrypto-lib-async_posix.d \
-     crypto/evp/libcrypto-lib-e_aria.d \
-     providers/implementations/rands/seeding/libdefault-lib-rand_win.d \
-     providers/implementations/kem/libdefault-lib-ml_kem_kem.d \
-     ssl/statem/libssl-lib-extensions_clnt.d \
-     crypto/x509/libcrypto-lib-v3_no_ass.d \
-     crypto/ffc/libcrypto-lib-ffc_params_generate.d \
-     crypto/seed/libcrypto-lib-seed_cfb.d \
-     crypto/evp/libcrypto-lib-evp_rand.d \
-     crypto/asn1/libcrypto-lib-a_i2d_fp.d \
-     crypto/rand/libcrypto-lib-rand_lib.d crypto/dsa/libcrypto-lib-dsa_gen.d \
-     crypto/ec/libcrypto-lib-ec2_smpl.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_tdes_wrap_hw.d \
-     crypto/ct/libcrypto-lib-ct_b64.d ssl/libssl-lib-d1_msg.d \
-     crypto/ct/libcrypto-lib-ct_oct.d crypto/pkcs7/libcrypto-lib-pkcs7err.d \
-     crypto/evp/libcrypto-lib-p5_crpt2.d \
-     providers/implementations/keymgmt/libdefault-lib-ml_kem_kmgmt.d \
-     crypto/dso/libcrypto-lib-dso_dlfcn.d \
-     providers/implementations/ciphers/libcommon-lib-ciphercommon_hw.d \
-     providers/common/der/libcommon-lib-der_ec_gen.d \
-     crypto/dh/libcrypto-lib-dh_backend.d crypto/asn1/libcrypto-lib-x_val.d \
-     providers/implementations/signature/libdefault-lib-mac_legacy_sig.d \
-     crypto/encode_decode/libcrypto-lib-encoder_meth.d \
-     crypto/x509/libcrypto-lib-pcy_node.d \
-     crypto/ts/libcrypto-lib-ts_rsp_utils.d \
-     providers/implementations/digests/libdefault-lib-blake2b_prov.d \
-     crypto/libcrypto-lib-mem.d crypto/ec/libcrypto-lib-ecp_smpl.d \
-     crypto/hpke/libcrypto-lib-hpke.d crypto/ec/libcrypto-lib-ec_lib.d \
-     providers/implementations/storemgmt/libdefault-lib-file_store_any2obj.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4_ccm.d \
-     crypto/rc2/libcrypto-lib-rc2_cbc.d crypto/x509/libcrypto-lib-v3_ist.d \
-     crypto/pem/libcrypto-lib-pem_info.d \
-     providers/implementations/keymgmt/libdefault-lib-dh_kmgmt.d \
-     crypto/asn1/libcrypto-lib-f_string.d \
-     ssl/record/methods/libdefault-lib-ssl3_cbc.d \
-     crypto/ts/libcrypto-lib-ts_verify_ctx.d \
-     crypto/ui/libcrypto-lib-ui_lib.d crypto/sm3/libcrypto-lib-legacy_sm3.d \
-     crypto/x509/libcrypto-lib-v3_utl.d crypto/bn/libcrypto-lib-bn_div.d \
-     providers/common/der/libcommon-lib-der_dsa_key.d \
-     crypto/evp/libcrypto-lib-exchange.d crypto/evp/libcrypto-lib-p_open.d \
-     crypto/lhash/libcrypto-lib-lhash.d crypto/cms/libcrypto-lib-cms_env.d \
-     crypto/evp/libcrypto-lib-signature.d \
-     providers/common/der/libcommon-lib-der_ecx_gen.d \
-     crypto/ts/libcrypto-lib-ts_lib.d crypto/libcrypto-lib-uid.d \
-     providers/common/libdefault-lib-capabilities.d \
-     providers/implementations/rands/libdefault-lib-drbg_hmac.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_aes_siv_hw.d \
-     crypto/bn/libcrypto-lib-bn_x931p.d crypto/asn1/libcrypto-lib-a_octet.d \
-     crypto/libcrypto-lib-time.d crypto/aes/libcrypto-lib-aes_cfb.d \
-     providers/implementations/ciphers/libdefault-lib-ciphercommon_gcm.d \
-     crypto/ec/libcrypto-lib-ec_key.d \
-     crypto/slh_dsa/libcrypto-lib-slh_params.d \
-     crypto/bn/libcrypto-lib-bn_add.d crypto/asn1/libcrypto-lib-p5_scrypt.d \
-     crypto/rand/libcrypto-lib-rand_pool.d \
-     crypto/asn1/libcrypto-lib-x_pkey.d \
+     crypto/asn1/libcrypto-lib-ameth_lib.d \
+     crypto/ts/libcrypto-lib-ts_rsp_verify.d \
+     crypto/asn1/libcrypto-lib-asn1_lib.d \
+     crypto/modes/libcrypto-lib-ocb128.d crypto/evp/libcrypto-lib-s_lib.d \
+     crypto/libcrypto-lib-passphrase.d crypto/crmf/libcrypto-lib-crmf_pbm.d \
+     crypto/store/libcrypto-lib-store_err.d \
+     crypto/async/libcrypto-lib-async_err.d \
+     crypto/evp/libcrypto-lib-e_cast.d crypto/sm2/libcrypto-lib-sm2_key.d \
+     ssl/statem/libssl-lib-statem_clnt.d \
      crypto/pkcs7/libcrypto-lib-pk7_doit.d \
-     crypto/evp/libcrypto-lib-evp_utils.d \
-     providers/implementations/signature/libdefault-lib-rsa_sig.d \
-     crypto/libcrypto-lib-o_str.d crypto/x509/libcrypto-lib-t_crl.d \
-     crypto/x509/libcrypto-lib-v3_pcia.d \
-     crypto/sm2/libcrypto-lib-sm2_crypt.d \
+     providers/implementations/skeymgmt/libdefault-lib-aes_skmgmt.d \
+     crypto/dh/libcrypto-lib-dh_pmeth.d crypto/ml_kem/libcrypto-lib-ml_kem.d \
+     crypto/evp/libcrypto-lib-legacy_sha.d \
+     crypto/pkcs7/libcrypto-lib-pk7_asn1.d \
+     crypto/x509/libcrypto-lib-v3_ac_tgt.d crypto/evp/libcrypto-lib-c_alld.d \
+     crypto/x509/libcrypto-lib-x509_r2x.d \
+     crypto/dsa/libcrypto-lib-dsa_pmeth.d \
+     crypto/asn1/libcrypto-lib-evp_asn1.d crypto/libcrypto-lib-provider.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_hw.d \
+     crypto/ripemd/libcrypto-lib-rmd_one.d \
+     crypto/bio/libcrypto-lib-bio_lib.d \
+     crypto/ec/curve448/libcrypto-lib-curve448_tables.d \
+     crypto/asn1/libcrypto-lib-a_gentm.d \
+     crypto/asn1/libcrypto-lib-d2i_param.d \
+     crypto/libcrypto-lib-param_build_set.d \
+     crypto/ec/libcrypto-lib-ecx_meth.d \
+     providers/implementations/kdfs/libdefault-lib-krb5kdf.d \
+     crypto/x509/libcrypto-lib-v3_info.d crypto/bio/libcrypto-lib-bf_null.d \
+     crypto/ocsp/libcrypto-lib-ocsp_cl.d crypto/asn1/libcrypto-lib-x_algor.d \
+     crypto/http/libcrypto-lib-http_lib.d crypto/cmp/libcrypto-lib-cmp_msg.d \
+     crypto/evp/libcrypto-lib-kem.d crypto/x509/libcrypto-lib-x_exten.d \
+     crypto/evp/libcrypto-lib-dh_support.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria_hw.d \
+     crypto/pkcs7/libcrypto-lib-pk7_mime.d \
+     providers/implementations/exchange/libdefault-lib-ecdh_exch.d \
      crypto/x509/libcrypto-lib-pcy_map.d \
-     crypto/store/libcrypto-lib-store_meth.d \
-     crypto/encode_decode/libcrypto-lib-decoder_meth.d \
-     crypto/idea/libcrypto-lib-i_ofb64.d crypto/rsa/libcrypto-lib-rsa_saos.d \
-     crypto/dso/libcrypto-lib-dso_dl.d crypto/dh/libcrypto-lib-dh_ameth.d \
-     providers/implementations/ciphers/libdefault-lib-cipher_sm4.d \
-     crypto/libcrypto-lib-provider_conf.d crypto/bio/libcrypto-lib-bio_cb.d \
-     crypto/x509/libcrypto-lib-pcy_lib.d crypto/x509/libcrypto-lib-v3_pci.d \
-     crypto/x509/libcrypto-lib-v3_ncons.d \
-     crypto/bio/libcrypto-lib-ossl_core_bio.d \
-     ssl/statem/libssl-lib-statem_clnt.d crypto/evp/libcrypto-lib-evp_pkey.d \
-     crypto/x509/libcrypto-lib-v3_audit_id.d \
+     crypto/ocsp/libcrypto-lib-ocsp_lib.d \
+     providers/common/der/libcommon-lib-der_dsa_key.d \
+     crypto/dso/libcrypto-lib-dso_lib.d crypto/libcrypto-lib-core_fetch.d \
+     crypto/libcrypto-lib-o_dir.d crypto/x509/libcrypto-lib-by_dir.d \
+     crypto/cms/libcrypto-lib-cms_lib.d \
+     crypto/x509/libcrypto-lib-v3_attrdesc.d \
+     crypto/x509/libcrypto-lib-v3_tlsf.d crypto/cms/libcrypto-lib-cms_sd.d \
+     crypto/asn1/libcrypto-lib-x_sig.d crypto/mdc2/libcrypto-lib-mdc2dgst.d \
+     crypto/rc2/libcrypto-lib-rc2_skey.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts_hw.d \
+     crypto/x509/libcrypto-lib-x509spki.d crypto/ec/libcrypto-lib-ec_mult.d \
+     providers/implementations/kdfs/libdefault-lib-kbkdf.d \
+     crypto/evp/libcrypto-lib-evp_pkey.d \
+     crypto/x509/libcrypto-lib-x_ietfatt.d \
+     crypto/buffer/libcrypto-lib-buffer.d \
+     ssl/record/methods/libssl-lib-tls13_meth.d crypto/libcrypto-lib-time.d \
+     providers/implementations/encode_decode/libdefault-lib-encode_key2ms.d \
+     crypto/asn1/libcrypto-lib-x_spki.d crypto/evp/libcrypto-lib-signature.d \
      providers/implementations/digests/libdefault-lib-sm3_prov.d \
-     crypto/evp/libcrypto-lib-keymgmt_lib.d \
-     crypto/cms/libcrypto-lib-cms_att.d crypto/ocsp/libcrypto-lib-ocsp_asn.d \
+     crypto/ec/libcrypto-lib-ec_asn1.d crypto/x509/libcrypto-lib-v3_no_ass.d \
+     crypto/libcrypto-lib-params_dup.d crypto/evp/libcrypto-lib-ec_ctrl.d \
+     crypto/rand/libcrypto-lib-rand_meth.d \
+     providers/implementations/keymgmt/libdefault-lib-ec_kmgmt.d \
+     crypto/des/libcrypto-lib-xcbc_enc.d \
+     crypto/store/libcrypto-lib-store_result.d \
+     crypto/bn/libcrypto-lib-bn_sqrt.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_hw.d \
+     crypto/asn1/libcrypto-lib-asn_pack.d crypto/cmp/libcrypto-lib-cmp_asn.d \
+     crypto/pem/libcrypto-lib-pem_x509.d crypto/aes/libcrypto-lib-aes_cfb.d \
+     crypto/bio/libcrypto-lib-bss_log.d crypto/cast/libcrypto-lib-c_skey.d \
+     crypto/pem/libcrypto-lib-pem_info.d \
+     crypto/pkcs12/libcrypto-lib-p12_attr.d \
+     crypto/asn1/libcrypto-lib-asn1_gen.d \
+     crypto/md5/libcrypto-lib-md5_sha1.d crypto/cms/libcrypto-lib-cms_dh.d \
+     providers/implementations/signature/libdefault-lib-rsa_sig.d \
+     providers/common/der/libdefault-lib-der_sm2_gen.d \
+     providers/implementations/digests/libdefault-lib-blake2s_prov.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_hw.d \
+     crypto/libcrypto-lib-provider_predefined.d \
+     providers/implementations/kdfs/libdefault-lib-sshkdf.d \
+     crypto/bio/libcrypto-lib-bss_file.d ssl/statem/libssl-lib-statem_srvr.d \
+     crypto/ec/libcrypto-lib-ecdsa_sign.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_wrp.d \
+     crypto/sm3/libcrypto-lib-sm3.d crypto/idea/libcrypto-lib-i_ecb.d \
+     crypto/ec/libcrypto-lib-ec_print.d \
+     crypto/camellia/libcrypto-lib-cmll_ecb.d \
+     ssl/statem/libssl-lib-statem_dtls.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_pem2der.d \
+     crypto/evp/libcrypto-lib-p_open.d crypto/ec/libcrypto-lib-ecx_key.d \
+     ssl/statem/libssl-lib-extensions_cust.d \
+     crypto/x509/libcrypto-lib-v3_soa_id.d \
+     crypto/ess/libcrypto-lib-ess_lib.d crypto/ocsp/libcrypto-lib-ocsp_vfy.d \
+     providers/common/libdefault-lib-provider_util.d \
+     crypto/x509/libcrypto-lib-v3_pcia.d crypto/ct/libcrypto-lib-ct_x509v3.d \
+     providers/implementations/kem/libtemplate-lib-template_kem.d \
+     crypto/asn1/libcrypto-lib-a_strex.d crypto/evp/libcrypto-lib-evp_key.d \
+     crypto/x509/libcrypto-lib-x509name.d \
+     crypto/ec/libcrypto-lib-ecdh_ossl.d crypto/libcrypto-lib-bsearch.d \
+     crypto/rsa/libcrypto-lib-rsa_x931.d ssl/libssl-lib-ssl_init.d \
+     crypto/crmf/libcrypto-lib-crmf_err.d \
+     crypto/x509/libcrypto-lib-v3_no_rev_avail.d \
+     crypto/des/libcrypto-lib-cfb64enc.d \
+     crypto/x509/libcrypto-lib-v3_cpols.d crypto/evp/libcrypto-lib-bio_md.d \
+     crypto/cmp/libcrypto-lib-cmp_util.d \
+     crypto/x509/libcrypto-lib-v3_audit_id.d \
+     crypto/encode_decode/libcrypto-lib-encoder_err.d \
+     crypto/ct/libcrypto-lib-ct_vfy.d crypto/x509/libcrypto-lib-v3_san.d \
+     crypto/bn/libcrypto-lib-bn_kron.d crypto/bio/libcrypto-lib-bio_dump.d \
+     providers/common/der/libcommon-lib-der_ec_key.d \
+     crypto/rc2/libcrypto-lib-rc2ofb64.d ssl/libssl-lib-ssl_cert_comp.d \
+     crypto/bn/libcrypto-lib-rsaz_exp_x2.d \
+     crypto/evp/libcrypto-lib-skeymgmt_meth.d \
+     crypto/des/libcrypto-lib-ofb64enc.d crypto/evp/libcrypto-lib-names.d \
+     crypto/poly1305/libcrypto-lib-poly1305.d \
+     providers/common/libdefault-lib-digest_to_nid.d \
+     ssl/libssl-lib-methods.d crypto/bn/libcrypto-lib-bn_shift.d \
+     crypto/dso/libcrypto-lib-dso_err.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria_gcm.d \
+     crypto/asn1/libcrypto-lib-a_utctm.d \
+     crypto/sm2/libcrypto-lib-sm2_crypt.d crypto/evp/libcrypto-lib-p_dec.d \
+     crypto/rc2/libcrypto-lib-rc2cfb64.d crypto/ess/libcrypto-lib-ess_asn1.d \
+     crypto/ec/libcrypto-lib-ecdsa_ossl.d \
+     crypto/cmp/libcrypto-lib-cmp_client.d crypto/asn1/libcrypto-lib-x_val.d \
+     providers/libcrypto-lib-prov_running.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha256_hw.d \
+     crypto/err/libcrypto-lib-err_all_legacy.d \
+     crypto/ts/libcrypto-lib-ts_lib.d crypto/ec/libcrypto-lib-ec_ameth.d \
+     crypto/ec/libcrypto-lib-ec_check.d crypto/evp/libcrypto-lib-digest.d \
+     crypto/bn/libcrypto-lib-bn_lib.d \
+     crypto/ffc/libcrypto-lib-ffc_key_generate.d \
+     crypto/bn/libcrypto-lib-bn_rsa_fips186_4.d \
+     crypto/siphash/libcrypto-lib-siphash.d \
+     crypto/rand/libcrypto-lib-randfile.d \
+     providers/implementations/kdfs/libdefault-lib-hmacdrbg_kdf.d \
+     crypto/ec/libcrypto-lib-ec_lib.d crypto/rand/libcrypto-lib-prov_seed.d \
+     crypto/pkcs7/libcrypto-lib-pk7_lib.d \
+     crypto/evp/libcrypto-lib-p_verify.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_xts_hw.d \
+     crypto/x509/libcrypto-lib-v3_ist.d crypto/conf/libcrypto-lib-conf_api.d \
+     crypto/evp/libcrypto-lib-e_xcbc_d.d \
+     providers/common/der/libcommon-lib-der_wrap_gen.d \
+     crypto/pkcs12/libcrypto-lib-p12_p8e.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_null.d \
+     providers/common/libdefault-lib-securitycheck.d \
+     crypto/evp/libcrypto-lib-e_aes_cbc_hmac_sha1.d \
+     crypto/bio/libcrypto-lib-bss_sock.d crypto/libcrypto-lib-punycode.d \
+     crypto/cmp/libcrypto-lib-cmp_ctx.d crypto/rand/libcrypto-lib-rand_err.d \
+     crypto/x509/libcrypto-lib-v3_sda.d \
+     providers/common/der/libcommon-lib-der_ecx_key.d \
+     crypto/idea/libcrypto-lib-i_cbc.d \
+     providers/common/libcommon-lib-provider_err.d \
+     providers/implementations/digests/libdefault-lib-md5_prov.d \
+     crypto/bn/libcrypto-lib-bn_recp.d crypto/x509/libcrypto-lib-pcy_node.d \
+     crypto/thread/arch/libcrypto-lib-thread_none.d \
+     crypto/evp/libcrypto-lib-dh_ctrl.d \
+     crypto/pkcs12/libcrypto-lib-pk12err.d \
+     crypto/libcrypto-lib-comp_methods.d \
+     providers/implementations/ciphers/libdefault-lib-ciphercommon_ccm.d \
+     crypto/modes/libcrypto-lib-xts128gb.d \
+     crypto/asn1/libcrypto-lib-tasn_scn.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_spki2typespki.d \
+     crypto/srp/libcrypto-lib-srp_lib.d \
+     crypto/x509/libcrypto-lib-v3_group_ac.d \
+     providers/implementations/asymciphers/libdefault-lib-rsa_enc.d \
+     providers/implementations/rands/seeding/libdefault-lib-rand_tsc.d \
+     providers/implementations/kdfs/libdefault-lib-tls1_prf.d \
+     providers/implementations/kem/libdefault-lib-mlx_kem.d \
+     crypto/asn1/libcrypto-lib-a_digest.d \
+     crypto/ocsp/libcrypto-lib-ocsp_asn.d \
+     crypto/libcrypto-lib-core_algorithm.d crypto/libcrypto-lib-cryptlib.d \
+     crypto/modes/libcrypto-lib-xts128.d crypto/libcrypto-lib-info.d \
+     crypto/objects/libcrypto-lib-obj_lib.d \
+     providers/common/libdefault-lib-bio_prov.d \
+     crypto/evp/libcrypto-lib-m_sigver.d \
+     crypto/asn1/libcrypto-lib-asn1_err.d \
+     crypto/dh/libcrypto-lib-dh_backend.d \
+     providers/implementations/macs/libdefault-lib-poly1305_prov.d \
+     crypto/x509/libcrypto-lib-x_req.d crypto/dsa/libcrypto-lib-dsa_depr.d \
+     crypto/x509/libcrypto-lib-v3_addr.d crypto/x509/libcrypto-lib-v3_utf8.d \
+     crypto/slh_dsa/libcrypto-lib-slh_hash.d \
+     crypto/bio/libcrypto-lib-bss_null.d \
+     crypto/conf/libcrypto-lib-conf_ssl.d \
+     providers/implementations/digests/libdefault-lib-digestcommon.d \
+     crypto/libcrypto-lib-core_namemap.d crypto/bf/libcrypto-lib-bf_ecb.d \
+     providers/implementations/signature/libdefault-lib-eddsa_sig.d \
+     crypto/x509/libcrypto-lib-x509_vfy.d crypto/cms/libcrypto-lib-cms_env.d \
+     crypto/objects/libcrypto-lib-o_names.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_camellia.d \
+     providers/common/libdefault-lib-securitycheck_default.d \
+     crypto/cmp/libcrypto-lib-cmp_server.d \
+     crypto/bio/libcrypto-lib-bss_acpt.d crypto/pem/libcrypto-lib-pem_lib.d \
+     crypto/asn1/libcrypto-lib-x_pkey.d \
+     crypto/async/libcrypto-lib-async_wait.d \
+     providers/implementations/encode_decode/libdefault-lib-endecoder_common.d \
+     crypto/hpke/libcrypto-lib-hpke_util.d \
+     crypto/pem/libcrypto-lib-pem_xaux.d \
+     crypto/slh_dsa/libcrypto-lib-slh_dsa_hash_ctx.d \
+     crypto/cms/libcrypto-lib-cms_rsa.d crypto/des/libcrypto-lib-cfb64ede.d \
+     ssl/libssl-lib-s3_msg.d crypto/ts/libcrypto-lib-ts_verify_ctx.d \
+     crypto/libcrypto-lib-params.d crypto/cmp/libcrypto-lib-cmp_protect.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv_hw.d \
+     crypto/dsa/libcrypto-lib-dsa_prn.d crypto/bn/libcrypto-lib-bn_x931p.d \
+     crypto/des/libcrypto-lib-pcbc_enc.d \
+     crypto/conf/libcrypto-lib-conf_def.d \
+     providers/common/der/libcommon-lib-der_digests_gen.d \
+     crypto/dsa/libcrypto-lib-dsa_meth.d \
+     crypto/asn1/libcrypto-lib-bio_ndef.d \
+     providers/implementations/macs/libdefault-lib-blake2b_mac.d \
+     crypto/des/libcrypto-lib-ofb_enc.d providers/libcrypto-lib-defltprov.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_params.d \
+     providers/implementations/macs/libdefault-lib-cmac_prov.d \
+     providers/implementations/rands/libdefault-lib-test_rng.d \
+     crypto/pem/libcrypto-lib-pem_pkey.d crypto/cms/libcrypto-lib-cms_enc.d \
+     crypto/mdc2/libcrypto-lib-mdc2_one.d crypto/evp/libcrypto-lib-evp_lib.d \
+     crypto/ct/libcrypto-lib-ct_err.d \
+     crypto/evp/libcrypto-lib-legacy_blake2.d \
+     crypto/bn/libcrypto-lib-bn_nist.d crypto/rsa/libcrypto-lib-rsa_prn.d \
+     crypto/ct/libcrypto-lib-ct_sct_ctx.d crypto/evp/libcrypto-lib-e_des.d \
+     ssl/libssl-lib-pqueue.d crypto/bf/libcrypto-lib-bf_enc.d \
+     crypto/bn/libcrypto-lib-bn_rand.d crypto/asn1/libcrypto-lib-p8_pkey.d \
+     crypto/x509/libcrypto-lib-x509_txt.d crypto/bn/libcrypto-lib-bn_sqr.d \
+     crypto/x509/libcrypto-lib-x509_att.d crypto/evp/libcrypto-lib-e_des3.d \
+     crypto/evp/libcrypto-lib-pmeth_check.d \
+     crypto/dh/libcrypto-lib-dh_group_params.d \
+     crypto/err/libcrypto-lib-err_save.d \
+     crypto/slh_dsa/libcrypto-lib-slh_xmss.d ssl/libssl-lib-ssl_rsa.d \
+     crypto/cms/libcrypto-lib-cms_asn1.d \
+     crypto/slh_dsa/libcrypto-lib-slh_dsa.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_siv.d \
+     crypto/rsa/libcrypto-lib-rsa_chk.d crypto/bio/libcrypto-lib-bio_err.d \
+     crypto/des/libcrypto-lib-des_enc.d \
+     crypto/libcrypto-lib-deterministic_nonce.d \
+     crypto/cms/libcrypto-lib-cms_dd.d \
+     ssl/statem/libssl-lib-extensions_srvr.d ssl/libssl-lib-ssl_rsa_legacy.d \
+     crypto/rand/libcrypto-lib-rand_lib.d \
+     crypto/ec/curve448/arch_64/libcrypto-lib-f_impl64.d \
+     providers/common/der/libcommon-lib-der_dsa_gen.d \
+     crypto/asn1/libcrypto-lib-asn1_item_list.d \
+     providers/implementations/kdfs/libdefault-lib-argon2.d \
+     crypto/ct/libcrypto-lib-ct_oct.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_gcm.d \
+     crypto/dso/libcrypto-lib-dso_vms.d crypto/dh/libcrypto-lib-dh_check.d \
+     providers/implementations/rands/libdefault-lib-drbg_hash.d \
+     crypto/des/libcrypto-lib-fcrypt_b.d \
+     crypto/seed/libcrypto-lib-seed_cfb.d \
+     crypto/store/libcrypto-lib-store_init.d \
+     crypto/thread/libcrypto-lib-arch.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4.d \
+     crypto/pem/libcrypto-lib-pem_err.d \
+     providers/implementations/kem/libdefault-lib-kem_util.d \
+     crypto/des/libcrypto-lib-str2key.d crypto/cast/libcrypto-lib-c_ecb.d \
+     ssl/libssl-lib-d1_srtp.d crypto/ffc/libcrypto-lib-ffc_dh.d \
+     crypto/des/libcrypto-lib-cbc_enc.d \
+     crypto/x509/libcrypto-lib-v3_rolespec.d \
+     crypto/x509/libcrypto-lib-pcy_lib.d \
+     crypto/ffc/libcrypto-lib-ffc_backend.d \
+     crypto/ec/libcrypto-lib-ec_kmeth.d crypto/x509/libcrypto-lib-x509_lu.d \
+     crypto/des/libcrypto-lib-cfb_enc.d crypto/rsa/libcrypto-lib-rsa_ossl.d \
+     ssl/libssl-lib-d1_msg.d crypto/bio/libcrypto-lib-bss_dgram.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_cts.d \
+     ssl/record/methods/libssl-lib-tls_common.d \
+     crypto/pkcs12/libcrypto-lib-p12_crpt.d \
+     crypto/dh/libcrypto-lib-dh_asn1.d crypto/cms/libcrypto-lib-cms_ec.d \
+     crypto/libcrypto-lib-o_fopen.d crypto/x509/libcrypto-lib-v3_extku.d \
+     providers/implementations/kdfs/libdefault-lib-sskdf.d \
+     crypto/evp/libcrypto-lib-cmeth_lib.d crypto/err/libcrypto-lib-err_prn.d \
+     ssl/libssl-lib-t1_enc.d crypto/libcrypto-lib-getenv.d \
+     crypto/x509/libcrypto-lib-t_req.d crypto/evp/libcrypto-lib-e_rc4.d \
+     crypto/pkcs7/libcrypto-lib-pk7_smime.d \
+     crypto/x509/libcrypto-lib-x509aset.d \
+     crypto/encode_decode/libcrypto-lib-decoder_meth.d \
+     crypto/bio/libcrypto-lib-bio_print.d \
+     providers/common/der/libcommon-lib-der_slh_dsa_key.d \
+     crypto/bn/libcrypto-lib-bn_dh.d crypto/x509/libcrypto-lib-x509_v3.d \
+     crypto/libcrypto-lib-threads_lib.d crypto/asn1/libcrypto-lib-a_bitstr.d \
+     crypto/bio/libcrypto-lib-bss_bio.d crypto/bn/libcrypto-lib-bn_div.d \
+     crypto/evp/libcrypto-lib-e_rc4_hmac_md5.d \
+     crypto/libcrypto-lib-defaults.d crypto/cms/libcrypto-lib-cms_kari.d \
+     crypto/evp/libcrypto-lib-ctrl_params_translate.d \
+     crypto/x509/libcrypto-lib-v3_conf.d crypto/x509/libcrypto-lib-by_file.d \
+     crypto/x509/libcrypto-lib-x509_def.d crypto/asn1/libcrypto-lib-p5_pbe.d \
+     crypto/x509/libcrypto-lib-v3_attrmap.d \
+     crypto/des/libcrypto-lib-rand_key.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_ccm_hw.d \
+     crypto/rsa/libcrypto-lib-rsa_x931g.d \
+     providers/implementations/keymgmt/libdefault-lib-rsa_kmgmt.d \
+     crypto/dh/libcrypto-lib-dh_err.d crypto/pkcs12/libcrypto-lib-p12_mutl.d \
+     crypto/rsa/libcrypto-lib-rsa_crpt.d \
+     crypto/asn1/libcrypto-lib-p5_pbev2.d \
+     providers/common/der/libcommon-lib-der_ecx_gen.d \
+     providers/implementations/rands/libdefault-lib-seed_src.d \
+     crypto/pkcs12/libcrypto-lib-p12_init.d \
+     providers/implementations/exchange/libdefault-lib-ecx_exch.d \
+     ssl/libssl-lib-ssl_ciph.d \
+     providers/implementations/keymgmt/libdefault-lib-ml_dsa_kmgmt.d \
+     crypto/dh/libcrypto-lib-dh_gen.d crypto/evp/libcrypto-lib-e_seed.d \
+     ssl/record/methods/libssl-lib-tls1_meth.d \
+     providers/implementations/exchange/libdefault-lib-dh_exch.d \
+     providers/implementations/storemgmt/libdefault-lib-file_store_any2obj.d \
+     providers/common/der/libdefault-lib-der_sm2_key.d \
+     crypto/http/libcrypto-lib-http_client.d \
+     providers/implementations/keymgmt/libdefault-lib-dsa_kmgmt.d \
+     crypto/rsa/libcrypto-lib-rsa_depr.d crypto/evp/libcrypto-lib-p_seal.d \
+     crypto/asn1/libcrypto-lib-tasn_typ.d crypto/rsa/libcrypto-lib-rsa_lib.d \
+     crypto/ct/libcrypto-lib-ct_b64.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_wrap.d \
+     crypto/ct/libcrypto-lib-ct_policy.d \
+     crypto/x509/libcrypto-lib-x_pubkey.d \
+     crypto/pkcs12/libcrypto-lib-p12_p8d.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria_gcm_hw.d \
+     crypto/encode_decode/libcrypto-lib-decoder_err.d \
+     crypto/rsa/libcrypto-lib-rsa_mp_names.d \
+     providers/common/der/libcommon-lib-der_ml_dsa_gen.d \
+     crypto/md4/libcrypto-lib-md4_dgst.d \
+     ssl/record/methods/libdefault-lib-ssl3_cbc.d \
+     crypto/rsa/libcrypto-lib-rsa_mp.d crypto/asn1/libcrypto-lib-asn_moid.d \
+     crypto/libcrypto-lib-threads_win.d crypto/x509/libcrypto-lib-x_x509a.d \
      crypto/ts/libcrypto-lib-ts_rsp_print.d \
-     providers/common/der/libcommon-lib-der_rsa_key.d
+     crypto/property/libcrypto-lib-property_string.d \
+     crypto/ffc/libcrypto-lib-ffc_params_generate.d \
+     crypto/evp/libcrypto-lib-e_rc5.d crypto/asn1/libcrypto-lib-tasn_dec.d \
+     crypto/ec/libcrypto-lib-ec_oct.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_sample.d \
+     crypto/rsa/libcrypto-lib-rsa_err.d \
+     providers/implementations/digests/libdefault-lib-blake2b_prov.d \
+     crypto/x509/libcrypto-lib-x509_cmp.d \
+     crypto/x509/libcrypto-lib-v3_iobo.d ssl/libssl-lib-s3_enc.d \
+     crypto/ts/libcrypto-lib-ts_req_utils.d \
+     providers/implementations/keymgmt/libdefault-lib-mlx_kmgmt.d \
+     crypto/pkcs7/libcrypto-lib-pk7_attr.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_msblob2key.d \
+     crypto/libcrypto-lib-mem.d crypto/bn/libcrypto-lib-bn_prime.d \
+     crypto/ffc/libcrypto-lib-ffc_key_validate.d \
+     crypto/evp/libcrypto-lib-evp_fetch.d crypto/bn/libcrypto-lib-bn_gcd.d \
+     providers/implementations/rands/seeding/libdefault-lib-rand_cpu_x86.d \
+     crypto/libcrypto-lib-cpuid.d crypto/rsa/libcrypto-lib-rsa_saos.d \
+     ssl/libssl-lib-ssl_stat.d \
+     providers/implementations/rands/libdefault-lib-seed_src_jitter.d \
+     ssl/libssl-lib-tls_srp.d crypto/x509/libcrypto-lib-v3_akeya.d \
+     crypto/ec/curve448/libcrypto-lib-f_generic.d \
+     crypto/asn1/libcrypto-lib-tasn_prn.d \
+     crypto/ocsp/libcrypto-lib-ocsp_ext.d \
+     providers/common/der/libdefault-lib-der_rsa_sig.d \
+     crypto/bn/libcrypto-lib-bn_intern.d crypto/ui/libcrypto-lib-ui_err.d \
+     crypto/x509/libcrypto-lib-v3_crld.d \
+     crypto/x509/libcrypto-lib-x509_vpm.d ssl/libssl-lib-t1_trce.d \
+     crypto/bn/libcrypto-lib-bn_word.d crypto/bio/libcrypto-lib-bio_addr.d \
+     crypto/rsa/libcrypto-lib-rsa_schemes.d \
+     providers/implementations/rands/libdefault-lib-drbg_hmac.d \
+     crypto/x509/libcrypto-lib-v3_skid.d \
+     crypto/pkcs12/libcrypto-lib-p12_npas.d \
+     providers/common/der/libcommon-lib-der_dsa_sig.d \
+     ssl/statem/libssl-lib-statem.d crypto/slh_dsa/libcrypto-lib-slh_adrs.d \
+     crypto/evp/libcrypto-lib-legacy_mdc2.d crypto/bn/libcrypto-lib-bn_srp.d \
+     crypto/x509/libcrypto-lib-v3_sxnet.d \
+     providers/implementations/signature/libdefault-lib-dsa_sig.d \
+     providers/implementations/kem/libdefault-lib-ecx_kem.d \
+     crypto/x509/libcrypto-lib-by_store.d \
+     providers/implementations/macs/libdefault-lib-hmac_prov.d \
+     crypto/x509/libcrypto-lib-v3_single_use.d \
+     crypto/evp/libcrypto-lib-kdf_meth.d crypto/asn1/libcrypto-lib-a_time.d \
+     crypto/x509/libcrypto-lib-v3_purp.d crypto/evp/libcrypto-lib-e_rc2.d \
+     crypto/md5/libcrypto-lib-md5_dgst.d crypto/dsa/libcrypto-lib-dsa_lib.d \
+     providers/implementations/storemgmt/libdefault-lib-file_store.d \
+     crypto/rsa/libcrypto-lib-rsa_meth.d \
+     crypto/camellia/libcrypto-lib-cmll_ofb.d \
+     crypto/rsa/libcrypto-lib-rsa_asn1.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts_fips.d \
+     crypto/asn1/libcrypto-lib-asn_mstbl.d \
+     crypto/rsa/libcrypto-lib-rsa_sp800_56b_check.d \
+     crypto/conf/libcrypto-lib-conf_mod.d \
+     providers/implementations/kdfs/libdefault-lib-pbkdf2_fips.d \
+     crypto/sha/libcrypto-lib-sha3.d crypto/sm3/libcrypto-lib-legacy_sm3.d \
+     crypto/modes/libcrypto-lib-gcm128.d crypto/rsa/libcrypto-lib-rsa_none.d \
+     crypto/asn1/libcrypto-lib-f_int.d crypto/pkcs7/libcrypto-lib-bio_pk7.d \
+     providers/implementations/signature/libdefault-lib-sm2_sig.d \
+     providers/implementations/kdfs/libdefault-lib-pkcs12kdf.d \
+     crypto/aes/libcrypto-lib-aes_ige.d crypto/bio/libcrypto-lib-bss_conn.d \
+     crypto/ec/libcrypto-lib-ec2_oct.d \
+     crypto/x509/libcrypto-lib-x509_acert.d \
+     crypto/asn1/libcrypto-lib-tasn_utl.d crypto/evp/libcrypto-lib-bio_enc.d \
+     crypto/evp/libcrypto-lib-e_old.d \
+     crypto/camellia/libcrypto-lib-cmll_misc.d \
+     crypto/pem/libcrypto-lib-pem_all.d \
+     crypto/err/libcrypto-lib-err_blocks.d \
+     crypto/x509/libcrypto-lib-v3_timespec.d \
+     crypto/aes/libcrypto-lib-aes_wrap.d \
+     crypto/x509/libcrypto-lib-v3_ncons.d \
+     crypto/dsa/libcrypto-lib-dsa_sign.d \
+     crypto/rand/libcrypto-lib-rand_pool.d \
+     crypto/x509/libcrypto-lib-v3_ind_iss.d \
+     providers/implementations/ciphers/libcommon-lib-ciphercommon_gcm_hw.d \
+     crypto/pkcs12/libcrypto-lib-p12_add.d crypto/libcrypto-lib-initthread.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_common.d \
+     crypto/x509/libcrypto-lib-x509cset.d ssl/libssl-lib-ssl_lib.d \
+     crypto/x509/libcrypto-lib-v3_lib.d crypto/ec/libcrypto-lib-ec2_smpl.d \
+     crypto/x509/libcrypto-lib-v3_prn.d ssl/libssl-lib-ssl_cert.d \
+     crypto/bio/libcrypto-lib-bf_lbuf.d \
+     crypto/encode_decode/libcrypto-lib-decoder_lib.d \
+     crypto/bio/libcrypto-lib-bf_prefix.d crypto/libcrypto-lib-ssl_err.d \
+     ssl/record/methods/libcommon-lib-tls_pad.d \
+     crypto/pkcs12/libcrypto-lib-p12_utl.d crypto/cast/libcrypto-lib-c_enc.d \
+     ssl/libssl-lib-bio_ssl.d crypto/rsa/libcrypto-lib-rsa_oaep.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_wrap_hw.d \
+     crypto/dsa/libcrypto-lib-dsa_vrf.d crypto/dh/libcrypto-lib-dh_kdf.d \
+     crypto/objects/libcrypto-lib-obj_xref.d \
+     crypto/rsa/libcrypto-lib-rsa_ameth.d crypto/x509/libcrypto-lib-v3_int.d \
+     ssl/rio/libssl-lib-poll_immediate.d \
+     crypto/async/arch/libcrypto-lib-async_win.d \
+     crypto/modes/libcrypto-lib-cts128.d crypto/bn/libcrypto-lib-bn_depr.d \
+     crypto/bn/libcrypto-lib-bn_ctx.d crypto/async/libcrypto-lib-async.d \
+     crypto/seed/libcrypto-lib-seed.d \
+     crypto/ec/curve448/libcrypto-lib-eddsa.d \
+     crypto/asn1/libcrypto-lib-p5_scrypt.d crypto/evp/libcrypto-lib-e_aes.d \
+     crypto/x509/libcrypto-lib-x_crl.d \
+     providers/implementations/keymgmt/libtemplate-lib-template_kmgmt.d \
+     crypto/ts/libcrypto-lib-ts_rsp_sign.d \
+     crypto/evp/libcrypto-lib-legacy_md5_sha1.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_hw.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_ocb.d \
+     providers/implementations/encode_decode/libdefault-lib-ml_kem_codecs.d \
+     providers/implementations/digests/libdefault-lib-sha3_prov.d \
+     crypto/libcrypto-lib-threads_none.d crypto/bn/libcrypto-lib-bn_blind.d \
+     providers/implementations/rands/seeding/libdefault-lib-rand_win.d \
+     providers/common/der/libcommon-lib-der_ec_gen.d \
+     crypto/x509/libcrypto-lib-v3_admis.d \
+     providers/common/der/libcommon-lib-der_ec_sig.d \
+     crypto/sm4/libcrypto-lib-sm4.d crypto/ec/libcrypto-lib-ec_curve.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_chacha20.d \
+     crypto/kdf/libcrypto-lib-kdf_err.d \
+     crypto/rand/libcrypto-lib-rand_deprecated.d \
+     crypto/libcrypto-lib-o_time.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha1_hw.d \
+     crypto/ocsp/libcrypto-lib-ocsp_prn.d \
+     crypto/dso/libcrypto-lib-dso_dlfcn.d \
+     crypto/asn1/libcrypto-lib-asn1_parse.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_ccm_hw.d \
+     crypto/bio/libcrypto-lib-bss_fd.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_epki2pki.d \
+     crypto/property/libcrypto-lib-property.d \
+     providers/implementations/digests/libdefault-lib-ripemd_prov.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_sign.d \
+     providers/implementations/rands/libdefault-lib-drbg.d \
+     crypto/ocsp/libcrypto-lib-ocsp_srv.d \
+     crypto/evp/libcrypto-lib-legacy_md5.d \
+     providers/implementations/keymgmt/libdefault-lib-dh_kmgmt.d \
+     providers/implementations/digests/libdefault-lib-sha2_prov.d \
+     crypto/err/libcrypto-lib-err_all.d crypto/ec/libcrypto-lib-curve25519.d \
+     crypto/evp/libcrypto-lib-bio_ok.d crypto/ct/libcrypto-lib-ct_prn.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_poly1305.d \
+     ssl/statem/libssl-lib-statem_lib.d crypto/ec/libcrypto-lib-ecdh_kdf.d \
+     crypto/evp/libcrypto-lib-legacy_ripemd.d \
+     crypto/asn1/libcrypto-lib-t_spki.d crypto/asn1/libcrypto-lib-t_bitst.d \
+     providers/implementations/encode_decode/libdefault-lib-ml_common_codecs.d \
+     crypto/seed/libcrypto-lib-seed_cbc.d crypto/dh/libcrypto-lib-dh_lib.d \
+     crypto/cms/libcrypto-lib-cms_pwri.d \
+     providers/common/der/libcommon-lib-der_ml_dsa_key.d \
+     crypto/libcrypto-lib-init.d crypto/evp/libcrypto-lib-mac_lib.d \
+     crypto/evp/libcrypto-lib-e_chacha20_poly1305.d \
+     crypto/bn/libcrypto-lib-bn_print.d crypto/bio/libcrypto-lib-bio_sock.d \
+     providers/implementations/keymgmt/libdefault-lib-ecx_kmgmt.d \
+     crypto/x509/libcrypto-lib-v3_ia5.d crypto/md5/libcrypto-lib-md5_one.d \
+     crypto/hpke/libcrypto-lib-hpke.d crypto/modes/libcrypto-lib-wrap128.d \
+     crypto/evp/libcrypto-lib-p_lib.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_matrix.d \
+     crypto/evp/libcrypto-lib-c_allc.d \
+     crypto/libcrypto-lib-threads_pthread.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_ccm.d \
+     crypto/libcrypto-lib-trace.d crypto/evp/libcrypto-lib-evp_rand.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_default.d \
+     crypto/modes/libcrypto-lib-cfb128.d crypto/dh/libcrypto-lib-dh_prn.d \
+     crypto/dh/libcrypto-lib-dh_meth.d \
+     providers/common/libcommon-lib-provider_ctx.d \
+     crypto/libcrypto-lib-param_build.d \
+     providers/implementations/kem/libdefault-lib-ec_kem.d \
+     crypto/pkcs12/libcrypto-lib-p12_decr.d \
+     crypto/cmp/libcrypto-lib-cmp_genm.d crypto/cmp/libcrypto-lib-cmp_http.d \
+     crypto/evp/libcrypto-lib-e_bf.d crypto/ts/libcrypto-lib-ts_req_print.d \
+     crypto/ec/libcrypto-lib-ec_deprecated.d \
+     providers/implementations/kdfs/libdefault-lib-hkdf.d \
+     providers/implementations/keymgmt/libdefault-lib-kdf_legacy_kmgmt.d \
+     crypto/x509/libcrypto-lib-x509_req.d crypto/asn1/libcrypto-lib-x_long.d \
+     crypto/modes/libcrypto-lib-siv128.d \
+     providers/implementations/ciphers/libcommon-lib-ciphercommon_ccm_hw.d \
+     crypto/asn1/libcrypto-lib-a_i2d_fp.d crypto/bio/libcrypto-lib-bf_nbio.d \
+     providers/common/der/libdefault-lib-der_sm2_sig.d \
+     crypto/des/libcrypto-lib-ecb_enc.d crypto/evp/libcrypto-lib-legacy_wp.d \
+     crypto/evp/libcrypto-lib-keymgmt_meth.d \
+     providers/implementations/skeymgmt/libdefault-lib-generic.d \
+     crypto/ec/curve448/arch_32/libcrypto-lib-f_impl32.d \
+     crypto/libcrypto-lib-ebcdic.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_xts.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria_ccm_hw.d \
+     crypto/seed/libcrypto-lib-seed_ecb.d \
+     crypto/evp/libcrypto-lib-ec_support.d \
+     crypto/asn1/libcrypto-lib-tasn_fre.d crypto/asn1/libcrypto-lib-d2i_pr.d \
+     crypto/crmf/libcrypto-lib-crmf_asn.d crypto/ec/libcrypto-lib-ec_cvt.d \
+     crypto/rsa/libcrypto-lib-rsa_pk1.d crypto/x509/libcrypto-lib-x509_err.d \
+     crypto/x509/libcrypto-lib-t_x509.d crypto/cms/libcrypto-lib-cms_att.d \
+     crypto/x509/libcrypto-lib-x509_ext.d crypto/ui/libcrypto-lib-ui_null.d \
+     crypto/rsa/libcrypto-lib-rsa_sp800_56b_gen.d \
+     crypto/conf/libcrypto-lib-conf_lib.d \
+     crypto/x509/libcrypto-lib-v3_genn.d crypto/pem/libcrypto-lib-pvkfmt.d \
+     providers/libcrypto-lib-nullprov.d crypto/sm2/libcrypto-lib-sm2_err.d \
+     crypto/asn1/libcrypto-lib-x_info.d providers/libcrypto-lib-baseprov.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes_default_hw.d \
+     crypto/store/libcrypto-lib-store_meth.d \
+     crypto/asn1/libcrypto-lib-d2i_pu.d crypto/bf/libcrypto-lib-bf_cfb64.d \
+     crypto/libcrypto-lib-params_idx.d \
+     crypto/ffc/libcrypto-lib-ffc_params_validate.d \
+     crypto/ec/libcrypto-lib-eck_prn.d crypto/bn/libcrypto-lib-bn_exp.d \
+     crypto/dsa/libcrypto-lib-dsa_err.d \
+     crypto/dso/libcrypto-lib-dso_openssl.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_ntt.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_ocb_hw.d \
+     crypto/bio/libcrypto-lib-bio_meth.d crypto/ui/libcrypto-lib-ui_lib.d \
+     crypto/des/libcrypto-lib-set_key.d crypto/dsa/libcrypto-lib-dsa_ossl.d \
+     crypto/libcrypto-lib-ex_data.d \
+     providers/implementations/keymgmt/libdefault-lib-ml_kem_kmgmt.d \
+     ssl/libssl-lib-tls13_enc.d crypto/libcrypto-lib-provider_core.d \
+     crypto/cms/libcrypto-lib-cms_err.d \
+     crypto/bn/asm/libcrypto-lib-x86_64-gcc.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv.d \
+     crypto/conf/libcrypto-lib-conf_sap.d \
+     crypto/x509/libcrypto-lib-x509type.d crypto/aes/libcrypto-lib-aes_ofb.d \
+     crypto/x509/libcrypto-lib-v3_pmaps.d \
+     crypto/modes/libcrypto-lib-ctr128.d \
+     providers/implementations/signature/libdefault-lib-ml_dsa_sig.d \
+     crypto/evp/libcrypto-lib-legacy_md4.d crypto/asn1/libcrypto-lib-a_int.d \
+     providers/implementations/digests/libdefault-lib-md5_sha1_prov.d \
+     providers/implementations/rands/seeding/libdefault-lib-rand_unix.d \
+     crypto/x509/libcrypto-lib-x_attrib.d \
+     crypto/evp/libcrypto-lib-evp_utils.d crypto/thread/libcrypto-lib-api.d \
+     providers/implementations/ciphers/libcommon-lib-ciphercommon_block.d \
+     crypto/libcrypto-lib-der_writer.d crypto/cms/libcrypto-lib-cms_io.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_xts.d \
+     providers/implementations/rands/libdefault-lib-drbg_ctr.d \
+     crypto/bf/libcrypto-lib-bf_skey.d \
+     crypto/async/arch/libcrypto-lib-async_null.d \
+     providers/implementations/kem/libdefault-lib-ml_kem_kem.d \
+     crypto/des/libcrypto-lib-cbc_cksm.d crypto/x509/libcrypto-lib-v3_utl.d \
+     crypto/rsa/libcrypto-lib-rsa_backend.d \
+     providers/implementations/macs/libdefault-lib-siphash_prov.d \
+     crypto/bf/libcrypto-lib-bf_ofb64.d \
+     crypto/x509/libcrypto-lib-x509_trust.d \
+     crypto/evp/libcrypto-lib-e_null.d crypto/ec/libcrypto-lib-ecx_backend.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_der2key.d \
+     crypto/evp/libcrypto-lib-keymgmt_lib.d \
+     providers/common/der/libcommon-lib-der_rsa_gen.d \
+     crypto/libcrypto-lib-mem_sec.d \
+     crypto/slh_dsa/libcrypto-lib-slh_hypertree.d \
+     crypto/dh/libcrypto-lib-dh_ameth.d \
+     crypto/property/libcrypto-lib-property_query.d \
+     crypto/x509/libcrypto-lib-x_name.d crypto/ec/libcrypto-lib-ec_err.d \
+     crypto/asn1/libcrypto-lib-a_print.d crypto/bn/libcrypto-lib-bn_err.d \
+     crypto/asn1/libcrypto-lib-t_pkey.d ssl/libssl-lib-ssl_txt.d \
+     providers/implementations/signature/libdefault-lib-slh_dsa_sig.d \
+     crypto/ui/libcrypto-lib-ui_util.d \
+     crypto/encode_decode/libcrypto-lib-encoder_pkey.d \
+     crypto/des/libcrypto-lib-fcrypt.d crypto/conf/libcrypto-lib-conf_err.d \
+     crypto/x509/libcrypto-lib-v3_enum.d \
+     crypto/x509/libcrypto-lib-v3_usernotice.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_tdes.d \
+     crypto/bn/libcrypto-lib-bn_exp2.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria_ccm.d \
+     ssl/libssl-lib-tls_depr.d crypto/hmac/libcrypto-lib-hmac.d \
+     crypto/ts/libcrypto-lib-ts_rsp_utils.d \
+     crypto/rsa/libcrypto-lib-rsa_pss.d ssl/libssl-lib-d1_lib.d \
+     crypto/x509/libcrypto-lib-x_all.d crypto/asn1/libcrypto-lib-f_string.d \
+     crypto/bn/libcrypto-lib-bn_add.d crypto/libcrypto-lib-indicator_core.d \
+     crypto/cms/libcrypto-lib-cms_smime.d crypto/evp/libcrypto-lib-kdf_lib.d \
+     crypto/asn1/libcrypto-lib-a_strnid.d crypto/dsa/libcrypto-lib-dsa_key.d \
+     providers/implementations/exchange/libdefault-lib-kdf_exch.d \
+     crypto/asn1/libcrypto-lib-n_pkey.d \
+     crypto/whrlpool/libcrypto-lib-wp_dgst.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm.d \
+     crypto/ec/libcrypto-lib-ec_pmeth.d ssl/libssl-lib-ssl_err_legacy.d \
+     crypto/asn1/libcrypto-lib-nsseq.d crypto/sm2/libcrypto-lib-sm2_sign.d \
+     crypto/x509/libcrypto-lib-v3_pcons.d \
+     crypto/cmp/libcrypto-lib-cmp_status.d \
+     ssl/quic/libssl-lib-quic_tls_api.d crypto/bio/libcrypto-lib-bio_sock2.d \
+     providers/implementations/encode_decode/libdefault-lib-encode_key2blob.d \
+     providers/implementations/keymgmt/libdefault-lib-mac_legacy_kmgmt.d \
+     providers/implementations/kdfs/libdefault-lib-pbkdf2.d \
+     crypto/x509/libcrypto-lib-x509_set.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_camellia_hw.d \
+     crypto/libcrypto-lib-provider_conf.d \
+     crypto/x509/libcrypto-lib-pcy_cache.d \
+     crypto/evp/libcrypto-lib-exchange.d \
+     crypto/x509/libcrypto-lib-pcy_tree.d crypto/bn/libcrypto-lib-rsaz_exp.d \
+     crypto/pem/libcrypto-lib-pem_sign.d \
+     crypto/asn1/libcrypto-lib-x_bignum.d \
+     crypto/store/libcrypto-lib-store_strings.d \
+     crypto/x509/libcrypto-lib-v3_bitst.d crypto/ess/libcrypto-lib-ess_err.d \
+     crypto/sha/libcrypto-lib-sha512.d crypto/dh/libcrypto-lib-dh_rfc5114.d \
+     crypto/encode_decode/libcrypto-lib-decoder_pkey.d \
+     crypto/ct/libcrypto-lib-ct_sct.d \
+     providers/implementations/macs/libdefault-lib-blake2s_mac.d \
+     ssl/record/methods/libssl-lib-tls_multib.d \
+     providers/implementations/kdfs/libdefault-lib-scrypt.d \
+     crypto/x509/libcrypto-lib-v3_authattid.d \
+     crypto/evp/libcrypto-lib-pmeth_gn.d \
+     crypto/objects/libcrypto-lib-obj_dat.d \
+     crypto/libcrypto-lib-provider_child.d \
+     crypto/ec/curve448/libcrypto-lib-curve448.d \
+     crypto/bio/libcrypto-lib-bss_mem.d crypto/libcrypto-lib-asn1_dsa.d \
+     crypto/dsa/libcrypto-lib-dsa_backend.d \
+     crypto/dsa/libcrypto-lib-dsa_check.d \
+     crypto/des/libcrypto-lib-ofb64ede.d \
+     crypto/encode_decode/libcrypto-lib-encoder_lib.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aria.d \
+     crypto/x509/libcrypto-lib-v3_pci.d crypto/ct/libcrypto-lib-ct_log.d \
+     crypto/aria/libcrypto-lib-aria.d \
+     crypto/property/libcrypto-lib-defn_cache.d \
+     crypto/evp/libcrypto-lib-evp_err.d \
+     providers/implementations/keymgmt/libdefault-lib-slh_dsa_kmgmt.d \
+     crypto/x509/libcrypto-lib-t_crl.d crypto/sha/libcrypto-lib-sha1dgst.d \
+     crypto/camellia/libcrypto-lib-cmll_cfb.d \
+     crypto/x509/libcrypto-lib-v3_battcons.d \
+     crypto/bio/libcrypto-lib-bf_buff.d crypto/pem/libcrypto-lib-pem_oth.d \
+     crypto/pkcs7/libcrypto-lib-pkcs7err.d crypto/dh/libcrypto-lib-dh_key.d \
+     crypto/ocsp/libcrypto-lib-v3_ocsp.d crypto/asn1/libcrypto-lib-i2d_evp.d \
+     crypto/x509/libcrypto-lib-v3_aaa.d crypto/x509/libcrypto-lib-v3_asid.d \
+     providers/implementations/digests/libdefault-lib-null_prov.d \
+     crypto/bn/libcrypto-lib-bn_conv.d crypto/rsa/libcrypto-lib-rsa_gen.d \
+     crypto/libcrypto-lib-sleep.d \
+     providers/implementations/ciphers/libcommon-lib-ciphercommon_hw.d \
+     crypto/objects/libcrypto-lib-obj_err.d \
+     crypto/slh_dsa/libcrypto-lib-slh_fors.d \
+     providers/implementations/digests/libdefault-lib-blake2_prov.d \
+     providers/implementations/macs/libdefault-lib-kmac_prov.d \
+     crypto/bio/libcrypto-lib-bss_core.d crypto/x509/libcrypto-lib-x_x509.d \
+     crypto/asn1/libcrypto-lib-a_utf8.d crypto/ec/libcrypto-lib-ec_key.d \
+     crypto/libcrypto-lib-quic_vlint.d crypto/libcrypto-lib-cpt_err.d \
+     crypto/libcrypto-lib-context.d \
+     providers/implementations/encode_decode/libdefault-lib-decode_pvk2key.d \
+     crypto/conf/libcrypto-lib-conf_mall.d \
+     crypto/bio/libcrypto-lib-ossl_core_bio.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_cbc_hmac_sha.d \
+     ssl/record/methods/libssl-lib-ssl3_meth.d \
+     crypto/asn1/libcrypto-lib-a_type.d \
+     crypto/slh_dsa/libcrypto-lib-slh_params.d \
+     crypto/thread/arch/libcrypto-lib-thread_win.d \
+     crypto/libcrypto-lib-params_from_text.d \
+     providers/implementations/signature/libdefault-lib-ecdsa_sig.d \
+     crypto/modes/libcrypto-lib-ccm128.d crypto/idea/libcrypto-lib-i_ofb64.d \
+     crypto/x509/libcrypto-lib-v3_pku.d \
+     providers/common/der/libcommon-lib-der_rsa_key.d \
+     crypto/modes/libcrypto-lib-cbc128.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_gcm_siv_polyval.d \
+     crypto/libcrypto-lib-o_str.d crypto/ec/libcrypto-lib-ec_backend.d \
+     crypto/rc2/libcrypto-lib-rc2_cbc.d crypto/cms/libcrypto-lib-cms_ess.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_hw.d \
+     crypto/evp/libcrypto-lib-e_camellia.d \
+     crypto/ec/libcrypto-lib-ecp_nistz256.d \
+     providers/implementations/encode_decode/libdefault-lib-encode_key2text.d \
+     crypto/sha/libcrypto-lib-sha1_one.d crypto/libcrypto-lib-o_init.d \
+     crypto/bn/libcrypto-lib-bn_mul.d crypto/dh/libcrypto-lib-dh_depr.d \
+     crypto/evp/libcrypto-lib-p5_crpt.d ssl/statem/libssl-lib-extensions.d \
+     crypto/x509/libcrypto-lib-v3_akid.d \
+     crypto/ripemd/libcrypto-lib-rmd_dgst.d \
+     crypto/seed/libcrypto-lib-seed_ofb.d \
+     crypto/evp/libcrypto-lib-pmeth_lib.d ssl/libssl-lib-s3_lib.d \
+     crypto/x509/libcrypto-lib-t_acert.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_encoders.d \
+     crypto/x509/libcrypto-lib-v3err.d \
+     crypto/pkcs12/libcrypto-lib-p12_sbag.d \
+     providers/common/libdefault-lib-provider_seeding.d \
+     crypto/bio/libcrypto-lib-bss_dgram_pair.d \
+     crypto/asn1/libcrypto-lib-tasn_new.d \
+     ssl/record/methods/libssl-lib-tlsany_meth.d \
+     providers/implementations/encode_decode/libdefault-lib-encode_key2any.d \
+     crypto/libcrypto-lib-ctype.d crypto/bn/libcrypto-lib-bn_mont.d \
+     crypto/evp/libcrypto-lib-p_sign.d crypto/evp/libcrypto-lib-p_enc.d \
+     crypto/libcrypto-lib-sparse_array.d crypto/cms/libcrypto-lib-cms_cd.d \
+     crypto/thread/libcrypto-lib-internal.d \
+     crypto/thread/arch/libcrypto-lib-thread_posix.d \
+     ssl/record/libssl-lib-rec_layer_s3.d \
+     providers/implementations/macs/libdefault-lib-gmac_prov.d \
+     crypto/evp/libcrypto-lib-asymcipher.d crypto/evp/libcrypto-lib-m_null.d \
+     crypto/lhash/libcrypto-lib-lhash.d crypto/dsa/libcrypto-lib-dsa_gen.d \
+     crypto/property/libcrypto-lib-property_parse.d \
+     providers/implementations/encode_decode/libdefault-lib-ml_dsa_codecs.d \
+     crypto/md4/libcrypto-lib-md4_one.d crypto/cast/libcrypto-lib-c_ofb64.d \
+     crypto/x509/libcrypto-lib-x509_d2.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_siv_hw.d \
+     crypto/txt_db/libcrypto-lib-txt_db.d \
+     crypto/cast/libcrypto-lib-c_cfb64.d \
+     crypto/store/libcrypto-lib-store_register.d \
+     crypto/slh_dsa/libcrypto-lib-slh_wots.d \
+     crypto/des/libcrypto-lib-ecb3_enc.d crypto/evp/libcrypto-lib-evp_pbe.d \
+     ssl/libssl-lib-ssl_utst.d ssl/libssl-lib-ssl_mcnf.d \
+     crypto/asn1/libcrypto-lib-asn_mime.d crypto/evp/libcrypto-lib-e_sm4.d \
+     providers/implementations/asymciphers/libdefault-lib-sm2_enc.d \
+     crypto/x509/libcrypto-lib-x509_meth.d \
+     crypto/encode_decode/libcrypto-lib-encoder_meth.d \
+     crypto/asn1/libcrypto-lib-bio_asn1.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes_ccm.d \
+     crypto/x509/libcrypto-lib-x509_obj.d crypto/libcrypto-lib-uid.d \
+     crypto/evp/libcrypto-lib-pbe_scrypt.d \
+     crypto/rsa/libcrypto-lib-rsa_sign.d crypto/cmp/libcrypto-lib-cmp_err.d \
+     crypto/rc2/libcrypto-lib-rc2_ecb.d crypto/crmf/libcrypto-lib-crmf_lib.d \
+     crypto/dso/libcrypto-lib-dso_dl.d crypto/des/libcrypto-lib-qud_cksm.d \
+     crypto/cmac/libcrypto-lib-cmac.d crypto/evp/libcrypto-lib-encode.d \
+     ssl/libssl-lib-ssl_sess.d crypto/evp/libcrypto-lib-mac_meth.d \
+     crypto/evp/libcrypto-lib-e_idea.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_key_compress.d \
+     crypto/srp/libcrypto-lib-srp_vfy.d crypto/asn1/libcrypto-lib-a_sign.d \
+     crypto/ts/libcrypto-lib-ts_conf.d crypto/bn/libcrypto-lib-bn_mod.d \
+     ssl/record/methods/libssl-lib-dtls_meth.d \
+     providers/implementations/ciphers/libdefault-lib-ciphercommon_gcm.d \
+     crypto/aes/libcrypto-lib-aes_misc.d crypto/libcrypto-lib-cversion.d \
+     crypto/http/libcrypto-lib-http_err.d \
+     crypto/slh_dsa/libcrypto-lib-slh_dsa_key.d \
+     ssl/record/libssl-lib-rec_layer_d1.d \
+     crypto/evp/libcrypto-lib-p5_crpt2.d \
+     crypto/ui/libcrypto-lib-ui_openssl.d \
+     crypto/modes/libcrypto-lib-ofb128.d \
+     crypto/asn1/libcrypto-lib-tasn_enc.d \
+     crypto/hashtable/libcrypto-lib-hashfunc.d \
+     crypto/pkcs12/libcrypto-lib-p12_key.d \
+     crypto/buffer/libcrypto-lib-buf_err.d \
+     crypto/asn1/libcrypto-lib-a_d2i_fp.d \
+     crypto/asn1/libcrypto-lib-a_mbstr.d \
+     providers/common/libdefault-lib-capabilities.d \
+     ssl/libssl-lib-ssl_conf.d crypto/property/libcrypto-lib-property_err.d \
+     crypto/stack/libcrypto-lib-stack.d crypto/asn1/libcrypto-lib-a_octet.d \
+     crypto/dso/libcrypto-lib-dso_win32.d \
+     crypto/dsa/libcrypto-lib-dsa_ameth.d \
+     crypto/x509/libcrypto-lib-pcy_data.d \
+     crypto/rand/libcrypto-lib-rand_uniform.d \
+     crypto/evp/libcrypto-lib-bio_b64.d \
+     providers/implementations/signature/libdefault-lib-mac_legacy_sig.d \
+     crypto/evp/libcrypto-lib-e_aria.d ssl/libssl-lib-t1_lib.d \
+     crypto/aes/libcrypto-lib-aes_ecb.d \
+     crypto/pkcs12/libcrypto-lib-p12_kiss.d \
+     crypto/asn1/libcrypto-lib-a_verify.d crypto/bio/libcrypto-lib-bio_cb.d \
+     crypto/cmp/libcrypto-lib-cmp_hdr.d \
+     providers/implementations/kem/libdefault-lib-rsa_kem.d \
+     crypto/bio/libcrypto-lib-bf_readbuff.d \
+     crypto/asn1/libcrypto-lib-a_object.d \
+     crypto/err/libcrypto-lib-err_mark.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_sm4_gcm_hw.d \
+     crypto/bn/libcrypto-lib-bn_gf2m.d \
+     providers/implementations/ciphers/libdefault-lib-ciphercommon.d \
+     providers/common/der/libcommon-lib-der_slh_dsa_gen.d \
+     crypto/ec/curve448/libcrypto-lib-scalar.d \
+     crypto/store/libcrypto-lib-store_lib.d \
+     crypto/ec/libcrypto-lib-ecdsa_vrf.d \
+     ssl/statem/libssl-lib-extensions_clnt.d \
+     crypto/cmp/libcrypto-lib-cmp_vfy.d crypto/ts/libcrypto-lib-ts_asn1.d \
+     crypto/x509/libcrypto-lib-v3_bcons.d \
+     crypto/x509/libcrypto-lib-x509rset.d crypto/bn/libcrypto-lib-bn_const.d \
+     ssl/quic/libssl-lib-quic_tls.d crypto/rbtree/libcrypto-lib-rbtree.d \
+     crypto/evp/libcrypto-lib-dsa_ctrl.d crypto/idea/libcrypto-lib-i_cfb64.d \
+     crypto/ml_dsa/libcrypto-lib-ml_dsa_key.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_chacha20_poly1305_hw.d \
+     crypto/ocsp/libcrypto-lib-ocsp_err.d crypto/bn/libcrypto-lib-bn_mpi.d \
+     crypto/libcrypto-lib-packet.d crypto/asn1/libcrypto-lib-a_dup.d \
+     crypto/hashtable/libcrypto-lib-hashtable.d ssl/libssl-lib-ssl_asn1.d \
+     crypto/ec/libcrypto-lib-ecp_smpl.d \
+     crypto/ocsp/libcrypto-lib-ocsp_http.d crypto/sha/libcrypto-lib-sha256.d \
+     crypto/async/arch/libcrypto-lib-async_posix.d \
+     crypto/asn1/libcrypto-lib-x_int64.d crypto/ec/libcrypto-lib-ecp_mont.d \
+     crypto/ts/libcrypto-lib-ts_err.d crypto/evp/libcrypto-lib-evp_enc.d \
+     crypto/libcrypto-lib-self_test_core.d \
+     crypto/idea/libcrypto-lib-i_skey.d \
+     crypto/pkcs12/libcrypto-lib-p12_asn.d \
+     providers/implementations/kdfs/libdefault-lib-x942kdf.d \
+     crypto/ec/libcrypto-lib-ecp_oct.d \
+     providers/implementations/ciphers/libdefault-lib-cipher_aes.d \
+     crypto/rsa/libcrypto-lib-rsa_pmeth.d \
+     crypto/ffc/libcrypto-lib-ffc_params.d \
+     crypto/camellia/libcrypto-lib-cmll_ctr.d \
+     crypto/lhash/libcrypto-lib-lh_stats.d
 
 GENERATED_MANDATORY=OpenSSLConfigVersion.cmake crypto/params_idx.c \
                     exporters/OpenSSLConfigVersion.cmake \
@@ -2318,7 +2321,7 @@ ECHO = echo
 # ASFLAGS for this reason.
 
 CROSS_COMPILE=
-CC=$(CROSS_COMPILE)gcc
+CC=$(CROSS_COMPILE)cc
 CXX=$(CROSS_COMPILE)g++
 CPPFLAGS=-D_FORTIFY_SOURCE=2
 CFLAGS=-Wall -O3 -fPIC -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -U_FORTIFY_SOURCE

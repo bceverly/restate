@@ -7,8 +7,10 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -127,8 +129,61 @@ static void case_log_at_exit(void)
     }
 }
 
+/*
+ * A write into a pipe nobody reads any more, in a case: SIGPIPE would end the
+ * run there and then, saying only "Broken pipe" and nothing of where, as it
+ * once did in an openSUSE Build Service build's %check. Caught instead, it
+ * names the case, the write fails with EPIPE for the case to see, and it
+ * counts as a failure. A handler, not SIG_IGN: a program the tests start
+ * has SIGPIPE as it should, since exec resets a caught signal.
+ */
+#ifndef _WIN32
+static volatile sig_atomic_t pipes_broken = 0;
+static int                   broken_fd = -1;
+
+static void on_sigpipe(int sig)
+{
+    static const char head[] = "  \033[91mFAIL\033[0m ";
+    static const char tail[] = "\n    SIGPIPE: a write into a pipe whose reader had gone\n";
+    const char       *name = rs_test_case;
+
+    (void)sig;
+    pipes_broken = 1;
+    if (broken_fd >= 0)
+    {
+        (void)!write(broken_fd, head, sizeof(head) - 1);
+        (void)!write(broken_fd, name, strlen(name));
+        (void)!write(broken_fd, tail, sizeof(tail) - 1);
+    }
+}
+
+static void catch_sigpipe(int fd)
+{
+    struct sigaction sa;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_sigpipe;
+    (void)sigemptyset(&sa.sa_mask);
+    broken_fd = fd;
+    (void)sigaction(SIGPIPE, &sa, NULL);
+}
+#endif
+
+/* A SIGPIPE in the case just ended, counted as its failure. */
+static void count_broken_pipe(void)
+{
+#ifndef _WIN32
+    if (pipes_broken)
+    {
+        pipes_broken = 0;
+        rs_test_failures++;
+    }
+#endif
+}
+
 void rs_test_begin(const char *name)
 {
+    count_broken_pipe();
     case_log_end();
     rs_test_case = name;
     case_count++;
@@ -402,6 +457,9 @@ int main(int argc, char **argv)
     {
         (void)atexit(case_log_at_exit);
     }
+#ifndef _WIN32
+    catch_sigpipe(report ? fileno(report) : STDERR_FILENO);
+#endif
     (void)printf("restate unit tests\n");
 
     RUN(util);
@@ -466,6 +524,7 @@ int main(int argc, char **argv)
 #endif
     RUN(cmd);
 
+    count_broken_pipe();
     case_log_end();
     if (case_log >= 0)
     {

@@ -24,8 +24,10 @@ BuildRequires:  bash
 BuildRequires:  gcc
 BuildRequires:  make
 # The systemd macros: in systemd itself on openEuler, which has no
-# systemd-rpm-macros.
-%if 0%{?openEuler}
+# systemd-rpm-macros. openEuler's rpm defines openEuler; the openSUSE Build
+# Service, which reads BuildRequires with only its project config's macros,
+# has openeuler_version instead.
+%if 0%{?openEuler} || 0%{?openeuler_version}
 BuildRequires:  systemd
 %else
 BuildRequires:  systemd-rpm-macros

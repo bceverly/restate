@@ -99,7 +99,9 @@
 #   COPR_PROJECT        bceverly/restate: made on COPR, with the chroots it is
 #                       to build for (Fedora, EPEL 8, 9 and 10, openSUSE...)
 #   OBS_PROJECT         home:OBS_USERNAME: holding a package named restate,
-#                       with the repositories it is to build for
+#                       with the repositories it is to build for. The
+#                       release notes link home:bryaneverly unless this is
+#                       set, as they cannot name a secret.
 #
 # ---------------------------------------------------------------------------
 # What the Debian apt repository needs configured
@@ -1048,7 +1050,9 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           V: ${{ needs.build.outputs.version }}
           COPR: ${{ vars.COPR_PROJECT || 'bceverly/restate' }}
-          OBS: ${{ vars.OBS_PROJECT || 'home:bceverly' }}
+          # Written out, not home:$OBS_USERNAME as the obs job has it: a
+          # secret in the release notes would be published as ***.
+          OBS: ${{ vars.OBS_PROJECT || 'home:bryaneverly' }}
         run: |
           set -eu
           OBS_URL="$(printf '%s' "$OBS" | sed 's/:/%3A/g')"
