@@ -4,7 +4,10 @@
 # restate's Arch Linux packages. scripts/build-arch.sh writes PKGBUILD from
 # this, with the version from VERSION, the release's tarball beside it and
 # its SHA-256, and builds it with makepkg; the release workflow builds it on
-# Arch and installs, checks and removes it there first.
+# Arch and installs, checks and removes it there first. The release's `aur`
+# job pushes the same PKGBUILD, and its .SRCINFO, to the AUR, where makepkg
+# downloads the tarball from the release instead: a file of the source's name
+# beside the PKGBUILD is used as it is, so the local build downloads nothing.
 #
 # Maintainer: Bryan C. Everly <bryan@theeverlys.com>
 pkgbase=restate
@@ -20,7 +23,7 @@ license=('BSD-2-Clause' 'Apache-2.0')
 makedepends=(perl)
 # The release attaches the packages alone; a debug package would be a third.
 options=(!debug)
-source=("$pkgbase-$pkgver.tar.gz")
+source=("$pkgbase-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgbase-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
 
 # The Makefile appends its own flags to makepkg's CFLAGS, which it exports.

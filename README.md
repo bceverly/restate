@@ -2894,6 +2894,14 @@ On Arch Linux, x86_64, from the package attached to each release, built with
 sudo pacman -U restate-VERSION-1-archlinux-x86_64.pkg.tar.zst
 ```
 
+Or from the AUR, which each release updates (package base `restate`), built
+on the machine from the release's tarball, x86_64 or aarch64:
+
+```bash
+git clone https://aur.archlinux.org/restate.git
+cd restate && makepkg -si      # or an AUR helper: yay -S restate
+```
+
 It puts `restate` in `/usr/bin`, Arch's sbin being bin, its manual in section
 8 and its hooks in `/usr/libexec/restate/hooks`, and brings `gnupg` for
 `gpgv`; `curl` and `pigz` are optional dependencies, and the `restate-job@`
@@ -3024,6 +3032,7 @@ sudo dnf install restate-proxy                     # Fedora, EL, from COPR
 pkg add restate-proxy-VERSION-freebsd-15.1-amd64.pkg  # FreeBSD (OpenBSD and NetBSD as restate's)
 apk add --allow-untrusted restate-proxy-VERSION-r0-alpine3.25-x86_64.apk
 sudo pacman -U restate-proxy-VERSION-1-archlinux-x86_64.pkg.tar.zst  # Arch Linux
+yay -S restate-proxy                               # Arch Linux, from the AUR
 sudo installer -pkg restate-VERSION-macos-universal.pkg -target /  # macOS, with restate
 ```
 

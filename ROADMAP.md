@@ -1044,8 +1044,8 @@ aarch64 natively and on the others under QEMU:
       SysManage checks its own
 - [x] Arch Linux packages, restate and restate-proxy, x86_64, built with
       makepkg on Arch, installed and removed there first, and attached to the
-      release; `make arch-pkg` by hand. Not in the AUR yet: that needs an AUR
-      account and its SSH key as a repository secret
+      release; `make arch-pkg` by hand. Pushed to the AUR (package base
+      restate) by each release's `aur` job, with the AUR_SSH_KEY secret
 - [x] A Homebrew formula in the `bceverly/homebrew-tap` tap -- discontinued
       after 3.5.0.3 (2026-11-30): Homebrew's files are its user's, and
       restate runs as root. In its place, an unsigned macOS installer
@@ -1055,12 +1055,13 @@ aarch64 natively and on the others under QEMU:
 - [ ] restate-proxy as a launchd daemon on macOS: the package installs the
       program alone, with no user or service for it
 - [ ] FreeBSD port, OpenBSD port, NetBSD pkgsrc
-- [ ] Debian itself, as against Ubuntu's PPA, and Arch (the AUR). Each
+- [ ] Debian itself, as against Ubuntu's PPA. Each
       release now carries .debs for Debian 12 and 13, amd64 and arm64, built,
       linted and installed there (2026-11-13), and restate's own signed apt
       repository on GitHub Pages serves them, a suite for each release,
       installed from before it is published (2026-11-14); Debian's own
-      archive, which needs a sponsor, and the AUR are still to come
+      archive, which needs a sponsor, is still to come (the AUR came
+      2026-12-16: see above)
 
 ## Later
 

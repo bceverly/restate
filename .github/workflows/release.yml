@@ -54,6 +54,8 @@
 #            chroot the project has
 #   obs      the tarball and spec committed to the openSUSE Build Service,
 #            which builds them for every repository the project has
+#   aur      the PKGBUILD and its .SRCINFO pushed to the AUR (package base
+#            restate), which downloads the tarball from the release
 #   apt      the Debian packages added to the apt repository GitHub Pages
 #            serves, indexed and signed (scripts/apt-repo.sh), then installed
 #            from with apt on clean Debian 12 and 13 before it is published
@@ -63,7 +65,7 @@
 # builds but does not install never reaches a repository: an upload there
 # cannot be withdrawn, only superseded by a higher version. `apt` needs
 # `publish`, so the repository never offers a version the release does not
-# have.
+# have; `aur` needs it too, since the PKGBUILD downloads from the release.
 # The BSD ports come later; see ROADMAP.md.
 #
 # ---------------------------------------------------------------------------
@@ -102,6 +104,14 @@
 #                       with the repositories it is to build for. The
 #                       release notes link home:bryaneverly unless this is
 #                       set, as they cannot name a secret.
+#
+# ---------------------------------------------------------------------------
+# What the AUR needs configured
+# ---------------------------------------------------------------------------
+# Secret:
+#   AUR_SSH_KEY         the private half of an SSH key whose public half is
+#                       on the AUR account (aur.archlinux.org > My Account >
+#                       SSH Public Key); a key for this alone
 #
 # ---------------------------------------------------------------------------
 # What the Debian apt repository needs configured
@@ -693,8 +703,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # fail-fast off: a job canceled after it started is a real failure to
+    # rerun-runner-failures.yml, so one processor's job that gets no runner
+    # must not cancel the other's, or the run is never retried.
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - arch: arm64
@@ -826,8 +839,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # fail-fast off, as macos-stage's: hosted Windows on Arm runs short too.
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
@@ -1795,3 +1809,143 @@ jobs:
           done
           echo "::warning::OBS is still building; it publishes each repository when it is done"
 
+
+  # ==========================================================================
+  # The AUR: the PKGBUILD the arch job built with, and its .SRCINFO, pushed
+  # to ssh://aur@aur.archlinux.org/restate.git -- package base restate, the
+  # packages restate and restate-proxy. Pushing to a package base the AUR
+  # does not have yet makes it, so the first release needs no step by hand.
+  # After publish: the PKGBUILD downloads the tarball from the release, which
+  # must have it, and the tarball there must be the one built here. Only when
+  # the release holds the Arch package: the arch job may fail without failing
+  # the release, and a PKGBUILD that did not build on Arch is not pushed.
+  # As SysManage's aur job: an AUR down for maintenance is a warning, not a
+  # failure (the next release catches it up); a refused key is a failure.
+  #
+  # Secret: AUR_SSH_KEY, the private half of an SSH key whose public half is
+  # on the AUR account (https://aur.archlinux.org/account/, "SSH Public
+  # Key"). The AUR's host key is pinned below (its fingerprint is on
+  # https://aur.archlinux.org/).
+  aur:
+    name: Push the PKGBUILD to the AUR
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The template alone: nothing else of the tree is wanted here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          path: src
+          sparse-checkout: packaging/arch/PKGBUILD.in
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source
+
+      - name: Write the PKGBUILD and its .SRCINFO
+        id: render
+        env:
+          V: ${{ needs.build.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          base="https://github.com/$REPO/releases/download/v$V"
+          if ! curl -fsSIL --max-time 60 -o /dev/null "$base/restate-$V-1-archlinux-x86_64.pkg.tar.zst"; then
+            echo "::warning::The release has no Arch package (the arch job failed): the AUR keeps the last version"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The tarball makepkg will download: the one built here, or the
+          # checksum would not be its.
+          rm -f released.tar.gz
+          for delay in 15 45 0; do
+            curl -fsSL --max-time 300 -o released.tar.gz "$base/restate-$V.tar.gz" && break
+            rm -f released.tar.gz
+            [ "$delay" -gt 0 ] && sleep "$delay"
+          done
+          [ -s released.tar.gz ] || { echo "::error::could not download $base/restate-$V.tar.gz"; exit 1; }
+          sum="$(sha256sum released.tar.gz | cut -d' ' -f1)"
+          built="$(sha256sum "source/restate-$V.tar.gz" | cut -d' ' -f1)"
+          [ "$sum" = "$built" ] || { echo "::error::the release's tarball is not the one built here ($sum, not $built)"; exit 1; }
+          mkdir -p aur-stage
+          sed -e "s|@VERSION@|$V|g" -e "s|@SHA256@|$sum|g" \
+            src/packaging/arch/PKGBUILD.in > aur-stage/PKGBUILD
+          # makepkg will not run as root: a user of its own in the container,
+          # reading the PKGBUILD from a mount it cannot write, the .SRCINFO
+          # on its stdout.
+          for delay in 15 45 0; do
+            docker pull archlinux:base-devel > /dev/null && break
+            [ "$delay" -gt 0 ] && sleep "$delay"
+          done
+          docker run --rm -v "$PWD/aur-stage:/in:ro" archlinux:base-devel sh -c '
+            set -e
+            useradd -m builder
+            cp /in/PKGBUILD /home/builder/
+            cd /home/builder
+            runuser -u builder -- makepkg --printsrcinfo' > aur-stage/.SRCINFO
+          grep -q "pkgver = $V" aur-stage/.SRCINFO || { echo "::error::no .SRCINFO for $V"; cat aur-stage/.SRCINFO; exit 1; }
+          cat aur-stage/PKGBUILD aur-stage/.SRCINFO
+          echo "push=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push them
+        if: steps.render.outputs.push == 'true'
+        env:
+          V: ${{ needs.build.outputs.version }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "${AUR_SSH_KEY:-}" ]; then
+            echo "::error::AUR_SSH_KEY must be set: see this job's comment in this workflow"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/aur-key"
+          hosts="$RUNNER_TEMP/aur-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$AUR_SSH_KEY" > "$key"
+          printf '%s\n' 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519"
+          ok=0
+          for delay in 30 90 0; do
+            rm -rf aur
+            if git clone ssh://aur@aur.archlinux.org/restate.git aur 2> clone.err; then
+              ok=1
+              break
+            fi
+            cat clone.err
+            [ "$delay" -gt 0 ] && sleep "$delay"
+          done
+          if [ "$ok" -ne 1 ]; then
+            # Down for maintenance, or not answering: not ours to fix, and
+            # the next release catches the AUR up. Anything else (a key the
+            # AUR refuses, a host key that changed) is.
+            if grep -Eqi 'maintenance|timed out|Connection refused|Could not resolve|Network is unreachable' clone.err; then
+              {
+                echo "### AUR push skipped: aur.archlinux.org was not answering"
+                echo
+                echo "This release, $V, is not on the AUR; the next release's push catches it up."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::aur.archlinux.org was not answering: the AUR keeps the last version"
+              exit 0
+            fi
+            echo "::error::the AUR refused the clone: is AUR_SSH_KEY's public half on the AUR account?"
+            exit 1
+          fi
+          cp aur-stage/PKGBUILD aur-stage/.SRCINFO aur/
+          cd aur
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "The AUR already has $V."
+            exit 0
+          fi
+          git commit -q -m "restate $V"
+          git push origin HEAD:master
+          echo "https://aur.archlinux.org/pkgbase/restate now has $V."

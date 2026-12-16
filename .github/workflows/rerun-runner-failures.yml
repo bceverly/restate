@@ -1,0 +1,125 @@
+# Copyright (c) 2026 Bryan C. Everly
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Rerun a CI or release run that failed only because GitHub gave a job no
+# runner. As SysManage's workflow of the same name does for its own.
+#
+# GitHub's hosted macOS pool runs short: jobs fail with "The job was not
+# acquired by Runner of type hosted even after multiple attempts" or sit
+# until they are canceled (macos-latest 2026-11-10, macos-15 since; pinning
+# another image did not help). GitHub Actions has no retry for a job, so this
+# workflow does it: when CI or Release finishes with a failure, it reads the
+# run's jobs and reruns the failed ones (and the jobs skipped because of
+# them, such as publish) -- but ONLY when every failed job is a runner
+# failure: a job that never got a runner and ran no step. A job that ran and
+# failed is a real failure (a bug, a broken build, a flaky test) and is never
+# retried: a retry would hide it.
+#
+# A job canceled after it started counts as real, so a matrix whose jobs may
+# go short of runners keeps fail-fast off: with it on, one job that got no
+# runner cancels its started siblings, and the run would not be retried.
+#
+# At most three reruns of one run (its attempt 4 is the last), each after a
+# longer wait, so the pool can recover. A rerun's own failure comes back
+# here.
+#
+# The token: restate's GitHub App's (the one third-party.yml uses), so the
+# rerun's completion starts this workflow again; one made with the built-in
+# GITHUB_TOKEN does not, which would allow only one retry. The App needs
+# "Actions: Read and write" on this repository; without it the built-in
+# token is used and a warning says so.
+
+name: Rerun runner failures
+
+on:
+  # workflow_run's risk is running the triggering run's code or artifacts
+  # with this repository's secrets; this job checks out nothing, downloads
+  # nothing and passes no field of that run into a script (they go through
+  # env): it only reads job metadata and asks GitHub to rerun.
+  workflow_run:  # zizmor: ignore[dangerous-triggers] checks out and runs nothing from the triggering run
+    workflows:
+      - CI
+      - Release
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: rerun-runner-failures-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun jobs that got no runner
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+    steps:
+      - name: The App's token (Actions write)
+        id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RESTATE_APP_CLIENT_ID || secrets.RESTATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RESTATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
+      - name: Rerun if every failed job got no runner
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          APP_TOKEN_OK: ${{ steps.app.outcome == 'success' }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -uo pipefail
+          if [ "$APP_TOKEN_OK" != true ]; then
+            echo "::warning::restate's App gave no token with Actions write; using GITHUB_TOKEN, so a rerun that fails again may not be retried. Give the App \"Actions: Read and write\"."
+          fi
+          api() {
+            for delay in 15 45 0; do
+              if gh api "$@" 2> "$RUNNER_TEMP/api.err"; then return 0; fi
+              [ "$delay" -gt 0 ] && sleep "$delay"
+            done
+            cat "$RUNNER_TEMP/api.err" >&2
+            return 1
+          }
+          # One line per failed, timed-out or canceled job: "runner" (never
+          # got one: no runner name, no step ran -- including a job GitHub
+          # canceled while it waited) or "real" (it ran). This run failed,
+          # so a person did not cancel it: they would have canceled the run.
+          if ! kinds="$(api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+                  | (if ((.runner_name // "") == "" and (.steps | length) == 0) then "runner" else "real" end) + "\t" + .name')"; then
+            echo "::error::Could not read the jobs of $RUN_NAME run $RUN_ID attempt $ATTEMPT."
+            exit 1
+          fi
+          echo "$RUN_NAME, run $RUN_ID, attempt $ATTEMPT:"
+          printf '%s\n' "$kinds" | sed 's/^/  /'
+          if [ -z "$kinds" ]; then
+            echo "No failed job to look at; nothing to rerun."
+            exit 0
+          fi
+          if printf '%s\n' "$kinds" | grep -q '^real'; then
+            echo "A job ran and failed: a real failure, not retried."
+            exit 0
+          fi
+          wait=$((ATTEMPT * 5))
+          echo "Every failed job got no runner. Waiting $wait minutes, then rerun $((ATTEMPT + 1)) of 4."
+          sleep $((wait * 60))
+          for delay in 30 90 0; do
+            if gh run rerun "$RUN_ID" --failed --repo "$REPO"; then
+              echo "Rerun started: https://github.com/$REPO/actions/runs/$RUN_ID"
+              exit 0
+            fi
+            [ "$delay" -gt 0 ] && sleep "$delay"
+          done
+          echo "::error::Could not start the rerun of $RUN_NAME run $RUN_ID."
+          exit 1
