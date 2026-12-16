@@ -18,7 +18,8 @@
 #      own line, American spelling
 #   6. the copyright audit -- every source file, the Makefile, the workflows
 #      and the repository configuration carry the same notice
-#   7. shellcheck on every script and actionlint on every workflow
+#   7. shellcheck on every script and actionlint on every workflow, and no
+#      workflow pulling a container image from Docker Hub alone
 #   8. the generated files (manpage, README usage) match the binary
 #
 # A tool that is not installed is reported as skipped rather than failing the
@@ -484,6 +485,35 @@ if command -v actionlint > /dev/null 2>&1; then
 else
   skip "actionlint is not installed"
   note "see scripts/install-dev.sh, which installs a pinned release"
+fi
+
+# ---------------------------------------------------------------------------
+section "container images"
+# No workflow pulls from Docker Hub alone: on 2026-12-16 it refused GitHub's
+# runners and failed a release. Every image is pulled with
+# scripts/pull-image.sh, which tries AWS's and Google's copies before Docker
+# Hub, and run with --pull=never, so a run cannot pull past it; a job
+# container, which nothing pulls first, names a registry that is not Docker
+# Hub. Comment lines are not code, and are left out.
+IMAGE_HITS="$(awk '
+  /^[[:space:]]*#/ { next }
+  /docker pull|podman pull/ {
+    print FILENAME ":" FNR ": pulls directly; use scripts/pull-image.sh"; next
+  }
+  /docker run/ && !/--pull=never/ {
+    print FILENAME ":" FNR ": docker run without --pull=never"
+  }
+  /^[[:space:]]*container:/ {
+    v = $0; sub(/^[[:space:]]*container:[[:space:]]*/, "", v)
+    if (v !~ /^[a-z0-9.-]+\.[a-z]+(:[0-9]+)?\// || v ~ /^docker\.io\//)
+      print FILENAME ":" FNR ": a job container from Docker Hub: name another registry"
+  }
+' .github/workflows/*.yml)"
+if [ -z "$IMAGE_HITS" ]; then
+  ok "every image is pulled past Docker Hub's outages"
+else
+  bad "$(printf '%s\n' "$IMAGE_HITS" | wc -l | tr -d ' ') image pull(s) that depend on Docker Hub"
+  printf '%s\n' "$IMAGE_HITS" | head -10 | sed 's/^/      /'
 fi
 
 # ---------------------------------------------------------------------------

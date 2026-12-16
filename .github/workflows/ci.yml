@@ -133,7 +133,7 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    container: ubuntu:26.04
+    container: public.ecr.aws/docker/library/ubuntu:26.04
     steps:
       - name: Install what the README says a developer needs
         run: |
@@ -257,8 +257,9 @@ jobs:
 
       - name: Build and test in a ${{ matrix.arch }} container
         run: |
-          docker run --rm --platform "linux/$ARCH" -v "$PWD:/w" -w /w -e ARCH -e RS_REQUIRE_PROXY \
-            docker.io/library/ubuntu:24.04 sh -c '
+          scripts/pull-image.sh --platform "linux/$ARCH" ubuntu:24.04
+          docker run --rm --pull=never --platform "linux/$ARCH" -v "$PWD:/w" -w /w -e ARCH -e RS_REQUIRE_PROXY \
+            ubuntu:24.04 sh -c '
             set -e
             test "$(uname -m)" = "$ARCH"
             # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
@@ -324,17 +325,17 @@ jobs:
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: EL 8
-            image: docker.io/library/almalinux:8
+            image: quay.io/almalinuxorg/almalinux:8
             setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: EL 9
-            image: docker.io/library/almalinux:9
+            image: quay.io/almalinuxorg/almalinux:9
             setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
           - name: EL 10
-            image: docker.io/library/almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
             setup: dnf install -y -q gcc make perl openssl diffutils findutils gawk gzip tar gnupg2
             package: bash scripts/build-rpm.sh --deps "" dist
             verify: verify-rpm.sh
@@ -363,7 +364,8 @@ jobs:
           # repository and finds no package at all. zypper's cache is cleared
           # between tries, so the next asks afresh, of whichever mirror the
           # redirector picks then.
-          docker run --rm -v "$PWD:/w" -w /w -e SETUP -e PACKAGE "$IMAGE" sh -c '
+          scripts/pull-image.sh "$IMAGE"
+          docker run --rm --pull=never -v "$PWD:/w" -w /w -e SETUP -e PACKAGE "$IMAGE" sh -c '
             set -e
             n=1
             until $SETUP; do
@@ -389,7 +391,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
           VERIFY: ${{ matrix.verify }}
         run: |
-          docker run --rm -v "$PWD/dist:/packages:ro" -v "$PWD/scripts:/s:ro" "$IMAGE" \
+          docker run --rm --pull=never -v "$PWD/dist:/packages:ro" -v "$PWD/scripts:/s:ro" "$IMAGE" \
             sh "/s/$VERIFY" /packages
 
   # ==========================================================================

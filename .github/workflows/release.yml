@@ -454,11 +454,11 @@ jobs:
           - distro: fedora
             image: registry.fedoraproject.org/fedora:latest
           - distro: el8
-            image: docker.io/library/almalinux:8
+            image: quay.io/almalinuxorg/almalinux:8
           - distro: el9
-            image: docker.io/library/almalinux:9
+            image: quay.io/almalinuxorg/almalinux:9
           - distro: el10
-            image: docker.io/library/almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
           - distro: leap16
             image: registry.opensuse.org/opensuse/leap:16.0
           - distro: leap161
@@ -485,7 +485,8 @@ jobs:
         run: |
           set -eu
           mkdir -p packages
-          docker run --rm -v "$PWD:/w" -w "/w/restate-$V" "$IMAGE" \
+          "restate-$V/scripts/pull-image.sh" "$IMAGE"
+          docker run --rm --pull=never -v "$PWD:/w" -w "/w/restate-$V" "$IMAGE" \
             bash scripts/build-rpm.sh --deps "/w/source/restate-$V.tar.gz" /w/packages
           ls -l packages
 
@@ -495,7 +496,7 @@ jobs:
           V: ${{ needs.build.outputs.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+          docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
             "$IMAGE" sh /s/verify-rpm.sh /packages
 
       # The source package once, for COPR; the binary packages each.
@@ -568,8 +569,9 @@ jobs:
           V: ${{ needs.build.outputs.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
-            amazonlinux:2023 \
+          "restate-$V/scripts/pull-image.sh" public.ecr.aws/amazonlinux/amazonlinux:2023
+          docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+            public.ecr.aws/amazonlinux/amazonlinux:2023 \
             sh -c 'dnf swap -y -q gnupg2-minimal gnupg2-full && sh /s/verify-rpm.sh /packages'
 
   # ==========================================================================
@@ -612,7 +614,8 @@ jobs:
         run: |
           set -eu
           mkdir -p packages
-          docker run --rm -v "$PWD:/w" -w "/w/restate-$V" "alpine:$ALPINE" \
+          "restate-$V/scripts/pull-image.sh" "alpine:$ALPINE"
+          docker run --rm --pull=never -v "$PWD:/w" -w "/w/restate-$V" "alpine:$ALPINE" \
             sh -c "apk add -q alpine-sdk && sh scripts/build-apk.sh /w/source/restate-$V.tar.gz /w/packages"
           ls -l packages
 
@@ -622,7 +625,7 @@ jobs:
           ALPINE: ${{ matrix.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+          docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
             "alpine:$ALPINE" sh /s/verify-apk.sh /packages
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -669,7 +672,8 @@ jobs:
         run: |
           set -eu
           mkdir -p packages
-          docker run --rm -v "$PWD:/w" -w "/w/restate-$V" archlinux:latest \
+          "restate-$V/scripts/pull-image.sh" archlinux:latest
+          docker run --rm --pull=never -v "$PWD:/w" -w "/w/restate-$V" archlinux:latest \
             sh scripts/build-arch.sh "/w/source/restate-$V.tar.gz" /w/packages
           ls -l packages
 
@@ -678,7 +682,7 @@ jobs:
           V: ${{ needs.build.outputs.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+          docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
             archlinux:latest sh /s/verify-arch.sh /packages
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -936,7 +940,8 @@ jobs:
           DEBIAN: ${{ matrix.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD:/w" -w "/w/restate-$V" "debian:$DEBIAN" sh -c '
+          "restate-$V/scripts/pull-image.sh" "debian:$DEBIAN"
+          docker run --rm --pull=never -v "$PWD:/w" -w "/w/restate-$V" "debian:$DEBIAN" sh -c '
             set -eu
             export DEBIAN_FRONTEND=noninteractive
             # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
@@ -956,7 +961,7 @@ jobs:
           DEBIAN: ${{ matrix.version }}
         run: |
           set -eu
-          docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
+          docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/restate-$V/scripts:/s:ro" \
             "debian:$DEBIAN" sh /s/verify-deb.sh /packages
 
       # Named as the other packages here are, for the release and the
@@ -1361,7 +1366,8 @@ jobs:
           set -eu
           for release in 12 13; do
             echo "::group::debian:$release"
-            docker run --rm -v "$PWD/site/debian:/repo:ro" -v "$PWD/scripts:/s:ro" \
+            scripts/pull-image.sh "debian:$release"
+            docker run --rm --pull=never -v "$PWD/site/debian:/repo:ro" -v "$PWD/scripts:/s:ro" \
               "debian:$release" sh /s/verify-apt-repo.sh /repo "$V"
             echo "::endgroup::"
           done
@@ -1525,7 +1531,8 @@ jobs:
           set -eu
           for release in 24.04 26.04; do
             echo "::group::ubuntu:$release"
-            docker run --rm -v "$PWD/packages:/packages:ro" -v "$PWD/scripts:/s:ro" \
+            scripts/pull-image.sh "ubuntu:$release"
+            docker run --rm --pull=never -v "$PWD/packages:/packages:ro" -v "$PWD/scripts:/s:ro" \
               "ubuntu:$release" sh /s/verify-deb.sh /packages
             echo "::endgroup::"
           done
@@ -1844,12 +1851,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The template alone: nothing else of the tree is wanted here.
+      # The template and the image puller alone: nothing else of the tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
           path: src
-          sparse-checkout: packaging/arch/PKGBUILD.in
+          sparse-checkout: |
+            packaging/arch/PKGBUILD.in
+            scripts/pull-image.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -1889,11 +1898,8 @@ jobs:
           # makepkg will not run as root: a user of its own in the container,
           # reading the PKGBUILD from a mount it cannot write, the .SRCINFO
           # on its stdout.
-          for delay in 15 45 0; do
-            docker pull archlinux:base-devel > /dev/null && break
-            [ "$delay" -gt 0 ] && sleep "$delay"
-          done
-          docker run --rm -v "$PWD/aur-stage:/in:ro" archlinux:base-devel sh -c '
+          src/scripts/pull-image.sh archlinux:base-devel
+          docker run --rm --pull=never -v "$PWD/aur-stage:/in:ro" archlinux:base-devel sh -c '
             set -e
             useradd -m builder
             cp /in/PKGBUILD /home/builder/
