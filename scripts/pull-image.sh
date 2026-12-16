@@ -22,6 +22,12 @@
 # them with --pull=never, so that nothing reaches Docker Hub by default;
 # scripts/lint.sh holds them to it. As SysManage's CI does.
 #
+# Docker Hub is asked anonymously, through an empty client configuration:
+# GitHub's runners carry a Docker Hub login of their own, and on 2026-12-16
+# it was a broken one -- "incorrect username or password" on a pull that
+# sent nothing of ours, reproduced word for word with a wrong login in
+# ~/.docker/config.json. The copies are other hosts, never sent that login.
+#
 # DOCKER (default docker) names the tool, podman for one.
 set -eu
 
@@ -46,6 +52,11 @@ case "$IMAGE" in
     ;;
 esac
 
+ANON="$(mktemp -d "${TMPDIR:-/tmp}/pull-image.XXXXXX")"
+trap 'rm -rf "$ANON"' EXIT
+echo '{}' > "$ANON/config.json"
+echo '{}' > "$ANON/auth.json"
+
 set --
 if [ -n "$PLATFORM" ]; then
   set -- --platform "$PLATFORM"
@@ -54,7 +65,11 @@ fi
 round=1
 while :; do
   for src in $SOURCES; do
-    if "$DOCKER" pull -q "$@" "$src" > /dev/null; then
+    case "$src" in
+      docker.io/*) pulled() { DOCKER_CONFIG="$ANON" REGISTRY_AUTH_FILE="$ANON/auth.json" "$DOCKER" pull -q "$@"; } ;;
+      *) pulled() { "$DOCKER" pull -q "$@"; } ;;
+    esac
+    if pulled "$@" "$src" > /dev/null; then
       if [ "$src" != "$IMAGE" ]; then
         "$DOCKER" tag "$src" "$IMAGE"
       fi
