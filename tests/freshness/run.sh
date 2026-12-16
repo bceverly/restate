@@ -153,6 +153,39 @@ has "FBSD 14.4 reaches its end of life on 2026-12-31" "an older point near its e
 lacks "FBSD 15.0 is supported" "an older point is not asked for"
 lacks "FBSD 14 is" "nor the major itself"
 
+echo "a release waiting for an image"
+# The page a waiting release waits on: without it, then with it.
+python3 - "$WORK" <<'PY'
+import json, sys
+w = sys.argv[1]
+a = json.load(open(w + "/answers.json"))
+a["https://image.example/readme"] = "### [FreeBSD]\n| 15.1 | yes |\n### [NetBSD]\n| 14.5 | yes |\n"
+json.dump(a, open(w + "/wait-no.json", "w"))
+a["https://image.example/readme"] = "### [FreeBSD]\n| 15.1 | yes |\n| 14.5 | yes |\n"
+json.dump(a, open(w + "/wait-yes.json", "w"))
+PY
+WAIT='"waiting": {"14.5": {"reason": "no image of it", "url": "https://image.example/readme",
+  "pattern": "### \\[FreeBSD\\][^#]*\\| *14\\.5 *\\|"}}'
+targets wait "{\"name\": \"FBSD\", \"slug\": \"fbsd\", \"rule\": \"newest_point_per_major\", \"releases\": [\"15.1\"], $WAIT}"
+run "waiting, not live" 0 --targets "$WORK/wait.json" --offline "$WORK/answers.json" --no-live
+has "WARNING: FBSD 14.5 is supported (released 2026-06-09, end of life 2027-06-30) and restate is not built for it yet: no image of it" \
+  "a waiting release is a warning, with its reason"
+run "waiting, live, not listed" 1 --targets "$WORK/wait.json" --offline "$WORK/wait-no.json"
+has "WARNING: FBSD 14.5 is supported" "is still a warning while the page does not list it"
+lacks "can be built now" "only the system's own section of the page counts"
+run "waiting, live, listed" 1 --targets "$WORK/wait.json" --offline "$WORK/wait-yes.json"
+has "ERROR: FBSD 14.5 can be built now: https://image.example/readme lists it" "is an error once the page lists it"
+lacks "WARNING: FBSD 14.5" "and no longer a warning"
+run "waiting, live, page unreadable" 1 --targets "$WORK/wait.json" --offline "$WORK/answers.json"
+has "NOTE: FBSD 14.5: https://image.example/readme could not be read" "an unreadable page is said"
+has "WARNING: FBSD 14.5 is supported" "and the release still waits"
+targets wait2 '{"name": "FBSD", "slug": "fbsd", "rule": "newest_point_per_major", "releases": ["14.5", "15.1"],
+  "waiting": {"15.1": {"reason": "r", "url": "u", "pattern": "p"}, "15.0": {"reason": "r", "url": "u", "pattern": "p"}}}'
+run "stale waiting entries" 1 --targets "$WORK/wait2.json" --offline "$WORK/answers.json" --no-live
+has "FBSD 15.1 is built, and still listed as waiting" "a waiting release that is built is an error"
+has "FBSD 15.0 is listed as waiting, and is not a release restate is to be built for" \
+  "a waiting release the rule does not ask for is an error"
+
 echo "a major cycle"
 targets nbsd '{"name": "NBSD", "slug": "nbsd", "rule": "all_supported", "cycle": "major", "releases": ["10.1", "11.1"],
   "workflows": [{"file": ".github/workflows/w.yml", "job": "bsd", "axis": "version", "filter": {"os": "netbsd"}}]}'

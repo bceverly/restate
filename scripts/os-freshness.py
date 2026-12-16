@@ -16,6 +16,14 @@
 #     release past its end of life, or one the rule says is supported and is
 #     not declared, is an error; one within 60 days of its end, a warning
 #   - the workflows: a matrix that disagrees with the declared releases
+#
+# A supported release restate cannot be built for yet -- the VM action has no
+# image of it -- goes in the system's "waiting" ({release: {"reason", "url",
+# "pattern"}}): a warning, not an error, while it waits. Live, the page at
+# "url" is read, and once "pattern" (a regular expression) is found there --
+# the action lists the release -- the wait is over, and it is an error again.
+# A "waiting" entry for a release that is declared, or that the rule does not
+# ask for, is an error: it would hide nothing, and only go stale.
 #   - the build services, live: the chroots COPR builds, the processors and
 #     series of the Launchpad PPA, and what the openSUSE Build Service
 #     publishes -- either way: one missing, or one there that should not be
@@ -140,7 +148,7 @@ def expected_cycles(system, data, today):
     return None
 
 
-def check_lifecycle(system, answers, today, f):
+def check_lifecycle(system, answers, today, f, live=True):
     slug = system.get("slug")
     rule = system["rule"]
     if not slug or rule == "rolling":
@@ -196,13 +204,45 @@ def check_lifecycle(system, answers, today, f):
                    ["Change %s to %s in build-targets.json and the workflow matrices, "
                     "once the VM action has an image of it." % (", ".join(releases), latest)])
     want = expected_cycles(system, data, today)
+    waiting = system.get("waiting") or {}
+    for cyc in sorted(waiting, key=version_key):
+        if cyc in declared:
+            f.error("%s %s is built, and still listed as waiting" % (name, cyc),
+                    ["Remove %s from \"waiting\" for %s in build-targets.json." % (cyc, name)])
+        elif want is not None and cyc not in want:
+            f.error("%s %s is listed as waiting, and is not a release restate is to be built for"
+                    % (name, cyc),
+                    ["Remove %s from \"waiting\" for %s in build-targets.json." % (cyc, name)])
     for cyc in sorted((want or set()) - set(declared), key=version_key):
         c = by_cycle[cyc]
+        wait = waiting.get(cyc)
+        if wait and not (live and waited_for(wait, answers, name, cyc, f)):
+            f.warn("%s %s is supported (released %s, end of life %s) and restate is not built "
+                   "for it yet: %s" % (name, cyc, c.get("releaseDate"), c.get("eol"), wait["reason"]),
+                   ["Nothing to do until it can be built; the weekly check says when %s lists it."
+                    % wait["url"]])
+            continue
+        if wait:
+            f.error("%s %s can be built now: %s lists it" % (name, cyc, wait["url"]),
+                    ["Update the pinned action to a release that has it, if the pin is older.",
+                     "Remove %s from \"waiting\" for %s in build-targets.json." % (cyc, name),
+                     "Add %s to \"releases\" for %s there, to the workflow matrices and build "
+                     "services it names for %s, and to the README." % (cyc, name, name)])
+            continue
         f.error("%s %s is supported (released %s, end of life %s) and restate is not built for it"
                 % (name, cyc, c.get("releaseDate"), c.get("eol")),
                 ["Add %s to \"releases\" for %s in build-targets.json." % (cyc, name),
                  "Add it to the workflow matrices and build services build-targets.json "
                  "names for %s, and to the README." % name])
+
+
+def waited_for(wait, answers, name, cyc, f):
+    """Whether the page a waiting release waits on now lists it."""
+    try:
+        return re.search(wait["pattern"], answers.get(wait["url"])) is not None
+    except (LookupError, OSError) as e:
+        f.note("%s %s: %s could not be read (%s); still waiting" % (name, cyc, wait["url"], e))
+        return False
 
 
 def matrix_values(job, axis, filt):
@@ -433,7 +473,7 @@ def main(argv=None):
     f = Findings()
     cache = {}
     for system in targets["systems"]:
-        check_lifecycle(system, answers, today, f)
+        check_lifecycle(system, answers, today, f, live=not args.no_live)
         check_workflows(system, args.root, f, cache)
     if not args.no_live:
         check_copr(targets, answers, f)

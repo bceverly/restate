@@ -109,6 +109,13 @@
       "slug": "freebsd",
       "rule": "newest_point_per_major",
       "releases": ["14.5", "15.1"],
+      "waiting": {
+        "15.2": {
+          "reason": "the VM action, cross-platform-actions/action, has no FreeBSD 15.2 image yet (v1.8.0 stops at 15.1)",
+          "url": "https://raw.githubusercontent.com/cross-platform-actions/action/master/readme.md",
+          "pattern": "### \\[FreeBSD\\][^#]*\\| *15\\.2 *\\|"
+        }
+      },
       "processors": ["amd64"],
       "workflows": [
         {"file": ".github/workflows/release.yml", "job": "bsd", "axis": "version",
