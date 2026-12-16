@@ -59,7 +59,9 @@ jobs:
       # scripts/lint.sh skips any tool it cannot find, so they all go in.
       - name: Install the analyzers
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           # perl for OpenSSL's Configure: restate and restate-proxy link the
           # pinned OpenSSL, built from its source (scripts/openssl.sh).
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
@@ -101,7 +103,9 @@ jobs:
 
       - name: Install the compiler
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential perl ${{ matrix.cc }}
 
@@ -134,7 +138,9 @@ jobs:
       - name: Install what the README says a developer needs
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           # The base image is "minimized": dpkg deletes manpages as packages
           # unpack, and /usr/bin/man is replaced by a stub that prints a notice
           # and exits 0 -- so `man -w restate` would pass without looking.
@@ -207,7 +213,9 @@ jobs:
       # For restate-proxy alone, as in every job that builds it.
       - name: Install OpenSSL's headers
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends perl
 
       - name: make build
@@ -242,7 +250,9 @@ jobs:
       # container of it runs with nothing of QEMU's inside.
       - name: QEMU for the other processors
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -q
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -q && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -q qemu-user-static > /dev/null
 
       - name: Build and test in a ${{ matrix.arch }} container
@@ -251,7 +261,9 @@ jobs:
             docker.io/library/ubuntu:24.04 sh -c '
             set -e
             test "$(uname -m)" = "$ARCH"
-            apt-get -o Acquire::Retries=5 update -q
+            # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+            # something Acquire::Retries retries, and settles in a minute or two.
+            for try in 1 2 3; do apt-get -o Acquire::Retries=5 update -q && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
             DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -q \
               gcc make perl openssl gnupg gzip diffutils ca-certificates > /dev/null
             make build WERROR=-Werror
@@ -401,7 +413,9 @@ jobs:
 
       - name: Install OpenZFS
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential zfsutils-linux
           sudo modprobe zfs
 
@@ -425,7 +439,9 @@ jobs:
       # modules, which are not installed until asked for.
       - name: Install the filesystems' tools and Samba
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             build-essential exfatprogs dosfstools samba cifs-utils gnupg
           for m in exfat vfat cifs; do
@@ -828,7 +844,9 @@ jobs:
 
       - name: Install valgrind
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential perl valgrind
 
       - name: make test-memory
@@ -860,7 +878,9 @@ jobs:
 
       - name: Install gcovr
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends build-essential perl gcovr
 
       # Both suites against one instrumented build: the unit tests never reach

@@ -939,7 +939,9 @@ jobs:
           docker run --rm -v "$PWD:/w" -w "/w/restate-$V" "debian:$DEBIAN" sh -c '
             set -eu
             export DEBIAN_FRONTEND=noninteractive
-            apt-get -o Acquire::Retries=5 update -qq
+            # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+            # something Acquire::Retries retries, and settles in a minute or two.
+            for try in 1 2 3; do apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
             apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
               build-essential debhelper devscripts fakeroot lintian perl > /dev/null
             bash scripts/build-deb.sh
@@ -1280,7 +1282,9 @@ jobs:
 
       - name: Install the tools
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends apt-utils gnupg
 
       # What Pages serves now, to add to: the branch holds one commit, the
@@ -1396,7 +1400,9 @@ jobs:
 
       - name: Install the packaging tools
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           # perl for OpenSSL's Configure: the source package carries the
           # pinned OpenSSL's source, which both binary packages link.
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
@@ -1540,7 +1546,9 @@ jobs:
 
       - name: Install dput
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends dput
 
       # The public key only: nothing is signed here, and the private half has
@@ -1729,7 +1737,9 @@ jobs:
 
       - name: Install osc
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
+          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+          # something Acquire::Retries retries, and settles in a minute or two.
+          for try in 1 2 3; do sudo apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
           sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends osc
 
       - name: Configure the credentials

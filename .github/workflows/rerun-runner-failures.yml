@@ -95,8 +95,9 @@ jobs:
           # got one: no runner name, no step ran -- including a job GitHub
           # canceled while it waited) or "real" (it ran). This run failed,
           # so a person did not cancel it: they would have canceled the run.
+          ended='.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled"'  # spelling: ok (GitHub's API value)
           if ! kinds="$(api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+            --jq ".jobs[] | select($ended)"'
                   | (if ((.runner_name // "") == "" and (.steps | length) == 0) then "runner" else "real" end) + "\t" + .name')"; then
             echo "::error::Could not read the jobs of $RUN_NAME run $RUN_ID attempt $ATTEMPT."
             exit 1
