@@ -4,6 +4,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -527,18 +528,25 @@ void test_seal(void)
         CHECK_CONTAINS(err.data, "does not authenticate");
     }
     /* A sealing to a key file that is not there fails in the child, and
-     * says so when it is finished. */
+     * says so when it is finished. The child may be gone before the write:
+     * SIGPIPE is ignored around it, as restate's own writers do. */
     {
-        struct rs_seal s;
-        const char    *missing[1];
-        int            out = open(sealed, O_WRONLY | O_TRUNC | O_CLOEXEC);
-        char          *gone = rs_xasprintf("%s/gone.pub", dir);
+        struct rs_seal   s;
+        struct sigaction ignore;
+        struct sigaction saved;
+        const char      *missing[1];
+        int              out = open(sealed, O_WRONLY | O_TRUNC | O_CLOEXEC);
+        char            *gone = rs_xasprintf("%s/gone.pub", dir);
 
         missing[0] = gone;
         rs_buf_reset(&err);
         CHECK(out >= 0 && rs_seal_encrypt(missing, 1, out, &s, &err));
         (void)close(out);
+        memset(&ignore, 0, sizeof(ignore));
+        ignore.sa_handler = SIG_IGN;
+        (void)sigaction(SIGPIPE, &ignore, &saved);
         (void)rs_write_all(s.fd, "x", 1);
+        (void)sigaction(SIGPIPE, &saved, NULL);
         rs_buf_reset(&err);
         CHECK(!rs_seal_finish(&s, false, &err));
         CHECK_CONTAINS(err.data, "gone.pub");

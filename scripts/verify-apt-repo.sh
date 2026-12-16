@@ -36,7 +36,14 @@ EOF
 
 # A repository whose signature does not check is only a warning to apt-get
 # update, which then goes on without it; Error-Mode=any makes it a failure.
-apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update
+# Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+# something Acquire::Retries retries, and settles in a minute or two. A bad
+# signature fails all three.
+for try in 1 2 3; do
+  apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update && break
+  [ "$try" -lt 3 ] || exit 1
+  sleep 60
+done
 apt-get -o Acquire::Retries=5 install -y -qq restate restate-proxy
 
 # The package's version is the release's for this codename, as

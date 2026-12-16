@@ -26,7 +26,13 @@ export DEBIAN_FRONTEND=noninteractive
 # small, while still recording them: the package's manpage would be listed and
 # missing. This checks the package, not the image's space-saving.
 rm -f /etc/dpkg/dpkg.cfg.d/excludes
-apt-get -o Acquire::Retries=5 update -qq
+# Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+# something Acquire::Retries retries, and settles in a minute or two.
+for try in 1 2 3; do
+  apt-get -o Acquire::Retries=5 update -qq && break
+  [ "$try" -lt 3 ] || exit 1
+  sleep 60
+done
 # man-db, so the manpage can be looked up as a user would. Nothing restate
 # itself needs: the install below has to bring that.
 apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends man-db
