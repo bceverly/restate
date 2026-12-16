@@ -1,0 +1,47 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 arm64
+Codename: bookworm
+Components: main
+Date: Wed, 16 Dec 2026 23:47:40 +0000
+Description: restate for Debian bookworm
+Label: restate
+Origin: restate
+Suite: bookworm
+MD5Sum:
+ 74d14d06d2d37a54178acea04497113d            17319 main/binary-amd64/Packages
+ 4298fc039107be87e0e2db499fd8fe6a             3361 main/binary-amd64/Packages.gz
+ 84ae7ba48b67cd2b1d5eba4a75a965cb            17319 main/binary-arm64/Packages
+ 2b6f8eb3715a1f4e0bc9901cec879317             3354 main/binary-arm64/Packages.gz
+SHA1:
+ 628926a83d68978f269029feadeb5c12fcebfaff            17319 main/binary-amd64/Packages
+ f345c69160e50ef82b788e3458ed1fe3618c8579             3361 main/binary-amd64/Packages.gz
+ 055891c1cd3de6465493ba2ceb0d02c626c35da3            17319 main/binary-arm64/Packages
+ 152c6ed13570abf5f2503cc87c0a7c8462e3a0cb             3354 main/binary-arm64/Packages.gz
+SHA256:
+ 51ba6992b8af02317b6ca8b836f71c166edb8cb868ef0b15f59e9bd86c17bb8c            17319 main/binary-amd64/Packages
+ 0522fa3ce6fec3149401f1728f8f863841d5949aa1d4e35643b7fa1714a4151e             3361 main/binary-amd64/Packages.gz
+ 6e7379da967a9614979ab795713969fd5b62b779b25c3d0c16a20e22dcdb9170            17319 main/binary-arm64/Packages
+ e505c4508e5462b038019668ee05afda16c663b2ef78cd39e6c23fceeb577c4c             3354 main/binary-arm64/Packages.gz
+SHA512:
+ 3c10c5edceec78a281312ba6b7d1bf583c31a6bff122e4a2f6fce5e691ccf829df4159ec49ed392e479a62f93b169b28cab82bbb808ff2863093e22eb8834b33            17319 main/binary-amd64/Packages
+ 6908c5d16f00f012a291ebebc05c8d5b357cd22eec6c080e21c72bcaf3f014d6e98e2522b20f38bbae2e8f44c0198f0991c89e891a8c803a1ad0c02dd3b79d4e             3361 main/binary-amd64/Packages.gz
+ 8a1338af8554ba177e526653af3000fd3b2b32ebe094a3f185f2e06f09ad323e9b7bb6ba708d105f6fadcd08530ab77776088a62f1e0863a2e9bf4f7706b8fb4            17319 main/binary-arm64/Packages
+ 09f05525c234e3b578cb9efde55982a23c982f4b527f0f1d84273c2da8616f739ef184a80045064b0ece8ba10c4083ca484ca7a39543ca63f637a84211ae4ea8             3354 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEwxfip8SCDAWS0lcMBTn5K1/1O04FAmsjIxwACgkQBTn5K1/1
+O04c8w/+MjNMmSR965+7CvGfl7aBXQg4xY525p2CHMlwDpR/V/72ZqjJ7P2dzSl4
+0GlzzU9A5vM6V+2aUgrTTiUXuODQ+GAtkFX/XhVWTHuFLDYCaEV00xxjHZUI5/4t
+nZm5ZRaW7GrHmHKE2XDeZUOLyTTQxAdtmvqmz14gScI1Mx8Y+jG+ncfublJGSvtT
+rv4iKl/QG4HfGaAndrMnnHYA3KIAAzHVz9QD94FL8sbHVCuNO5FXowOaGw5kHpgD
+SM18SSb4QxRKdjtA7EnpGOvZw0StjD/bn9z7P6v/fI/40K9ttbPI1N/hmKhMaW/L
+nvR9xSmpzt+TUSJpQhnD2P88CwrgRl+jOuBxVG3sO/Tg9sSuDZVnmaoEbyCDEbH6
+5h7yVw9M5LElP3Q1Bsf8DD2nw8FVxvCkNulFkKzyc3qUVEtnd9z6Sqef4EKxYwD3
+bD26E1f9Shdk2yuEBuCFXT2w25x5DjpKdpGBs1v5kQIYJlIT1RL5Vib1dMck2PBz
+YEGuFDfctzd4eodPjrluPzPnklFZGz6qsxthi5KcF3jNoPYFySidvE025906STJp
+zKlI0xZt4Kne8rXoluL4e5g3xG3BzZteAN84VUlr56CsUuESG7sW10v1HMHUUP2x
+4eBxtA+ci5CGPhD3A02yHpoXdr3HXz4M2m4C4ETzfxHoOXwiN2o=
+=Fghd
+-----END PGP SIGNATURE-----

@@ -1,0 +1,28 @@
+Architectures: amd64 arm64
+Codename: trixie
+Components: main
+Date: Wed, 16 Dec 2026 23:47:41 +0000
+Description: restate for Debian trixie
+Label: restate
+Origin: restate
+Suite: trixie
+MD5Sum:
+ 874e02a570c6236f14897af03516662b            17259 main/binary-amd64/Packages
+ 18ed9e9eec464fd8c371fe103f82df9e             3369 main/binary-amd64/Packages.gz
+ 6ea47c1a07a9c67b8209097eb7339673            17259 main/binary-arm64/Packages
+ 49c74f2440ddb5b41c71c0ba1872310f             3353 main/binary-arm64/Packages.gz
+SHA1:
+ f858b4f65c131bc13ee3e40371e2db8188c3fc67            17259 main/binary-amd64/Packages
+ df156e0352f1b0cbbd34e0e4a42dc4a411ac352d             3369 main/binary-amd64/Packages.gz
+ f3ceed859d9a854c58d2263e4163b680d299469c            17259 main/binary-arm64/Packages
+ f42f6449eeed1dd5f9d329d1bbef77cf01ff10c2             3353 main/binary-arm64/Packages.gz
+SHA256:
+ 8c13d4b54c1a8433695d04769e4c0ff04f5d94f3dbc55620305444f64c3efb5a            17259 main/binary-amd64/Packages
+ 6659126247008f0dad7277ac114586c121e55be4006618d1e593bf9e47b6f78d             3369 main/binary-amd64/Packages.gz
+ 1d4c43dc130009220763351e2ebbbf462f847f67610c695512595d3b5ba916ac            17259 main/binary-arm64/Packages
+ 90f6adf28425a289fda39faea68ab3fed92e40b24b5ba88778eb68cf8fe21a9d             3353 main/binary-arm64/Packages.gz
+SHA512:
+ f9a6c79dc0b9d0661dd785e0a955395fc1180e7c8070e5c6d93f2047a6a2ac19c295dd5620294c343bc31bd26cd4a9fe90e178d988f1e1407f46b1c043dc7200            17259 main/binary-amd64/Packages
+ 156aec2cadbdec6321a4412e41541c4964913a82d26d065bb0da4fa0f643929b8a8f98d2120c933aa508cb0652a91528893cfca84180579473d673cdc54317ee             3369 main/binary-amd64/Packages.gz
+ 9ec4b955ddc328dffb634dcdc19224c8d9bc994a39615c3586309a3f856b622f34f6a3eec4bb14778fb2341d9ced74e02407ce99a029f47837084dfe68190393            17259 main/binary-arm64/Packages
+ 80d8ff71e3735455ecf97790416693bc850571ca2ee39062ab0b9a22a1ed522b17ba32cb9aab5ca88175248c7ea43de893539be98b37998a82002e446e6c6990             3353 main/binary-arm64/Packages.gz

@@ -1,0 +1,370 @@
+Package: restate-proxy
+Architecture: amd64
+Version: 5.4.0.2~trixie1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7367
+Depends: libc6 (>= 2.38), adduser
+Suggests: restate
+Filename: pool/trixie/restate-proxy_5.4.0.2~trixie1_amd64.deb
+Size: 2235376
+MD5sum: 7265f09a0e97bb74072550647cf77947
+SHA1: 4d34b04845069cce5fd1ace9ed07beaf81513f76
+SHA256: 86b92637d314e13f72b76c691efc46773ab3d7bdfd72362d6d8fbcb5a4b3a6ae
+SHA512: dce2c6bf6fbd01b69da17515a70de17e161969a5582ef193b3cfd59542912ba179f71d6b3a5cab77d7ac6d0e377b9f944891b99677ac7417120e7d71beb3e840
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 5.5.0.1~trixie1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7383
+Depends: libc6 (>= 2.38), adduser
+Suggests: restate
+Filename: pool/trixie/restate-proxy_5.5.0.1~trixie1_amd64.deb
+Size: 2243636
+MD5sum: fb10355e57d9d5862ef564cb62e11bf9
+SHA1: ab7b458930b2e990f8d8c40ca8d357c9809fee8a
+SHA256: 1715dbe22808b104af278da6a9e33b3673b5c3ad717bed05397ded6698697fc0
+SHA512: 29eea98b7b042a1568ee74b0f54789613dd86766588abd2b76a0f4360388933dabe4fe9398c39f2de196ec539ee9fac5a2bd334cb3dbadf434003e3496fcd7b8
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 5.5.0.2~trixie1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7383
+Depends: libc6 (>= 2.38), adduser
+Suggests: restate
+Filename: pool/trixie/restate-proxy_5.5.0.2~trixie1_amd64.deb
+Size: 2243788
+MD5sum: 82502ef59540362288bbe2f05a61d71c
+SHA1: 800d3f972101669ace63548a2ec813cdaf14bd58
+SHA256: 660cd24e220bdaaf6d6f5fe2162e113a73c16684e3d61bba37ddfa88bc750d78
+SHA512: cbd6b4447733128204e4aeb15131177d7777ee099f4cdec66cfad1a93656ee1d82420d7c145d15da5f822c3ff6b629ec450c4eefd0b6a3ea4e7785945272e495
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 5.6.0.10~trixie1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7403
+Depends: libc6 (>= 2.38), adduser
+Suggests: restate
+Filename: pool/trixie/restate-proxy_5.6.0.10~trixie1_amd64.deb
+Size: 2252820
+MD5sum: 504a798955cb2f206d81cffd5d65e4b9
+SHA1: 5236d32c75a22d81e4c383a17259e0ab127a02ec
+SHA256: 640edb44527b1f13e07cb3006954f60ce0d05f114bb011132d9bea1824951296
+SHA512: a5f7040c36a0968096a78b1c4f8179e2d2ec8577cc372f11c703b3d970b89469f0aea6c767907a328db867af090791731e3412a1037014e22b0275966ea77371
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate-proxy
+Architecture: amd64
+Version: 5.6.0.4~trixie1
+Priority: optional
+Section: admin
+Source: restate
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7403
+Depends: libc6 (>= 2.38), adduser
+Suggests: restate
+Filename: pool/trixie/restate-proxy_5.6.0.4~trixie1_amd64.deb
+Size: 2252992
+MD5sum: 3b5abb186890c025819f91679244a59e
+SHA1: 8d83e736558c308aa2f1506c0a87b9cace25519d
+SHA256: 4c302df4e0e3184f8f9ce4ef578776b0b098ef7388959da6c0b0d531a15b3e03
+SHA512: 2521224c5fb2c25b98dd81a25ac4d8a6a8841e6edb8a95772ad6b50723a3bb30d07b90bc429f30fbc84a7e43f212f0971528680f767ccd08dbcb168aee245d6a
+Homepage: https://github.com/bceverly/restate
+Description: serve restate repositories over HTTPS, append-only
+ restate-proxy runs on the machine that stores restate repositories, and
+ lets the machines that capture into them reach them over HTTPS without
+ being able to remove or change what is there: a client may add a snapshot,
+ and read, list and restore what its grant allows, and a capture cut off
+ part way leaves nothing of itself behind.
+ .
+ Each client has a grant of its own in /etc/restate/proxy.d, naming its
+ repository, what it may do and the hash of its token. Each connection is
+ served by a process of its own, confined by Landlock and seccomp.
+ .
+ The package installs the restate-proxy service but neither enables nor
+ starts it: it needs a certificate, its key and a grant first. See
+ restate-proxy(8).
+
+Package: restate
+Architecture: amd64
+Version: 5.4.0.2~trixie1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7380
+Depends: libc6 (>= 2.38), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/trixie/restate_5.4.0.2~trixie1_amd64.deb
+Size: 2259076
+MD5sum: 317e651c9da1e30aee49066e491416b6
+SHA1: 468d50ce41e4964b32fb63fbdd757ca2125141b0
+SHA256: 5e639e7eb6d7eddd9ec4803325642c13683789f74854813c15f23a8546dbf7b9
+SHA512: f658eb27090fb34861bd456c6dd15d3c0fc1aff4bcf1ae2ce198d6730ee0c61a98c6f18854fc9d5145b48517901b5322e584eb22d92b0616c93ad28238537994
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 5.5.0.1~trixie1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7405
+Depends: libc6 (>= 2.38), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/trixie/restate_5.5.0.1~trixie1_amd64.deb
+Size: 2268408
+MD5sum: b1165f0f403e34141c7e9fc0ce5b2dbc
+SHA1: 1e276709349e6360fe572c7bebbeb03aa3ff319c
+SHA256: 0d99116f7e5810e6781a4c93e390ee0af74b44375725dc54d5a7fc86ab9acc41
+SHA512: 450088e91423046d0914188b431473d894478d4c318453ce8d99c6b7f10f5a03e08a014b7b7bc4619b3ba102e216ab55f856996321e7dde852a293b1371b6b53
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 5.5.0.2~trixie1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7405
+Depends: libc6 (>= 2.38), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/trixie/restate_5.5.0.2~trixie1_amd64.deb
+Size: 2267904
+MD5sum: 7635ea858e022cefdd0806dda51d894c
+SHA1: 7612889cf20edcd913c28604cef86d3a9f2b1723
+SHA256: 9517594b9d944859465dbe94fa821459b4f83bc7c462cedb5af0751342dc2705
+SHA512: 03c6e8a30d16ceff3e6999bf115a0bc5c3c8d6511c8206769e69f311235e1dcf8c8fbee12409e2fd5fd769c40038c95a93e062dd5336955c778622bf53feab77
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 5.6.0.10~trixie1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7421
+Depends: libc6 (>= 2.38), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/trixie/restate_5.6.0.10~trixie1_amd64.deb
+Size: 2275848
+MD5sum: 18cfc95b7bb5505245279b1ab37b5232
+SHA1: 906694de2fe0c47a1b97a9cbe7c6d22e0893e0f1
+SHA256: aebeb0746c24ebbf76e0216cc79721c0ed903a383b20748f75a52ce4fa07e43b
+SHA512: 77c0d42d6166106a00d34b580abaf9aba437b85ec7e3f47942ee8ec2002047bf98c336bdae9b5f13127c907f2879338fd861eea91b4e1616bfc6ce312cd1bff6
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
+Package: restate
+Architecture: amd64
+Version: 5.6.0.4~trixie1
+Priority: optional
+Section: admin
+Maintainer: Bryan C. Everly <bryan@theeverlys.com>
+Installed-Size: 7421
+Depends: libc6 (>= 2.38), gpgv
+Recommends: curl, gpg, pigz
+Suggests: dpkg-repack
+Filename: pool/trixie/restate_5.6.0.4~trixie1_amd64.deb
+Size: 2277000
+MD5sum: 7c107aa0ed496432173392f767cd6b9a
+SHA1: f5a668c2f497a178967f8f12434470aa6d2cc76e
+SHA256: 7a17090843cd6c56f7242ef2474d180e9875440d80c3456d8efc788fb0fb1905
+SHA512: 0845f26ad5b117e6a0778b3e52e24e74c1554df7e993b356645956d325a760ce1fca70d86182ddd2f65237d62d48cda0df12881ad52e01f5ab070a3dda54e927
+Homepage: https://github.com/bceverly/restate
+Description: record what makes a machine different from a fresh install
+ restate records what makes a machine different from a fresh install of its
+ operating system, and puts that difference back after a reinstall: onto the
+ same machine, a new one, or a virtual machine.
+ .
+ Every file is classified: what the system regenerates, what is safe to lose,
+ what the installed packages provide unmodified, and the state that makes
+ the machine itself -- configuration changed from what its package shipped,
+ and the files no package owns. Only that state is kept. The packages are
+ recorded instead -- each at its version, with the repositories and keys it
+ came from -- along with the disk layout, LUKS, LVM and RAID, and the
+ machine's hardware.
+ .
+ From that record restate writes a build sheet and an Ubuntu autoinstall
+ file to rebuild the machine, fetches the installer and the exact packages,
+ verified against their vendors' signatures, and restores: the packages
+ first, from the archive or with no network at all, then the files, each
+ checked against the image's signed index.
+ .
+ Captures can go into a repository that stores each file once, encrypted
+ if wanted, with snapshots pruned on a schedule. Databases and virtual
+ machines are paused for exactly as long as their own files take to copy.
+ .
+ One C program that links only libc.
+
