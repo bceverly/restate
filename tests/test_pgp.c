@@ -11,6 +11,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
 
 #include "cmd.h"
 #include "image.h"
@@ -65,6 +69,131 @@ static size_t secret_homes(void)
     return n;
 }
 
+#ifndef _WIN32
+/* The secret key's home that process `pid` made, if there is one. */
+static char *home_of(pid_t pid)
+{
+    static const char *const dirs[] = { "/tmp", "/dev/shm", "/run" };
+    char                    *prefix = rs_xasprintf("restate-gpg.%ld.", (long)pid);
+    char                    *home = NULL;
+    size_t                   i;
+
+    for (i = 0; !home && i < sizeof(dirs) / sizeof(dirs[0]); i++)
+    {
+        DIR           *d = opendir(dirs[i]);
+        struct dirent *e;
+
+        while (d && !home && (e = readdir(d)) != NULL)
+        {
+            if (strncmp(e->d_name, prefix, strlen(prefix)) == 0)
+            {
+                home = rs_xasprintf("%s/%s", dirs[i], e->d_name);
+            }
+        }
+        if (d)
+        {
+            (void)closedir(d);
+        }
+    }
+    free(prefix);
+    return home;
+}
+
+/* Where the agent for `home` listens, as gpgconf says; "" if it does not. */
+static char *agent_socket(const char *home)
+{
+    char *cmd = rs_xasprintf("gpgconf --homedir '%s' --list-dirs agent-socket 2>/dev/null", home);
+    FILE *f = popen(cmd, "r");
+    char  line[512] = "";
+
+    if (f)
+    {
+        if (!fgets(line, sizeof(line), f))
+        {
+            line[0] = '\0';
+        }
+        (void)pclose(f);
+    }
+    line[strcspn(line, "\n")] = '\0';
+    free(cmd);
+    return rs_xstrdup(line);
+}
+
+/* Whether an agent answers at `sock`, waiting up to five seconds for one that
+ * is going to be gone; `want` is the answer being waited for. */
+static bool agent_answers(const char *sock, bool want)
+{
+    int tries;
+
+    for (tries = 0; tries < 50; tries++)
+    {
+        struct sockaddr_un a;
+        int                fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        bool               up;
+
+        memset(&a, 0, sizeof(a));
+        a.sun_family = AF_UNIX;
+        (void)snprintf(a.sun_path, sizeof(a.sun_path), "%s", sock);
+        up = fd >= 0 && connect(fd, (const struct sockaddr *)&a, sizeof(a)) == 0;
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+        if (up == want)
+        {
+            return up;
+        }
+        (void)usleep(100000);
+    }
+    return !want;
+}
+
+/* A child that takes the secret key into a home, tells its agent's socket
+ * down `fd`, and ends with `sig`; the socket read back, "" if none came. */
+static char *killed_with_key(const char *sec, int sig, int *status)
+{
+    int   p[2];
+    pid_t pid;
+    char  sock[512] = "";
+
+    *status = 0;
+    if (pipe(p) != 0)
+    {
+        return rs_xstrdup("");
+    }
+    pid = fork();
+    if (pid == 0)
+    {
+        struct rs_buf why;
+
+        (void)close(p[0]);
+        rs_buf_init(&why);
+        if (rs_pgp_use_secret_key(&sec, 1, &why))
+        {
+            char *home = home_of(getpid());
+            char *at = home ? agent_socket(home) : rs_xstrdup("");
+
+            (void)!write(p[1], at, strlen(at));
+            (void)close(p[1]);
+            free(at);
+            free(home);
+            (void)raise(sig);
+        }
+        _exit(3);
+    }
+    (void)close(p[1]);
+    if (pid > 0)
+    {
+        ssize_t n = read(p[0], sock, sizeof(sock) - 1);
+
+        sock[n > 0 ? n : 0] = '\0';
+        (void)waitpid(pid, status, 0);
+    }
+    (void)close(p[0]);
+    return rs_xstrdup(sock);
+}
+#endif
+
 /* Whether this gpg can decrypt with a secret key exported from `home` once it
  * is imported somewhere else, as --decrypt-with does: GnuPG 2.5 with
  * libgcrypt 1.12 cannot, with a cv25519 key, and libgcrypt 1.12.0 cannot
@@ -100,7 +229,7 @@ static void secret_key_cases(const char *sec, const char *pub)
     struct rs_buf err;
     size_t        before = secret_homes();
 #ifndef _WIN32
-    pid_t         pid;
+    char         *sock;
     int           st = 0;
 #endif
 
@@ -149,22 +278,27 @@ static void secret_key_cases(const char *sec, const char *pub)
 
 #ifndef _WIN32
     /* Unix's alone. */
-    TEST_CASE("pgp: a signal that ends restate takes the secret key's home with it");
-    pid = fork();
-    if (pid == 0)
-    {
-        struct rs_buf why;
-
-        rs_buf_init(&why);
-        if (rs_pgp_use_secret_key(&sec, 1, &why))
-        {
-            (void)raise(SIGTERM);
-        }
-        _exit(3);
-    }
-    CHECK(pid > 0 && waitpid(pid, &st, 0) == pid);
+    TEST_CASE("pgp: a signal that ends restate takes the secret key's home, and its agent");
+    sock = killed_with_key(sec, SIGTERM, &st);
     CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
     CHECK_INT(secret_homes(), before);
+    CHECK(sock[0] != '\0');
+    CHECK(!agent_answers(sock, false));
+    free(sock);
+
+    TEST_CASE("pgp: a home SIGKILL left, and its agent, gone with the next secret key");
+    sock = killed_with_key(sec, SIGKILL, &st);
+    CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
+    CHECK_INT(secret_homes(), before + 1);
+    CHECK(sock[0] != '\0' && agent_answers(sock, true));
+    rs_buf_reset(&err);
+    CHECK(rs_pgp_use_secret_key(&sec, 1, &err));
+    CHECK_INT(secret_homes(), before + 1);
+    CHECK(!agent_answers(sock, false));
+    rs_pgp_forget_secret_key();
+    CHECK_INT(secret_homes(), before);
+    rs_buf_free(&err);
+    free(sock);
 #endif
 }
 

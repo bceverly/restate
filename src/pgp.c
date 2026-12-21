@@ -13,6 +13,11 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#endif
 
 #include "json.h"
 #include "run.h"
@@ -1527,9 +1532,61 @@ bool rs_pgp_sign(const char *keyfile, const char *data, struct rs_buf *sig,
 /* ------------------------------------------------------------------------- */
 
 /*
+ * The homes for a secret key that a restate no longer running left in `dir`:
+ * one killed outright, by SIGKILL or a power cut, that removed nothing. Each
+ * is named for the process that made it, restate-gpg.PID.XXXXXX, so one is
+ * taken only once that process is gone, and only if it is this user's own
+ * directory: its agent stopped, then it removed, as end_home does.
+ */
+static void sweep_homes(const char *dir)
+{
+#ifndef _WIN32
+    DIR                 *d = opendir(dir);
+    const struct dirent *e;
+
+    while (d && (e = readdir(d)) != NULL)
+    {
+        const char *p = e->d_name;
+        char       *end;
+        long        pid;
+        struct stat st;
+        char       *home;
+
+        if (strncmp(p, "restate-gpg.", 12) != 0)
+        {
+            continue;
+        }
+        errno = 0;
+        pid = strtol(p + 12, &end, 10);
+        if (errno != 0 || end == p + 12 || *end != '.' || pid <= 0 || (pid_t)pid == getpid() ||
+            kill((pid_t)pid, 0) == 0 || errno != ESRCH)
+        {
+            continue;
+        }
+        home = rs_xasprintf("%s/%s", dir, p);
+        if (lstat(home, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+            (st.st_mode & 077) != 0)
+        {
+            free(home);
+            continue;
+        }
+        end_home(home);
+    }
+    if (d)
+    {
+        (void)closedir(d);
+    }
+#else
+    (void)dir;
+#endif
+}
+
+/*
  * A home for a secret key: in memory where the system has a file system there
  * for it -- /run for root, /dev/shm for anyone, on Linux -- so the key is
- * never on a disk, else under /tmp. 0700, as mkdtemp makes it.
+ * never on a disk, else under /tmp. 0700, as mkdtemp makes it, and named for
+ * this process, so that a later restate can tell it is left over should this
+ * one be killed before it removes it (sweep_homes).
  */
 static char *memory_home(struct rs_buf *err)
 {
@@ -1552,7 +1609,8 @@ static char *memory_home(struct rs_buf *err)
         {
             continue;
         }
-        home = rs_xasprintf("%s/restate-gpg.XXXXXX", dirs[i]);
+        sweep_homes(dirs[i]);
+        home = rs_xasprintf("%s/restate-gpg.%ld.XXXXXX", dirs[i], (long)getpid());
         if (mkdtemp(home))
         {
             return home;
@@ -1630,11 +1688,106 @@ static void doom_tree(const char *dir) /* NOLINT(misc-no-recursion) */
     doom(dir);
 }
 
+#ifndef _WIN32
+/* The secret home's agent's socket, for a signal that ends restate to tell
+ * the agent to go: made ready beforehand, as the handler can only connect. */
+static struct sockaddr_un agent_addr;
+static bool               agent_known;
+
+/* What `gpgconf --homedir home --list-dirs` says for `key`, unescaped (it
+ * writes a colon as %3a); NULL if it says nothing. */
+static char *gpg_dir(const struct rs_buf *list, const char *key)
+{
+    size_t      klen = strlen(key);
+    const char *p = list->data;
+
+    while (p && *p)
+    {
+        const char *eol = strchr(p, '\n');
+        size_t      len = eol ? (size_t)(eol - p) : strlen(p);
+
+        if (len > klen && strncmp(p, key, klen) == 0 && p[klen] == ':')
+        {
+            char  *v = rs_xcalloc(len - klen, 1);
+            size_t i;
+            size_t o = 0;
+
+            for (i = klen + 1; i < len; i++)
+            {
+                if (p[i] == '%' && i + 2 < len && hex_digit(p[i + 1]) >= 0 &&
+                    hex_digit(p[i + 2]) >= 0)
+                {
+                    v[o++] = (char)(hex_digit(p[i + 1]) * 16 + hex_digit(p[i + 2]));
+                    i += 2;
+                } else
+                {
+                    v[o++] = p[i];
+                }
+            }
+            return v;
+        }
+        p = eol ? eol + 1 : NULL;
+    }
+    return NULL;
+}
+#endif
+
+/* Asks the secret home's agent to stop, as `gpgconf --kill gpg-agent` would:
+ * in a signal handler, so with what is safe there alone, and not long. It
+ * would go anyway once its home is removed, as it watches that -- but not if
+ * it never sees the removal. */
+static void stop_agent(void)
+{
+#ifndef _WIN32
+    static const char kill_[] = "KILLAGENT\n";
+    char              said[256];
+    struct timeval    tv;
+    int               fd;
+    int               flags = 0;
+
+    if (!agent_known)
+    {
+        return;
+    }
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+    {
+        return;
+    }
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#ifdef SO_NOSIGPIPE
+    {
+        int on = 1;
+
+        (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+    }
+#endif
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    /* Its greeting, then the command, then its answer: it stops once the
+     * connection ends. */
+    if (connect(fd, (const struct sockaddr *)&agent_addr, sizeof(agent_addr)) == 0 &&
+        read(fd, said, sizeof(said)) > 0 &&
+        send(fd, kill_, sizeof(kill_) - 1, flags) == (ssize_t)(sizeof(kill_) - 1) &&
+        read(fd, said, sizeof(said)) <= 0)
+    {
+        /* No answer, or none in time: the agent goes all the same, on its
+         * own, once its home is gone. */
+    }
+    (void)close(fd);
+#endif
+}
+
 /* Removes what doomed names, and ends restate the way the signal says. */
 static void stopped(int sig)
 {
     size_t i;
 
+    stop_agent();
     for (i = 0; i < ndoomed; i++)
     {
         if (unlink(doomed[i]) != 0)
@@ -1669,6 +1822,59 @@ static void guard_home(const char *home)
         free(path);
     }
     doom_tree(home);
+#ifndef _WIN32
+    /* Where gpg keeps the agent's sockets, which is under /run/user rather
+     * than in the home where there is one: the agent told to stop there, and
+     * that directory removed after the home, as --remove-socketdir would. */
+    if (rs_program_path(RS_PROG_GPGCONF))
+    {
+        char          a0[] = "gpgconf";
+        char          a1[] = "--homedir";
+        char          a3[] = "--list-dirs";
+        char         *argv[5];
+        char         *homedir = rs_xstrdup(home);
+        struct rs_buf list;
+        struct rs_buf ignored;
+        int           code = -1;
+
+        argv[0] = a0;
+        argv[1] = a1;
+        argv[2] = homedir;
+        argv[3] = a3;
+        argv[4] = NULL;
+        rs_buf_init(&list);
+        rs_buf_init(&ignored);
+        if (rs_run(RS_PROG_GPGCONF, argv, &list, NULL, &code, &ignored) && code == 0 && list.data)
+        {
+            char *sock = gpg_dir(&list, "agent-socket");
+            char *dir = gpg_dir(&list, "socketdir");
+
+            if (sock && strlen(sock) < sizeof(agent_addr.sun_path))
+            {
+                memset(&agent_addr, 0, sizeof(agent_addr));
+                agent_addr.sun_family = AF_UNIX;
+                memcpy(agent_addr.sun_path, sock, strlen(sock));
+                agent_known = true;
+            }
+            if (dir && strcmp(dir, home) != 0)
+            {
+                for (i = 0; i < sizeof(sockets) / sizeof(sockets[0]); i++)
+                {
+                    char *path = rs_xasprintf("%s/%s", dir, sockets[i]);
+
+                    doom(path);
+                    free(path);
+                }
+                doom(dir);
+            }
+            free(sock);
+            free(dir);
+        }
+        rs_buf_free(&list);
+        rs_buf_free(&ignored);
+        free(homedir);
+    }
+#endif
     memset(&act, 0, sizeof(act));
     act.sa_handler = stopped;
     (void)sigemptyset(&act.sa_mask);
@@ -1682,6 +1888,9 @@ static void unguard_home(void)
 {
     size_t i;
 
+#ifndef _WIN32
+    agent_known = false;
+#endif
     for (i = 0; i < sizeof(stop_sigs) / sizeof(stop_sigs[0]); i++)
     {
         (void)sigaction(stop_sigs[i], &stop_saved[i], NULL);
