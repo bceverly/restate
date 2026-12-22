@@ -108,14 +108,7 @@
       "name": "FreeBSD",
       "slug": "freebsd",
       "rule": "newest_point_per_major",
-      "releases": ["14.5", "15.1"],
-      "waiting": {
-        "15.2": {
-          "reason": "the VM action, cross-platform-actions/action, has FreeBSD 15.2 on its master branch but in no release yet (v1.8.0 stops at 15.1)",
-          "url": "https://raw.githubusercontent.com/cross-platform-actions/action/master/changelog.md",
-          "pattern": "\\n## \\[[0-9]+\\.[0-9]+\\.[0-9]+\\] - [0-9-]+\\n(?:(?!\\n## \\[)[\\s\\S])*FreeBSD 15\\.2\\b"
-        }
-      },
+      "releases": ["14.5", "15.2"],
       "processors": ["amd64"],
       "workflows": [
         {"file": ".github/workflows/release.yml", "job": "bsd", "axis": "version",

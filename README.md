@@ -2811,14 +2811,14 @@ Debian it runs on.
 
 On FreeBSD, OpenBSD and NetBSD, from the binary package attached to each
 [release](https://github.com/bceverly/restate/releases) for every release
-each system supports -- FreeBSD 14.5 and 15.1, OpenBSD 7.9 and 8.0,
+each system supports -- FreeBSD 14.5 and 15.2, OpenBSD 7.9 and 8.0,
 NetBSD 10.2 and 11.1 -- each built with that system's own package tool on
 that release, and installed, checked and removed there before the release is
 published. Check it against the release's `SHA256SUMS` first, then, for
 example:
 
 ```bash
-pkg add restate-VERSION-freebsd-15.1-amd64.pkg               # FreeBSD
+pkg add restate-VERSION-freebsd-15.2-amd64.pkg               # FreeBSD
 cp restate-VERSION-openbsd-8.0-amd64.tgz restate-VERSION.tgz   # OpenBSD
 pkg_add -D unsigned ./restate-VERSION.tgz
 pkg_add restate-VERSION-netbsd-11.1-amd64.tgz                # NetBSD
@@ -3029,7 +3029,7 @@ for the BSDs, the RPM distributions, Alpine, Arch Linux and macOS.
 sudo apt install restate-proxy                     # Ubuntu, from the PPA
 sudo apt install restate-proxy                     # Debian, from restate's apt repository
 sudo dnf install restate-proxy                     # Fedora, EL, from COPR
-pkg add restate-proxy-VERSION-freebsd-15.1-amd64.pkg  # FreeBSD (OpenBSD and NetBSD as restate's)
+pkg add restate-proxy-VERSION-freebsd-15.2-amd64.pkg  # FreeBSD (OpenBSD and NetBSD as restate's)
 apk add --allow-untrusted restate-proxy-VERSION-r0-alpine3.25-x86_64.apk
 sudo pacman -U restate-proxy-VERSION-1-archlinux-x86_64.pkg.tar.zst  # Arch Linux
 yay -S restate-proxy                               # Arch Linux, from the AUR
