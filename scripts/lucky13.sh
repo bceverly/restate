@@ -173,10 +173,18 @@ section "4. remote file inclusion (CWE-98)"
 # restate-proxy is a server, and listens: socket and getaddrinfo are allowed
 # in its listener, proxy/server.c, and nowhere else -- not in the code that
 # serves a connection, and never connect or dlopen.
+#
+# One more is not networking: src/pgp.c's stop_agent, in the handler for a
+# signal that ends restate, connects to the local socket of the gpg-agent
+# serving the secret key's home (AF_UNIX, its address from gpgconf, never
+# a name looked up) to tell it KILLAGENT. Only an AF_UNIX socket, and only a
+# connect to that address, are allowed there.
 HITS="$(grep_source '\b(dlopen|dlsym|socket|connect|getaddrinfo|curl_)[[:space:]]*\(' |
         grep -vE '^[0-9]+:proxy/server\.c: .*\b(socket|getaddrinfo)[[:space:]]*\(' |
-        grep -vE '^[0-9]+:src/https\.c: .*\b(socket|connect|getaddrinfo)[[:space:]]*\(' || true)"
-no_hits "no dynamic loading, and no networking but restate-proxy's listener and restate's client of it" \
+        grep -vE '^[0-9]+:src/https\.c: .*\b(socket|connect|getaddrinfo)[[:space:]]*\(' |
+        grep -vE '^[0-9]+:src/pgp\.c: +fd = socket\(AF_UNIX, SOCK_STREAM, 0\);$' |
+        grep -vE '^[0-9]+:src/pgp\.c: +if \(connect\(fd, \(const struct sockaddr \*\)&agent_addr, sizeof\(agent_addr\)\) == 0 &&$' || true)"
+no_hits "no dynamic loading, and no networking but restate-proxy's listener, restate's client of it, and gpg-agent's local socket" \
   "dynamic loading or networking found" "$HITS"
 if grep -q '"=https"' src/run.c && grep -q '"--proto-redir"' src/run.c \
    && grep -q '"-q"' src/run.c && ! grep -q 'plain_http = true' src/installer.c; then

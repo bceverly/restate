@@ -1733,9 +1733,9 @@ static char *gpg_dir(const struct rs_buf *list, const char *key)
 #endif
 
 /* Asks the secret home's agent to stop, as `gpgconf --kill gpg-agent` would:
- * in a signal handler, so with what is safe there alone, and not long. It
- * would go anyway once its home is removed, as it watches that -- but not if
- * it never sees the removal. */
+ * in a signal handler, so with what is safe there alone, and not long. On
+ * Linux the agent also goes once its home is removed, as it watches that with
+ * inotify; elsewhere nothing but this stops it. */
 static void stop_agent(void)
 {
 #ifndef _WIN32
@@ -1775,8 +1775,7 @@ static void stop_agent(void)
         send(fd, kill_, sizeof(kill_) - 1, flags) == (ssize_t)(sizeof(kill_) - 1) &&
         read(fd, said, sizeof(said)) <= 0)
     {
-        /* No answer, or none in time: the agent goes all the same, on its
-         * own, once its home is gone. */
+        /* No answer, or none in time: nothing more a handler can do. */
     }
     (void)close(fd);
 #endif
