@@ -363,7 +363,10 @@ jobs:
           # it yet ("not found on medium"), and zypper then skips the whole
           # repository and finds no package at all. zypper's cache is cleared
           # between tries, so the next asks afresh, of whichever mirror the
-          # redirector picks then.
+          # redirector picks then. The CDN it redirects to can fail too, the
+          # same file timing out on every try: after the first failure zypper
+          # is pointed at openSUSE's own server instead, with any service
+          # (Leap's) kept from putting the CDN back on refresh.
           scripts/pull-image.sh "$IMAGE"
           docker run --rm --pull=never -v "$PWD:/w" -w /w -e SETUP -e PACKAGE "$IMAGE" sh -c '
             set -e
@@ -378,6 +381,9 @@ jobs:
               sleep 30
               if command -v zypper > /dev/null 2>&1; then
                 zypper --non-interactive clean --all > /dev/null 2>&1 || true
+                zypper --non-interactive modifyservice --all --no-refresh > /dev/null 2>&1 || true
+                sed -i -E "s#^baseurl=https?://(download|cdn)\.opensuse\.org/#baseurl=https://downloadcontent.opensuse.org/#" \
+                  /etc/zypp/repos.d/*.repo 2> /dev/null || true
               fi
             done
             . /etc/os-release && echo "$PRETTY_NAME"

@@ -35,7 +35,8 @@ test -f "$RPM"
 # A package manager's command, tried again when it fails: a mirror partway
 # through a sync serves an empty or half-written repomd.xml ("Document is
 # empty") or a repository with packages missing, and the next try, with the
-# metadata cleared, asks afresh of whichever mirror the redirector picks then.
+# metadata cleared, asks afresh of whichever mirror the redirector picks then
+# (openSUSE's own server, for zypper, rather than its CDN).
 # Five tries, 30 seconds apart, as CI's own setup does. A failure that is not
 # the mirror's fails all five, a couple of minutes later than it would have.
 pm() {
@@ -50,7 +51,15 @@ pm() {
     sleep 30
     case "$1" in
       dnf) dnf clean metadata > /dev/null 2>&1 || true ;;
-      zypper) zypper --non-interactive clean --all > /dev/null 2>&1 || true ;;
+      zypper)
+        zypper --non-interactive clean --all > /dev/null 2>&1 || true
+        # The CDN openSUSE's redirector sends to can fail as well, the same
+        # file timing out on every try: openSUSE's own server from here on,
+        # with any service kept from putting the CDN back on refresh.
+        zypper --non-interactive modifyservice --all --no-refresh > /dev/null 2>&1 || true
+        sed -i -E 's#^baseurl=https?://(download|cdn)\.opensuse\.org/#baseurl=https://downloadcontent.opensuse.org/#' \
+          /etc/zypp/repos.d/*.repo 2> /dev/null || true
+        ;;
     esac
   done
 }
