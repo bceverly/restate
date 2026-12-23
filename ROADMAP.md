@@ -488,6 +488,12 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
     - `rekey --undo` works as before, and discards what is staged and not
       applied.
     - `features` (both programs) says `rekey_protected`.
+    - After 6.0.0.1, from SysManage's lab: `--apply` and `--undo` lift the
+      flags of a file's directory too (protect's `chattr +i` on a
+      snapshot's), and `features` says `rekey_apply_dirs`. What root reads
+      of the proxy's staging and undo journal is never reached through a
+      link, and only a regular file of the directory's owner with no other
+      name is read, opened so that a FIFO cannot make it wait.
 
 ## Done — 0.1
 

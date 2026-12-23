@@ -662,6 +662,20 @@ Its `--json` has `repository`, `apply`, `files`, `bytes`, `already`,
 `resigned`, `signatures_dropped`, `pruned`, `failed`, `removed` and
 `stopped`. Running it again with nothing staged does nothing.
 
+The release after 6.0.0.1 also lifts the flags of the directory each file is
+in, as well as the file's own, and puts them back after. `restate protect`
+makes a snapshot's directory immutable on Linux, and without this a
+snapshot's files could not be put in place, by `--apply` or by `--undo`. Its
+`features` say `"rekey_apply_dirs": true`.
+
+What is staged, and the undo journal, are written by the proxy's account, and
+root reads them. So `--apply`, `--undo` and `--drop-undo` follow no link
+there: not the directory given, nor the one it is in, nor any name below it.
+Each name is reached a directory at a time, never through a link. A file is
+read only if it is a regular file of the directory's owner with no other
+name, and it is opened so that a FIFO never makes it wait. Anything else is
+refused, counted as `failed` with the reason, and left where it is.
+
 **Signatures.** A snapshot's signatures (`index.sig`, `index.sig.pq`) are over
 its index as stored, which a rekey rewrites. From 5.5 the client checks each
 one against the signing key it holds for that kind, signs the new index, and

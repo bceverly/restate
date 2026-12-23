@@ -2257,7 +2257,7 @@ static void test_rekey(const char *top)
             char *cundo = rs_xasprintf("%s/client/" RS_REKEY_UNDO_DIR, dir);
             char *capply = rs_xasprintf("%s/client/" RS_REKEY_APPLY_DIR, dir);
             char *packs = rs_xasprintf("%s/packs", proxied);
-            char *snap = rs_xasprintf("%s/snapshots/%s", proxied, name);
+            char *snapd = rs_xasprintf("%s/snapshots/%s", proxied, name);
             int   pass;
 
             CHECK(mkdir(client, 0700) == 0);
@@ -2266,7 +2266,7 @@ static void test_rekey(const char *top)
             {
                 /* Not this account's to write: as one made ready for
                  * machines only to add to is not restate-proxy's. */
-                CHECK(chmod(packs, 0500) == 0 && chmod(snap, 0500) == 0);
+                CHECK(chmod(packs, 0500) == 0 && chmod(snapd, 0500) == 0);
                 for (i = 0; i < 2; i++)
                 {
                     char         *from = rs_xasprintf("%s/%s", repo, files[i]);
@@ -2302,10 +2302,10 @@ static void test_rekey(const char *top)
                 }
                 /* Nothing left beside the files, which it could not have
                  * removed again. */
-                cmd = rs_xasprintf("ls -a '%s' '%s' | grep -q '^\\.rekey\\.'", packs, snap);
+                cmd = rs_xasprintf("ls -a '%s' '%s' | grep -q '^\\.rekey\\.'", packs, snapd);
                 CHECK(system(cmd) != 0);
                 free(cmd);
-                CHECK(chmod(packs, 0700) == 0 && chmod(snap, 0700) == 0);
+                CHECK(chmod(packs, 0700) == 0 && chmod(snapd, 0700) == 0);
                 if (geteuid() == 0)
                 {
                     break;
@@ -2313,6 +2313,25 @@ static void test_rekey(const char *top)
                 rs_buf_reset(&err);
                 if (pass == 0)
                 {
+                    unsigned flags = 0;
+                    int      dfd;
+
+                    /* Protect's flags, pretended: a snapshot's directory
+                     * immutable, the packs append-only; both lifted for
+                     * each file, and put back. */
+                    rs_fsflags_pretend(RS_FSFLAGS_PRETEND);
+                    dfd = open(snapd, O_RDONLY | O_DIRECTORY);
+                    CHECK(dfd >= 0 && rs_fsflags_set(dfd, RS_FSFLAGS_IMMUTABLE) == 0);
+                    if (dfd >= 0)
+                    {
+                        (void)close(dfd);
+                    }
+                    dfd = open(packs, O_RDONLY | O_DIRECTORY);
+                    CHECK(dfd >= 0 && rs_fsflags_set(dfd, RS_FSFLAGS_APPEND) == 0);
+                    if (dfd >= 0)
+                    {
+                        (void)close(dfd);
+                    }
                     /* As the storage host's root runs it, STAGING/CLIENT
                      * given: its rekey-apply, within it. */
                     CHECK(rs_repo_rekey_apply(r, client, &k, &err));
@@ -2338,6 +2357,14 @@ static void test_rekey(const char *top)
                     CHECK_INT((int)k.files, 2);
                     CHECK_INT((int)k.staged, 0);
                     rs_repo_rekeyed_free(&k);
+                    dfd = open(snapd, O_RDONLY | O_DIRECTORY);
+                    CHECK(dfd >= 0 && rs_fsflags_get(dfd, &flags) == 0 &&
+                          flags == RS_FSFLAGS_IMMUTABLE);
+                    if (dfd >= 0)
+                    {
+                        (void)close(dfd);
+                    }
+                    rs_fsflags_pretend(RS_FSFLAGS_REAL);
                 } else
                 {
                     /* Undone before it was applied: what was staged goes. */
@@ -2350,6 +2377,86 @@ static void test_rekey(const char *top)
                     CHECK(access(cmd, F_OK) != 0);
                     free(cmd);
                 }
+            }
+            /* What the proxy's account could put in the staging in place of
+             * a file: a link, a FIFO, a link for a directory. None is
+             * followed or waited on, nor anything removed through it. */
+            if (r && geteuid() != 0)
+            {
+                char         *from = rs_xasprintf("%s/%s", repo, files[1]);
+                char         *was = rs_xasprintf("%s/%s", orig, files[1]);
+                char         *to = rs_xasprintf("%s/%s", proxied, files[1]);
+                char         *stg = rs_xasprintf("%s/%s", capply, files[1]);
+                char         *secret = rs_xasprintf("%s/secret", dir);
+                char         *decoy = rs_xasprintf("%s/decoy", dir);
+                unsigned char hdr[32768];
+                FILE         *f = fopen(from, "rb");
+                size_t        got = f ? fread(hdr, 1, hlen, f) : 0;
+                int           kind;
+
+                if (f)
+                {
+                    (void)fclose(f);
+                }
+                CHECK(got == hlen);
+                cmd = rs_xasprintf("cp '%s' '%s'", from, secret);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                for (kind = 0; kind < 2; kind++)
+                {
+                    CHECK(chmod(packs, 0500) == 0);
+                    CHECK_INT(rs_repo_rekey_put(r, files[1], hdr, hlen, ok_ids, 1, cundo, capply,
+                                                &err), 202);
+                    CHECK(chmod(packs, 0700) == 0);
+                    CHECK(unlink(stg) == 0);
+                    CHECK(kind == 0 ? symlink(secret, stg) == 0 : mkfifo(stg, 0600) == 0);
+                    rs_buf_reset(&err);
+                    CHECK(rs_repo_rekey_apply(r, capply, &k, &err));
+                    CHECK_INT((int)k.files, 0);
+                    CHECK_INT((int)k.failed, 1);
+                    rs_repo_rekeyed_free(&k);
+                    cmd = rs_xasprintf("cmp -s '%s' '%s'", was, to);
+                    CHECK(system(cmd) == 0);
+                    free(cmd);
+                    CHECK(access(secret, F_OK) == 0);
+                    CHECK(unlink(stg) == 0);
+                }
+                /* A link for the directory a snapshot's files are staged
+                 * in, to one where a file of that name is: not listed,
+                 * not removed. */
+                cmd = rs_xasprintf("mkdir -p '%s/%s' && cp '%s/%s' '%s/%s/' && "
+                                   "rm -rf '%s/snapshots' && mkdir '%s/snapshots' && "
+                                   "ln -s '%s/%s' '%s/snapshots/%s'",
+                                   decoy, name, repo, files[0], decoy, name, capply, capply, decoy,
+                                   name, capply, name);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                rs_buf_reset(&err);
+                CHECK(rs_repo_rekey_apply(r, capply, &k, &err));
+                CHECK_INT((int)k.files, 0);
+                CHECK_INT((int)k.failed, 1);
+                CHECK(k.nfailures == 1 && strstr(k.failures[0], "not followed"));
+                rs_repo_rekeyed_free(&k);
+                cmd = rs_xasprintf("%s/%s/index.json.gz", decoy, name);
+                CHECK(access(cmd, F_OK) == 0);
+                free(cmd);
+                /* The journal, the same: a link for the whole of it is
+                 * refused. */
+                cmd = rs_xasprintf("rm -rf '%s' '%s' && ln -s '%s' '%s'", cundo, capply, decoy,
+                                   cundo);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                rs_buf_reset(&err);
+                CHECK(!rs_repo_rekey_undo(r, cundo, &k, &err));
+                CHECK_CONTAINS(err.data ? err.data : "", "not followed");
+                rs_repo_rekeyed_free(&k);
+                CHECK(unlink(cundo) == 0);
+                free(from);
+                free(was);
+                free(to);
+                free(stg);
+                free(secret);
+                free(decoy);
             }
             /* Staged, then the file changed under it: refused, kept. */
             if (r && geteuid() != 0)
@@ -2392,7 +2499,7 @@ static void test_rekey(const char *top)
             free(cundo);
             free(capply);
             free(packs);
-            free(snap);
+            free(snapd);
         }
 
         TEST_CASE("repo: rekey --drop-undo, refused until the rekey is done");

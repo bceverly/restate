@@ -74,4 +74,9 @@ enum rs_fsflags_mode {
 };
 void rs_fsflags_pretend(enum rs_fsflags_mode mode);
 
+/* While the tests pretend: whether the flags of the directory `path` is in
+ * refuse a new file there (immutable), as the kernel's would. False when
+ * they do not pretend: the kernel refuses for itself. */
+bool rs_fsflags_forbids_create(const char *path);
+
 #endif

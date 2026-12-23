@@ -7573,6 +7573,10 @@ static void attrs_put(const struct rs_repo *r, const char *name, const struct ke
  * is staged for the storage host's root to apply (rekey --apply), and
  * nothing is written beside the file, which it could not remove again.
  */
+#ifndef AT_EACCESS
+#define AT_EACCESS 0 /* Windows' faccessat has no flags */
+#endif
+
 static bool replaceable(const struct rs_repo *r, const char *name)
 {
     char        *path;
@@ -7638,14 +7642,29 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
                         const unsigned char *head, size_t hlen, bool sealed, bool *fatal,
                         struct rs_buf *err)
 {
-    const char       *slash = strrchr(name, '/');
-    char             *tmp = rekey_tmp_name(name);
-    struct kept_attrs attrs;
-    int               fd;
-    int               in = -1;
-    bool              ok;
+    const char              *slash = strrchr(name, '/');
+    char                    *tmp = rekey_tmp_name(name);
+    struct kept_attrs        attrs;
+    struct rs_fsflags_thawed dir_thawed;
+    int                      fd;
+    int                      in = -1;
+    bool                     ok;
 
     attrs_take(r, name, &attrs);
+    /* The directory's own flags lifted while the new file is made beside
+     * the old and renamed over it -- protect makes a snapshot's immutable
+     * -- and put back after; as root, where they are. */
+    dir_thawed.fd = -1;
+    dir_thawed.flags = 0;
+    if (!rs_store_remote(r->st))
+    {
+        char *rel = slash ? rs_xstrndup(name, (size_t)(slash - name)) : rs_xstrdup("");
+        char *dpath = rs_store_path(r->st, rel);
+
+        (void)rs_fsflags_thaw(dpath, &dir_thawed);
+        free(dpath);
+        free(rel);
+    }
     fd = rs_store_create(r->st, tmp);
     ok = fd >= 0;
     if (!ok)
@@ -7726,6 +7745,7 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
         rs_store_sync_dir(r->st, dir);
         free(dir);
     }
+    rs_fsflags_refreeze(&dir_thawed);
     free(tmp);
     return ok;
 }
@@ -8927,22 +8947,14 @@ static void undo_walk(struct rs_repo *r, const struct rs_store *u, bool drop,
 static struct rs_store *undo_store(const struct rs_repo *r, const char *undo, const char *what,
                                    struct rs_buf *err)
 {
-    struct rs_store     *u;
-    struct rs_store_stat us;
-
     if (rs_store_remote(r->st))
     {
         rs_buf_addf(err, "%s: %s on the storage host, not through restate-proxy", r->dir, what);
         return NULL;
     }
-    u = rs_store_local(undo);
-    if (rs_store_stat(u, "", &us) != 0 || us.kind != RS_STORE_DIR)
-    {
-        rs_buf_addf(err, "%s: %s", undo, errno ? strerror(errno) : "not a directory");
-        rs_store_free(u);
-        return NULL;
-    }
-    return u;
+    /* What restate-proxy's account wrote, read by root: never through a
+     * link it put there, nor waiting on a FIFO. */
+    return rs_store_local_strict(undo, err);
 }
 
 /* The directory beside the undo journal `undo` that the same proxy stages
@@ -9047,6 +9059,7 @@ static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct 
     size_t               n = 0;
     bool                 to_keys = false;
     bool                 done = false;
+    bool                 read;
 
     if (rs_repo_resign_name(name))
     {
@@ -9056,15 +9069,21 @@ static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct 
     rs_buf_init(&hdr);
     rs_buf_init(&kept);
     rs_buf_init(&why);
-    if (rs_store_read(a, name, KEYS_HEAD, &hdr, &why))
+    /* Unread, it is said as it is: a link or a FIFO in its place is not
+     * followed. */
+    read = rs_store_read(a, name, KEYS_HEAD, &hdr, &why);
+    if (read)
     {
         n = rs_seal_recipients((const unsigned char *)hdr.data, hdr.len, ids,
                                RS_SEAL_MAX_RECIPIENTS, &kind);
     }
-    if (n == 0 || kind != RS_SEAL_OPENPGP || hdr.len != rs_seal_header_size(n))
+    if (read && (n == 0 || kind != RS_SEAL_OPENPGP || hdr.len != rs_seal_header_size(n)))
     {
         rs_buf_reset(&why);
         rs_buf_addstr(&why, "what was staged is not a rekeyed file's header");
+    } else if (!read)
+    {
+        done = false;   /* why says why */
     } else if (rs_store_stat(r->st, name, &sb) != 0)
     {
         out->left++;   /* pruned since */
@@ -9171,6 +9190,11 @@ static bool apply_walk(struct rs_repo *r, const struct rs_store *a, const struct
             continue;
         }
         names = rs_store_list(a, top[i], rs_store_keep_all, NULL, &m);
+        if (!names && errno != 0)
+        {
+            /* Not a directory of the staging's owner: a link, say. */
+            rekey_failed(out, top[i], "not a directory of the staging's own, and not followed");
+        }
         for (j = 0; j < m && !fatal && !stopping(r); j++)
         {
             char  *path = rs_xasprintf("%s/%s", top[i], names[j]);
@@ -9182,6 +9206,11 @@ static bool apply_walk(struct rs_repo *r, const struct rs_store *a, const struct
             {
                 nf = 0;
                 files = rs_store_list(a, path, rs_store_keep_all, NULL, &nf);
+                if (!files && errno != 0)
+                {
+                    rekey_failed(out, path,
+                                 "not a directory of the staging's own, and not followed");
+                }
                 if (!discard)
                 {
                     rekey_tidy(r->st, path);
@@ -9236,10 +9265,12 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
 
         if (apply && !out->stopped)
         {
-            struct rs_store     *a = rs_store_local(apply);
-            struct rs_store_stat as;
+            struct rs_buf    none;
+            struct rs_store *a;
 
-            if (rs_store_stat(a, "", &as) == 0 && as.kind == RS_STORE_DIR)
+            rs_buf_init(&none);
+            a = rs_store_local_strict(apply, &none);
+            if (a)
             {
                 struct rs_repo_rekeyed gone;
 
@@ -9248,6 +9279,7 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
                 out->staged = gone.files;
             }
             rs_store_free(a);
+            rs_buf_free(&none);
         }
         free(apply);
     }
@@ -9391,14 +9423,11 @@ bool rs_repo_rekey_apply(struct rs_repo *r, const char *apply, struct rs_repo_re
     }
     if (undo)
     {
-        struct rs_store_stat us;
+        struct rs_buf none;
 
-        u = rs_store_local(undo);
-        if (rs_store_stat(u, "", &us) != 0 || us.kind != RS_STORE_DIR)
-        {
-            rs_store_free(u);
-            u = NULL;
-        }
+        rs_buf_init(&none);
+        u = rs_store_local_strict(undo, &none);
+        rs_buf_free(&none);
     }
     ok = apply_walk(r, a, u, false, out, err);
     /* The staging directory itself, once nothing is left in it. */

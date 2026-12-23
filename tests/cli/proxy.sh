@@ -87,6 +87,7 @@ contains "$OUT" '"snapshot"' "--features has snapshot"
 contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
 contains "$OUT" '"post_quantum_marker": true' "--features has post_quantum_marker"
 contains "$OUT" '"rekey_protected": true' "--features has rekey_protected"
+contains "$OUT" '"rekey_apply_dirs": true' "--features has rekey_apply_dirs"
 contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then

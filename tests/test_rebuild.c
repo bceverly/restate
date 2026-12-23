@@ -710,8 +710,10 @@ static void vm_spec_cases(void)
     CHECK(rs_jobject_get(&nets->items[0], "mac")->type == RS_JNULL);
     CHECK_STR(vm_arg(&vm, 0), "virt-install");
     CHECK_STR(vm_arg(&vm, 2), "web01");
+    /* The host's processor passed through only where it is the guest's:
+     * an x86_64 guest on aarch64 or s390x is emulated. */
     CHECK(vm_has(&vm, "network=default,model=virtio") && vm_has(&vm, "uefi") &&
-          vm_has(&vm, "host-passthrough"));
+          vm_has(&vm, "host-passthrough") == !rs_jobject_get(&vm, "emulated")->b);
     /* The machine's shape only: whoever makes it boots what it chooses. */
     CHECK(!vm_has(&vm, "--cdrom") && !vm_has(&vm, "--location") && !vm_has(&vm, "--noreboot"));
     rs_jval_free(&vm);
@@ -826,6 +828,7 @@ static void vm_spec_cases(void)
     {
         struct rs_sheet_opts so;
         struct rs_buf        out;
+        const char          *want;
 
         memset(&vo, 0, sizeof(vo));
         vo.memory_mib = 40000;
@@ -840,7 +843,11 @@ static void vm_spec_cases(void)
         CHECK(rs_buildsheet(&m, &so, &out, &err));
         s = rs_buf_detach(&out);
         CHECK_CONTAINS(s, "with the memory and CPUs given");
-        CHECK_CONTAINS(s, "--memory 40000 --vcpus 16 --cpu host-passthrough \\");
+        /* The host's processor passed through only to a guest of its own. */
+        want = rs_arch_built() && strcmp(rs_arch_built()->name, "x86_64") != 0
+                   ? "--memory 40000 --vcpus 16 \\"
+                   : "--memory 40000 --vcpus 16 --cpu host-passthrough \\";
+        CHECK_CONTAINS(s, want);
         CHECK_CONTAINS(s, "--network network=default,model=virtio \\");
         CHECK_CONTAINS(s, "--network bridge=br0,model=virtio \\");
         CHECK_CONTAINS(s, "--osinfo detect=on,require=off \\");

@@ -38,6 +38,10 @@
 struct rs_store {
     char             *dir;      /* or a remote one's URL */
     struct rs_remote *remote;   /* NULL for a local store */
+    /* rs_store_local_strict's: the directory, open, and who owns it. */
+    bool              strict;
+    int               root_fd;
+    uid_t             owner;
 };
 
 /* What a remote store refuses outside an append session, and always what
@@ -327,6 +331,155 @@ struct rs_store *rs_store_local(const char *dir)
     return st;
 }
 
+struct rs_store *rs_store_local_strict(const char *dir, struct rs_buf *err)
+{
+    struct rs_store *st;
+    struct stat      s;
+    char            *parent;
+    const char      *slash;
+    size_t           len = strlen(dir);
+    int              fd;
+
+    while (len > 1 && dir[len - 1] == '/')
+    {
+        len--;
+    }
+    /* The directory it is in, not a link to somewhere else either: that is
+     * whose this tree is (STAGING/CLIENT), and the same account's. */
+    parent = rs_xstrndup(dir, len);
+    slash = strrchr(parent, '/');
+    if (slash && slash != parent)
+    {
+        parent[slash - parent] = '\0';
+        if (p_lstat(parent, &s) == 0 && S_ISLNK(s.st_mode))
+        {
+            rs_buf_addf(err, "%s: a symbolic link, which is not followed here", parent);
+            free(parent);
+            errno = ELOOP;
+            return NULL;
+        }
+    }
+    free(parent);
+    fd = p_open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    if (fd < 0 || fstat(fd, &s) != 0)
+    {
+        int         saved = errno;
+        const char *what = saved == ENOTDIR || saved == ELOOP
+                               ? "not a directory (and not followed if a link)"
+                               : strerror(saved);
+
+        rs_buf_addf(err, "%s: %s", dir, what);
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+        errno = saved;
+        return NULL;
+    }
+    st = rs_store_local(dir);
+    st->strict = true;
+    st->root_fd = fd;
+    st->owner = s.st_uid;
+    return st;
+}
+
+/* In a strict store, the directory `len` bytes of `rel` name, reached a
+ * name at a time from its top, never through a link, and each its owner's:
+ * a descriptor, or -1 with errno. */
+static int strict_dir(const struct rs_store *st, const char *rel, size_t len)
+{
+    int    fd = dup(st->root_fd);
+    size_t at = 0;
+
+    while (fd >= 0 && at < len)
+    {
+        size_t      n = 0;
+        char       *part;
+        int         next;
+        struct stat s;
+
+        while (at + n < len && rel[at + n] != '/')
+        {
+            n++;
+        }
+        if (n == 0)
+        {
+            at++;
+            continue;
+        }
+        part = rs_xstrndup(rel + at, n);
+        at += n;
+        if (strcmp(part, ".") == 0 || strcmp(part, "..") == 0)
+        {
+            free(part);
+            (void)close(fd);
+            errno = EINVAL;
+            return -1;
+        }
+        next = openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        free(part);
+        (void)close(fd);
+        fd = next;
+        if (fd >= 0 && (fstat(fd, &s) != 0 || !S_ISDIR(s.st_mode) || s.st_uid != st->owner))
+        {
+            (void)close(fd);
+            fd = -1;
+            errno = EPERM;
+        }
+    }
+    return fd;
+}
+
+/* The directory `name` is in, as strict_dir has it, and its last part. */
+static int strict_parent(const struct rs_store *st, const char *name, const char **base)
+{
+    const char *slash = strrchr(name, '/');
+
+    *base = slash ? slash + 1 : name;
+    if (!**base)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    return strict_dir(st, name, slash ? (size_t)(slash - name) : 0);
+}
+
+/* A strict store's file `name`, open for reading: a regular file of the
+ * tree's owner, with no other name, never a link or a FIFO -- opened so as
+ * not to wait for one -- and never anything a link leads to. */
+static int strict_open(const struct rs_store *st, const char *name)
+{
+    const char *base;
+    int         dfd = strict_parent(st, name, &base);
+    int         fd;
+    int         flags;
+    struct stat s;
+
+    if (dfd < 0)
+    {
+        return -1;
+    }
+    fd = openat(dfd, base, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    (void)close(dfd);
+    if (fd < 0)
+    {
+        return -1;
+    }
+    if (fstat(fd, &s) != 0 || !S_ISREG(s.st_mode) || s.st_uid != st->owner || s.st_nlink != 1)
+    {
+        (void)close(fd);
+        errno = EPERM;
+        return -1;
+    }
+    flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) != 0)
+    {
+        (void)close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 struct rs_store *rs_store_at(const char *where)
 {
     struct rs_store *st = rs_store_local(where);
@@ -342,6 +495,10 @@ void rs_store_free(struct rs_store *st)
 {
     if (st)
     {
+        if (st->strict && st->root_fd >= 0)
+        {
+            (void)close(st->root_fd);
+        }
         rs_remote_free(st->remote);
         free(st->dir);
         free(st);
@@ -419,9 +576,30 @@ static int local_stat(const struct rs_store *st, const char *name, struct rs_sto
 {
     char       *path = rs_store_path(st, name);
     struct stat s;
-    int         rc = p_lstat(path, &s);
-    int         saved = errno;
+    int         rc;
+    int         saved;
 
+    if (st->strict && !*name)
+    {
+        rc = fstat(st->root_fd, &s);
+    } else if (st->strict)
+    {
+        const char *base;
+        int         dfd = strict_parent(st, name, &base);
+
+        rc = dfd >= 0 ? fstatat(dfd, base, &s, AT_SYMLINK_NOFOLLOW) : -1;
+        if (dfd >= 0)
+        {
+            int keep = errno;
+
+            (void)close(dfd);
+            errno = keep;
+        }
+    } else
+    {
+        rc = p_lstat(path, &s);
+    }
+    saved = errno;
     free(path);
     if (rc != 0)
     {
@@ -466,11 +644,27 @@ static char **local_list(const struct rs_store *st, const char *name, rs_store_k
                          size_t *n)
 {
     char                *path = rs_store_path(st, name);
-    DIR                 *d = p_opendir(path);
-    int                  saved = errno;
+    DIR                 *d;
+    int                  saved;
     const struct dirent *de;
     char               **names = NULL;
 
+    if (st->strict)
+    {
+        int fd = strict_dir(st, name, strlen(name));
+
+        d = fd >= 0 ? fdopendir(fd) : NULL;
+        if (!d && fd >= 0)
+        {
+            saved = errno;
+            (void)close(fd);
+            errno = saved;
+        }
+    } else
+    {
+        d = p_opendir(path);
+    }
+    saved = errno;
     free(path);
     *n = 0;
     if (!d)
@@ -618,7 +812,8 @@ static bool local_read(const struct rs_store *st, const char *name, size_t max, 
                        struct rs_buf *err)
 {
     char *path = rs_store_path(st, name);
-    int   fd = p_open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+    int   fd = st->strict ? strict_open(st, name)
+                          : p_open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
     char  chunk[65536];
     bool  ok = true;
 
@@ -626,7 +821,10 @@ static bool local_read(const struct rs_store *st, const char *name, size_t max, 
     rs_buf_add(out, "", 0);
     if (fd < 0)
     {
-        rs_buf_addf(err, "%s: %s", path, strerror(errno));
+        rs_buf_addf(err, "%s: %s", path,
+                    errno == EPERM && st->strict
+                        ? "not a regular file of the directory's owner, and not read"
+                        : strerror(errno));
         free(path);
         return false;
     }
@@ -782,8 +980,16 @@ void rs_store_set_refusing_creates(bool refuse)
  */
 static int create_new(const char *path)
 {
-    int         fd = p_open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int         fd;
     struct stat st;
+
+    /* The tests' flags refuse it as the kernel's do (chattr +i, +a). */
+    if (rs_fsflags_forbids_create(path))
+    {
+        errno = EPERM;
+        return -1;
+    }
+    fd = p_open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 
     if (fd >= 0 && refusing_creates)
     {
@@ -1107,11 +1313,39 @@ int rs_store_place_new(const struct rs_store *st, const char *from, const char *
     return local_place_new(st, from, to);
 }
 
+/* A strict store's `name` removed, as unlinkat(2) does with `flags`, from
+ * the directory it is in: never through a link. */
+static int strict_unlink(const struct rs_store *st, const char *name, int flags)
+{
+    const char *base;
+    int         dfd = strict_parent(st, name, &base);
+    int         rc;
+    int         saved;
+
+    if (dfd < 0)
+    {
+        return -1;
+    }
+    rc = unlinkat(dfd, base, flags);
+    saved = errno;
+    (void)close(dfd);
+    errno = saved;
+    return rc;
+}
+
 static int local_remove(const struct rs_store *st, const char *name, bool thawed)
 {
-    char *path = rs_store_path(st, name);
-    int   rc = thawed ? rs_fsflags_unlink(path) : p_unlink(path);
-    int   saved = errno;
+    char *path;
+    int   rc;
+    int   saved;
+
+    if (st->strict)
+    {
+        return strict_unlink(st, name, 0);
+    }
+    path = rs_store_path(st, name);
+    rc = thawed ? rs_fsflags_unlink(path) : p_unlink(path);
+    saved = errno;
 
     free(path);
     errno = saved;
@@ -1134,9 +1368,17 @@ int rs_store_remove(const struct rs_store *st, const char *name, bool thawed)
 
 static int local_remove_dir(const struct rs_store *st, const char *name, bool thawed)
 {
-    char *path = rs_store_path(st, name);
-    int   rc = thawed ? rs_fsflags_rmdir(path) : p_rmdir(path);
-    int   saved = errno;
+    char *path;
+    int   rc;
+    int   saved;
+
+    if (st->strict)
+    {
+        return strict_unlink(st, name, AT_REMOVEDIR);
+    }
+    path = rs_store_path(st, name);
+    rc = thawed ? rs_fsflags_rmdir(path) : p_rmdir(path);
+    saved = errno;
 
     free(path);
     errno = saved;

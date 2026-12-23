@@ -48,6 +48,17 @@ struct rs_store *rs_store_at(const char *where);
 /* A repository in the directory `dir`, which need not exist yet. "" is a
  * store whose names are paths, as given: a file anywhere on this machine. */
 struct rs_store *rs_store_local(const char *dir);
+/*
+ * The directory `dir` as a store for root to read what another account
+ * wrote (a rekey's undo journal and what it staged, in restate-proxy's
+ * staging): `dir` and the directory it is in not links, every name
+ * below it reached a directory at a time from a descriptor (openat(2),
+ * O_NOFOLLOW), each directory its owner's; a file read only if it is a
+ * regular file of the same owner with no other name, opened so as never to
+ * wait on a FIFO. Only stat, list, read, remove and remove_dir are for it.
+ * NULL, saying why, if `dir` cannot be opened so.
+ */
+struct rs_store *rs_store_local_strict(const char *dir, struct rs_buf *err);
 void rs_store_free(struct rs_store *st);
 
 /*

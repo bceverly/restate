@@ -305,6 +305,30 @@ static bool pretend_forbids(const char *path)
     return no;
 }
 
+bool rs_fsflags_forbids_create(const char *path)
+{
+    char                   *dir;
+    int                     fd;
+    const struct pretended *p;
+    bool                    no;
+
+    if (pretending != RS_FSFLAGS_PRETEND || !path)
+    {
+        return false;
+    }
+    dir = dir_of(path);
+    fd = open_plain(dir);
+    p = fd >= 0 ? pretended_of(fd, false) : NULL;
+    /* Immutable refuses a new name; append-only takes one. */
+    no = p && (p->flags & RS_FSFLAGS_IMMUTABLE) != 0;
+    if (fd >= 0)
+    {
+        (void)close(fd);
+    }
+    free(dir);
+    return no;
+}
+
 enum change {
     UNLINK,
     RMDIR,

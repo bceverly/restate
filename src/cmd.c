@@ -5177,6 +5177,10 @@ int rs_cmd_features(const struct rs_options *o)
      * only adds to, or that protect guards, is staged for the storage host's
      * root, and rekey --apply puts it in place. */
     rs_jobj_bool(&doc, "rekey_protected", true);
+    /* After 6.0.0.1, rekey --apply and --undo lift the flags of the
+     * directory a file is in (protect's on a snapshot's) as well as its
+     * own, and read what the proxy staged never through a link or a FIFO. */
+    rs_jobj_bool(&doc, "rekey_apply_dirs", true);
     /* The system it runs on, as --os names it, or null where it has no
      * rules of its own. */
     {

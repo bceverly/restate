@@ -164,7 +164,7 @@ static int features(void)
      * protected -- is staged for the storage host's root (rekey --apply)
      * and answered 202. */
     (void)printf("], \"restore_grant\": true, \"post_quantum_marker\": true, "
-                 "\"rekey_protected\": true, "
+                 "\"rekey_protected\": true, \"rekey_apply_dirs\": true, "
                  "\"post_quantum_tls\": \"%s\", "
                  "\"config\": \"%s\", \"config_keys\": [", RS_TLS_POST_QUANTUM_GROUPS,
                  RS_PROXY_CONF);
