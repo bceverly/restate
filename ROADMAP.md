@@ -471,6 +471,23 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
      copy's shows in the JSON).
    - The build sheet's `virt-install` step is written from the same object.
    - `features` says `vm_spec`.
+10. **6.0: rekeying a protected repository through restate-proxy** (built,
+    at SysManage's request: a rekey of a repository made ready for machines
+    only to add to failed on the first file, and left a `.rekey.NAME.PID`
+    file the proxy could not remove).
+    - Where the proxy's account cannot replace a file (append-only
+      directory, FreeBSD delete-deny ACL, protect's flags, or a directory
+      not its to write), the proxy stages the header, or a signature, in
+      `STAGING/CLIENT/rekey-apply` and answers `202`; nothing is written in
+      the repository. The client counts these as `staged`.
+    - `restate rekey --apply STAGING/CLIENT REPO` (job key `apply`), as root
+      on the storage host, checks each staged header again against the file
+      and the undo journal, and puts it in place through the flags. The file
+      keeps its owner, mode and flags, as a rekey's rewritten files now do
+      everywhere.
+    - `rekey --undo` works as before, and discards what is staged and not
+      applied.
+    - `features` (both programs) says `rekey_protected`.
 
 ## Done — 0.1
 

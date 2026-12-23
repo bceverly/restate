@@ -3438,6 +3438,8 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     rs_jobj_u64(j, "failed", k->failed);
     /* 5.5: the signed snapshots whose indexes it rewrites (or would), and
      * what became of their signatures. */
+    /* Staged by restate-proxy for the storage host's root (6.0). */
+    rs_jobj_u64(j, "staged", k->staged);
     rs_jobj_u64(j, "signed_snapshots", k->signed_);
     rs_jobj_u64(j, "resigned", k->resigned);
     rs_jobj_u64(j, "signatures_dropped", k->dropped);
@@ -3482,17 +3484,27 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     }
 }
 
-/* What rekey --undo or --drop-undo did, as members of `j`. */
+/* What rekey --undo, --drop-undo or --apply did, as members of `j`. */
 static void undo_json(struct rs_jval *j, const struct rs_options *o,
                       const struct rs_repo_rekeyed *k)
 {
     rs_jobj_str(j, "repository", o->args[0]);
-    rs_jobj_str(j, "undo", o->drop_undo ? o->drop_undo : o->undo);
+    rs_jobj_str(j, o->rekey_apply ? "apply" : "undo",
+                o->rekey_apply ? o->rekey_apply : o->drop_undo ? o->drop_undo : o->undo);
     rs_jobj_u64(j, "files", k->files);
     rs_jobj_u64(j, "bytes", k->bytes);
     if (!o->drop_undo)
     {
         rs_jobj_u64(j, "already", k->already);
+    }
+    if (o->rekey_apply)
+    {
+        rs_jobj_u64(j, "resigned", k->resigned);
+        rs_jobj_u64(j, "signatures_dropped", k->dropped);
+    } else if (o->undo)
+    {
+        /* Staged by the proxy and not applied: discarded with the rest. */
+        rs_jobj_u64(j, "staged_discarded", k->staged);
     }
     rs_jobj_u64(j, "pruned", k->left);
     rs_jobj_u64(j, "failed", k->failed);
@@ -3504,23 +3516,33 @@ static void undo_json(struct rs_jval *j, const struct rs_options *o,
 }
 
 /* restate rekey --undo DIR REPO: what rekeys through restate-proxy replaced,
- * put back -- or, --drop-undo DIR, what they kept let go of, the rekey done. */
+ * put back -- or, --drop-undo DIR, what they kept let go of, the rekey done;
+ * or, --apply DIR (6.0), what they staged where the proxy's account could
+ * not replace a file, put in place. */
 static int rekey_undo(const struct rs_options *o)
 {
     struct rs_repo_rekeyed k;
     struct rs_repo        *r;
     struct rs_buf          err;
-    const char            *dir = o->drop_undo ? o->drop_undo : o->undo;
-    const char            *verb = o->drop_undo ? "let go of" : "put back";
+    const char            *dir = o->rekey_apply ? o->rekey_apply
+                                 : o->drop_undo ? o->drop_undo
+                                                : o->undo;
+    const char            *verb = o->rekey_apply ? "put in place"
+                                  : o->drop_undo ? "let go of"
+                                                 : "put back";
+    const char            *flag = o->rekey_apply ? "--apply"
+                                  : o->drop_undo ? "--drop-undo"
+                                                 : "--undo";
     time_t                 began = time(NULL);
     size_t                 i;
     int                    status;
     bool                   busy;
     bool                   ok;
 
-    if (o->drop_undo && o->undo)
+    if ((o->drop_undo != NULL) + (o->undo != NULL) + (o->rekey_apply != NULL) > 1)
     {
-        rs_error("rekey: --undo puts back what --drop-undo lets go of; give one of them");
+        rs_error("rekey: --undo, --drop-undo and --apply each do something of their own; give "
+                 "one of them");
         log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
         return RESTATE_EXIT_TROUBLE;
     }
@@ -3536,8 +3558,9 @@ static int rekey_undo(const struct rs_options *o)
     }
     hold_stops();
     rs_repo_set_stop(r, interrupted);
-    ok = o->drop_undo ? rs_repo_rekey_drop_undo(r, dir, &k, &err)
-                      : rs_repo_rekey_undo(r, dir, &k, &err);
+    ok = o->rekey_apply ? rs_repo_rekey_apply(r, dir, &k, &err)
+         : o->drop_undo ? rs_repo_rekey_drop_undo(r, dir, &k, &err)
+                        : rs_repo_rekey_undo(r, dir, &k, &err);
     rs_repo_close(r);
     if (ok)
     {
@@ -3548,18 +3571,20 @@ static int rekey_undo(const struct rs_options *o)
     }
     for (i = 0; ok && i < k.nfailures; i++)
     {
-        rs_warn("could not %s %s", o->drop_undo ? "let go of what was kept of" : "put back",
+        rs_warn("could not %s %s",
+                o->rekey_apply ? "put in place what was staged for"
+                : o->drop_undo ? "let go of what was kept of"
+                               : "put back",
                 k.failures[i]);
     }
     if (ok && k.failed > k.nfailures)
     {
-        rs_warn("and %zu more that could not be %s", k.failed - k.nfailures,
-                o->drop_undo ? "let go of" : "put back");
+        rs_warn("and %zu more that could not be %s", k.failed - k.nfailures, verb);
     }
     if (ok && k.stopped)
     {
         rs_error("rekey %s: stopped by %s; what was %s is, and the next one goes on from there",
-                 o->drop_undo ? "--drop-undo" : "--undo", stop_signal(), verb);
+                 flag, stop_signal(), verb);
     }
     if (ok && o->json)
     {
@@ -3581,7 +3606,17 @@ static int rekey_undo(const struct rs_options *o)
 
         rs_buf_init(&size);
         human_size(&size, k.bytes);
-        if (o->drop_undo)
+        if (o->rekey_apply)
+        {
+            (void)fprintf(stderr, "restate: put in place %zu staged rekeys (%s); %zu were "
+                          "already, %zu were pruned since\n", k.files, size.data, k.already,
+                          k.left);
+            if (k.resigned + k.dropped > 0)
+            {
+                (void)fprintf(stderr, "restate: and %zu signatures made again, %zu removed\n",
+                              k.resigned, k.dropped);
+            }
+        } else if (o->drop_undo)
         {
             (void)fprintf(stderr, "restate: let go of what %zu rekeyed files (%s kept) had "
                           "before their rekey, and %zu pruned since; %s\n", k.files, size.data,
@@ -3593,14 +3628,20 @@ static int rekey_undo(const struct rs_options *o)
             (void)fprintf(stderr, "restate: put back %zu files (%s) as they were before their "
                           "rekey; %zu were already, %zu were pruned since\n", k.files, size.data,
                           k.already, k.left);
+            if (k.staged > 0)
+            {
+                (void)fprintf(stderr, "restate: and discarded %zu staged and not put in place "
+                              "(rekey --apply)\n", k.staged);
+            }
         }
         rs_buf_free(&size);
     }
     status = !ok                         ? RESTATE_EXIT_TROUBLE
              : k.stopped || k.failed > 0 ? RESTATE_EXIT_INCOMPLETE
                                          : RESTATE_EXIT_OK;
-    log_outcome(o, status, began, "repository=%s undo=%s %s=%zu failed=%zu", o->args[0], dir,
-                o->drop_undo ? "dropped" : "files", k.files, k.failed);
+    log_outcome(o, status, began, "repository=%s %s=%s %s=%zu failed=%zu", o->args[0],
+                o->rekey_apply ? "apply" : "undo", dir, o->drop_undo ? "dropped" : "files",
+                k.files, k.failed);
     rs_repo_rekeyed_free(&k);
     rs_buf_free(&err);
     return status;
@@ -3670,7 +3711,7 @@ int rs_cmd_rekey(const struct rs_options *o)
     bool                     busy;
     bool                     ok;
 
-    if (o->undo || o->drop_undo)
+    if (o->undo || o->drop_undo || o->rekey_apply)
     {
         return rekey_undo(o);
     }
@@ -3794,6 +3835,13 @@ int rs_cmd_rekey(const struct rs_options *o)
         {
             (void)fprintf(stderr, "restate: rekeyed %zu files (%s) to post-quantum keys; %zu "
                           "were already\n", k.files, size.data, k.already);
+            if (k.staged > 0)
+            {
+                (void)fprintf(stderr, "restate: %zu more staged by restate-proxy, whose account "
+                              "cannot replace them: on the storage host, as root, restate "
+                              "rekey --apply STAGING/CLIENT/" RS_REKEY_APPLY_DIR " REPO puts "
+                              "them in place\n", k.staged);
+            }
             if (k.resigned > 0)
             {
                 (void)fprintf(stderr, "restate: signed again %zu snapshot%s, whose ind%s it "
@@ -5125,6 +5173,10 @@ int rs_cmd_features(const struct rs_options *o)
      * machine is rebuilt as ("vm": vmspec.h), and --name, --memory, --cpus,
      * --network and --mac say what it is to be. */
     rs_jobj_bool(&doc, "vm_spec", true);
+    /* From 6.0, a rekey through restate-proxy of a repository its account
+     * only adds to, or that protect guards, is staged for the storage host's
+     * root, and rekey --apply puts it in place. */
+    rs_jobj_bool(&doc, "rekey_protected", true);
     /* The system it runs on, as --os names it, or null where it has no
      * rules of its own. */
     {

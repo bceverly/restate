@@ -7497,6 +7497,135 @@ static char *rekey_tmp_name(const char *name)
                  : rs_xasprintf(REKEY_TMP "%s.%ld", name, (long)getpid());
 }
 
+/* What a file rewritten in place keeps: who owns it, its mode, and on Linux
+ * the flags protect set -- a rekey, its undoing or a staged rekey applied
+ * (rekey --apply) replaces it with a file of its own, which would otherwise
+ * be its writer's, and changeable. */
+struct kept_attrs {
+    bool        have;
+    struct stat st;
+    unsigned    flags;
+    bool        flags_ok;
+};
+
+static void attrs_take(const struct rs_repo *r, const char *name, struct kept_attrs *a)
+{
+    int fd;
+
+    memset(a, 0, sizeof(*a));
+    if (rs_store_remote(r->st))
+    {
+        return;
+    }
+    fd = rs_store_open(r->st, name);
+    if (fd < 0)
+    {
+        return;
+    }
+    a->have = fstat(fd, &a->st) == 0;
+    a->flags_ok = rs_fsflags_supported() && rs_fsflags_get(fd, &a->flags) == 0;
+    (void)close(fd);
+}
+
+static void attrs_put(const struct rs_repo *r, const char *name, const struct kept_attrs *a)
+{
+    struct stat now;
+    int         fd;
+
+    if (!a->have)
+    {
+        return;
+    }
+    fd = rs_store_open(r->st, name);
+    if (fd < 0)
+    {
+        return;
+    }
+    if (fstat(fd, &now) == 0)
+    {
+        if ((now.st_uid != a->st.st_uid || now.st_gid != a->st.st_gid) && geteuid() == 0)
+        {
+            if (fchown(fd, a->st.st_uid, a->st.st_gid) != 0)
+            {
+                /* What it could not keep, it says nothing of: the file is
+                 * in place, its contents right. */
+            }
+        }
+        if ((now.st_mode & 07777) != (a->st.st_mode & 07777))
+        {
+            (void)fchmod(fd, a->st.st_mode & 07777);
+        }
+    }
+    if (a->flags_ok && a->flags != 0)
+    {
+        (void)rs_fsflags_set(fd, a->flags);
+    }
+    (void)close(fd);
+}
+
+/*
+ * Whether this process can put a file of its own in place of `name`: not
+ * through restate-proxy's account where the repository was made ready for
+ * machines only to add to -- its directory append-only (chattr +a) or with
+ * an ACL (FreeBSD's deny-delete), sticky and neither its nor the file's, or
+ * not its to write -- or the file is immutable or append-only (protect).
+ * Root can (rs_fsflags_rename). Where it cannot, a rekey through the proxy
+ * is staged for the storage host's root to apply (rekey --apply), and
+ * nothing is written beside the file, which it could not remove again.
+ */
+static bool replaceable(const struct rs_repo *r, const char *name)
+{
+    char        *path;
+    char        *dir;
+    const char  *slash;
+    struct stat  ds;
+    struct stat  fs;
+    int          dfd;
+    int          fd;
+    unsigned     flags = 0;
+    bool         ok;
+
+    if (geteuid() == 0 || rs_store_remote(r->st))
+    {
+        return true;
+    }
+    path = rs_store_path(r->st, name);
+    slash = strrchr(path, '/');
+    dir = slash ? (slash == path ? rs_xstrdup("/") : rs_xstrndup(path, (size_t)(slash - path)))
+                : rs_xstrdup(".");
+    dfd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    ok = dfd >= 0 && fstat(dfd, &ds) == 0 && lstat(path, &fs) == 0 && S_ISREG(fs.st_mode) &&
+         faccessat(dfd, ".", W_OK, AT_EACCESS) == 0 && !append_only(dfd) &&
+         !acl_made_ready(dfd);
+    if (ok && (ds.st_mode & S_ISVTX) && fs.st_uid != geteuid() && ds.st_uid != geteuid())
+    {
+        ok = false;
+    }
+#if defined(UF_IMMUTABLE) && defined(SF_IMMUTABLE) && defined(UF_APPEND) && defined(SF_APPEND)
+    if (ok && (fs.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)) != 0)
+    {
+        ok = false;
+    }
+#endif
+    if (ok && rs_fsflags_supported())
+    {
+        fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        ok = fd >= 0 && (rs_fsflags_get(fd, &flags) != 0 ||
+                         (flags & (RS_FSFLAGS_IMMUTABLE | RS_FSFLAGS_APPEND)) == 0);
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+    }
+    if (dfd >= 0)
+    {
+        (void)close(dfd);
+    }
+    free(dir);
+    free(path);
+    return ok;
+}
+
 /*
  * `name`, `size` bytes, rewritten beside itself and renamed over itself:
  * `head` (`hlen` bytes), then what it holds from `from` on, byte for byte.
@@ -7509,12 +7638,16 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
                         const unsigned char *head, size_t hlen, bool sealed, bool *fatal,
                         struct rs_buf *err)
 {
-    const char *slash = strrchr(name, '/');
-    char       *tmp = rekey_tmp_name(name);
-    int         fd = rs_store_create(r->st, tmp);
-    int         in = -1;
-    bool        ok = fd >= 0;
+    const char       *slash = strrchr(name, '/');
+    char             *tmp = rekey_tmp_name(name);
+    struct kept_attrs attrs;
+    int               fd;
+    int               in = -1;
+    bool              ok;
 
+    attrs_take(r, name, &attrs);
+    fd = rs_store_create(r->st, tmp);
+    ok = fd >= 0;
     if (!ok)
     {
         rs_buf_addf(err, "%s", strerror(errno));
@@ -7589,6 +7722,7 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
     {
         char *dir = slash ? rs_xstrndup(name, (size_t)(slash - name)) : rs_xstrdup("");
 
+        attrs_put(r, name, &attrs);
         rs_store_sync_dir(r->st, dir);
         free(dir);
     }
@@ -7601,8 +7735,9 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
  * header sealing its session key to `pubs` in place of its key packets --
  * here, or through restate-proxy, which puts the header in place. Nothing
  * is decrypted but the session key. 1 if it was, 0 if the proxy says it was
- * already, -1 if it could not be (why into `err`; *fatal where nothing
- * more should be tried).
+ * already, 2 if the proxy staged it for the storage host's root to put in
+ * place (rekey --apply: its account could not), -1 if it could not be (why
+ * into `err`; *fatal where nothing more should be tried).
  */
 static int rekey_put_header(struct rs_repo *r, const char *name, size_t off, uint64_t size,
                             const struct rs_buf *hdr, bool *fatal, struct rs_buf *err)
@@ -7619,7 +7754,7 @@ static int rekey_put_header(struct rs_repo *r, const char *name, size_t off, uin
     {
         int status = rs_store_rekey_put(r->st, name, hdr->data, hdr->len, err);
 
-        rc = status == 201 ? 1 : status == 200 ? 0 : -1;
+        rc = status == 201 ? 1 : status == 200 ? 0 : status == 202 ? 2 : -1;
         /* What is wrong with this one file is said of it; anything else --
          * the session gone, the proxy failing -- ends the run. */
         *fatal = rc < 0 && status != 403 && status != 404 && status != 422;
@@ -7712,7 +7847,10 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
 
         rs_buf_init(&why);
         rc = rekey_one(r, name, off, sb.size, pubs, n, &fatal, &why);
-        if (rc > 0)
+        if (rc == 2)
+        {
+            out->staged++;
+        } else if (rc > 0)
         {
             out->files++;
             out->bytes += sb.size;
@@ -7832,8 +7970,10 @@ static bool signature_place(const struct rs_repo *r, const char *name, const voi
         }
     } else
     {
-        char *tmp = rekey_tmp_name(name);
+        char             *tmp = rekey_tmp_name(name);
+        struct kept_attrs attrs;
 
+        attrs_take(r, name, &attrs);
         (void)rs_store_remove(r->st, tmp, true);
         ok = rs_store_write_new_thawed(r->st, tmp, data, len, err);
         if (ok && rs_store_rename(r->st, tmp, name, true) != 0)
@@ -7841,6 +7981,10 @@ static bool signature_place(const struct rs_repo *r, const char *name, const voi
             rs_buf_addf(err, "%s: %s", name, strerror(errno));
             (void)rs_store_remove(r->st, tmp, true);
             ok = false;
+        }
+        if (ok)
+        {
+            attrs_put(r, name, &attrs);
         }
         free(tmp);
     }
@@ -7863,7 +8007,7 @@ static bool signature_put(const struct rs_repo *r, const char *name, const void 
         return signature_place(r, name, data, len, err);
     }
     status = rs_store_rekey_put(r->st, name, data, len, err);
-    return status == 200 || status == 201;
+    return status == 200 || status == 201 || status == 202;
 }
 
 /* Whether the snapshot `snap` has a signature, in either file. */
@@ -8076,7 +8220,9 @@ static bool rekey_signed_index(struct rs_repo *r, const char *snap, const char *
         goto done;
     }
     /* What is there now is what was signed: a header put by another run would
-     * not be ours, and nothing is signed that is not what it was. */
+     * not be ours, and nothing is signed that is not what it was. A staged
+     * one is not there yet: rekey --apply checks it as it puts it. */
+    if (rc != 2)
     {
         struct rs_buf now;
 
@@ -8095,7 +8241,10 @@ static bool rekey_signed_index(struct rs_repo *r, const char *snap, const char *
     {
         goto done;
     }
-    if (rc > 0)
+    if (rc == 2)
+    {
+        out->staged++;
+    } else if (rc > 0)
     {
         out->files++;
         out->bytes += old.len;
@@ -8303,8 +8452,47 @@ static bool undo_write(const struct rs_store *st, const char *name, const void *
     return ok;
 }
 
+/* `data`, `len` bytes, staged as `name` in the directory `apply` for the
+ * storage host's root to put in place (rekey --apply): 202, or 507 or 500. */
+static int rekey_stage(const char *apply, const char *name, const void *data, size_t len,
+                       struct rs_buf *err)
+{
+    struct rs_store *a;
+    int              status = 202;
+
+    (void)mkdir(apply, 0700);
+    a = rs_store_local(apply);
+    if (!undo_write(a, name, data, len))
+    {
+        int saved = errno;
+
+        rs_buf_addf(err, "%s: staging it for rekey --apply: %s", name, strerror(saved));
+        status = saved == ENOSPC ? 507 : 500;
+    }
+    rs_store_free(a);
+    return status;
+}
+
+/* Whether `name` is staged in `apply`. */
+static bool rekey_staged(const char *apply, const char *name)
+{
+    struct rs_store     *a;
+    struct rs_store_stat st;
+    bool                 there;
+
+    if (!apply)
+    {
+        return false;
+    }
+    a = rs_store_local(apply);
+    there = rs_store_stat(a, name, &st) == 0 && st.kind == RS_STORE_FILE;
+    rs_store_free(a);
+    return there;
+}
+
 int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, size_t len,
-                      const char (*ids)[17], size_t nids, const char *undo, struct rs_buf *err)
+                      const char (*ids)[17], size_t nids, const char *undo, const char *apply,
+                      struct rs_buf *err)
 {
     char                 got_ids[RS_SEAL_MAX_RECIPIENTS][17];
     enum rs_seal_kind    kind = RS_SEAL_STREAM;
@@ -8380,12 +8568,18 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
         rs_store_free(u);
     }
     free(head);
+    /* Where this account cannot replace it -- made ready for machines only
+     * to add to, or protected -- staged for the storage host's root. */
+    if (apply && !replaceable(r, name))
+    {
+        return rekey_stage(apply, name, header, len, err);
+    }
     status = rekey_place(r, name, off, sb.size, header, len, true, &fatal, err) ? 201 : 500;
     return status;
 }
 
 int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *sig,
-                       size_t len, const char *undo, struct rs_buf *err)
+                       size_t len, const char *undo, const char *apply, struct rs_buf *err)
 {
     struct rs_buf cur;
     char          issuer[65];
@@ -8407,8 +8601,47 @@ int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *si
         rs_buf_addstr(err, "what was sent is not a signature of the kind that file holds");
         return 422;
     }
-    /* Only a rekeyed snapshot's: what a rekey makes again, nothing else. */
+    /* Only a rekeyed snapshot's: what a rekey makes again, nothing else --
+     * or one whose rekeyed index is staged, which is staged with it. */
     index = index_beside(name);
+    if (rekey_staged(apply, index))
+    {
+        bool sig_there = false;
+
+        rs_buf_init(&cur);
+        free(index);
+        if (!signature_read(r, name, &cur, &sig_there, err))
+        {
+            rs_buf_free(&cur);
+            return 500;
+        }
+        if (!sig_there && len > 0)
+        {
+            rs_buf_free(&cur);
+            rs_buf_addf(err, "%s: not in the repository", name);
+            return 404;
+        }
+        if (sig_there && undo)
+        {
+            struct rs_store     *u;
+            struct rs_store_stat us;
+
+            (void)mkdir(undo, 0700);
+            u = rs_store_local(undo);
+            if (rs_store_stat(u, name, &us) != 0 && !undo_write(u, name, cur.data, cur.len))
+            {
+                int saved = errno;
+
+                rs_buf_addf(err, "%s: keeping what it replaces: %s", name, strerror(saved));
+                rs_store_free(u);
+                rs_buf_free(&cur);
+                return saved == ENOSPC ? 507 : 500;
+            }
+            rs_store_free(u);
+        }
+        rs_buf_free(&cur);
+        return sig_there ? rekey_stage(apply, name, sig, len, err) : 200;
+    }
     if (!index_rekeyed(r, index))
     {
         rs_buf_addf(err, "%s: not a rekeyed index; its signatures are not changed this way",
@@ -8454,6 +8687,10 @@ int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *si
         rs_store_free(u);
     }
     rs_buf_free(&cur);
+    if (status == 201 && apply && !replaceable(r, name))
+    {
+        return rekey_stage(apply, name, sig, len, err);
+    }
     if (status == 201 && !signature_place(r, name, sig, len, err))
     {
         status = 500;
@@ -8708,6 +8945,277 @@ static struct rs_store *undo_store(const struct rs_repo *r, const char *undo, co
     return u;
 }
 
+/* The directory beside the undo journal `undo` that the same proxy stages
+ * rekeys in (STAGING/CLIENT/rekey-apply beside STAGING/CLIENT/rekey-undo),
+ * or NULL where `undo` is not named so. */
+static char *apply_beside(const char *undo)
+{
+    size_t len = strlen(undo);
+    size_t tail = sizeof(RS_REKEY_UNDO_DIR) - 1;
+
+    while (len > 1 && undo[len - 1] == '/')
+    {
+        len--;
+    }
+    if (len < tail || strncmp(undo + len - tail, RS_REKEY_UNDO_DIR, tail) != 0 ||
+        (len > tail && undo[len - tail - 1] != '/'))
+    {
+        return NULL;
+    }
+    return rs_xasprintf("%.*s" RS_REKEY_APPLY_DIR, (int)(len - tail), undo);
+}
+
+/* The same, the other way. */
+static char *undo_beside(const char *apply)
+{
+    size_t len = strlen(apply);
+    size_t tail = sizeof(RS_REKEY_APPLY_DIR) - 1;
+
+    while (len > 1 && apply[len - 1] == '/')
+    {
+        len--;
+    }
+    if (len < tail || strncmp(apply + len - tail, RS_REKEY_APPLY_DIR, tail) != 0 ||
+        (len > tail && apply[len - tail - 1] != '/'))
+    {
+        return NULL;
+    }
+    return rs_xasprintf("%.*s" RS_REKEY_UNDO_DIR, (int)(len - tail), apply);
+}
+
+/* A staged signature, `name`, put in place -- or with nothing staged,
+ * removed -- once its index is a rekeyed one. */
+static bool apply_signature(const struct rs_repo *r, const struct rs_store *a,
+                            const char *name, struct rs_repo_rekeyed *out)
+{
+    struct rs_buf        sig;
+    struct rs_buf        why;
+    struct rs_store_stat sb;
+    char                *index = index_beside(name);
+    bool                 done = false;
+
+    rs_buf_init(&sig);
+    rs_buf_init(&why);
+    if (!rs_store_read(a, name, SIG_MAX, &sig, &why))
+    {
+        rs_buf_addstr(&why, ": what was staged cannot be read");
+    } else if (rs_store_stat(r->st, index, &sb) != 0)
+    {
+        out->left++;   /* the snapshot pruned since */
+        done = true;
+    } else if (!index_rekeyed(r, index))
+    {
+        rs_buf_addstr(&why, "its index is not a rekeyed one, so this signature is not over it");
+    } else if (signature_place(r, name, sig.len ? sig.data : NULL, sig.len, &why))
+    {
+        if (sig.len > 0)
+        {
+            out->resigned++;
+        } else
+        {
+            out->dropped++;
+        }
+        done = true;
+    }
+    if (done)
+    {
+        (void)rs_store_remove(a, name, false);
+    } else
+    {
+        rekey_failed(out, name, why.data);
+    }
+    rs_buf_free(&sig);
+    rs_buf_free(&why);
+    free(index);
+    return done;
+}
+
+/* A staged header, `name`, put in place of the file's key packets: checked
+ * to be what a rekey stages, and the file to be as it was when it was --
+ * its key packets those the undo journal `u` (or NULL) kept. */
+static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct rs_store *u,
+                      const char *name, struct rs_repo_rekeyed *out, bool *fatal,
+                      struct rs_buf *err)
+{
+    char                 ids[RS_SEAL_MAX_RECIPIENTS][17];
+    enum rs_seal_kind    kind = RS_SEAL_STREAM;
+    struct rs_buf        hdr;
+    struct rs_buf        kept;
+    struct rs_buf        why;
+    struct rs_store_stat sb;
+    unsigned char       *head = NULL;
+    size_t               n = 0;
+    bool                 to_keys = false;
+    bool                 done = false;
+
+    if (rs_repo_resign_name(name))
+    {
+        (void)apply_signature(r, a, name, out);
+        return;
+    }
+    rs_buf_init(&hdr);
+    rs_buf_init(&kept);
+    rs_buf_init(&why);
+    if (rs_store_read(a, name, KEYS_HEAD, &hdr, &why))
+    {
+        n = rs_seal_recipients((const unsigned char *)hdr.data, hdr.len, ids,
+                               RS_SEAL_MAX_RECIPIENTS, &kind);
+    }
+    if (n == 0 || kind != RS_SEAL_OPENPGP || hdr.len != rs_seal_header_size(n))
+    {
+        rs_buf_reset(&why);
+        rs_buf_addstr(&why, "what was staged is not a rekeyed file's header");
+    } else if (rs_store_stat(r->st, name, &sb) != 0)
+    {
+        out->left++;   /* pruned since */
+        done = true;
+    } else
+    {
+        ssize_t got;
+
+        head = rs_xmalloc(KEYS_HEAD);
+        got = rs_store_peek(r->st, name, head, KEYS_HEAD);
+        if (got > 0 && rs_seal_detect(head, (size_t)got))
+        {
+            if ((size_t)got >= hdr.len && memcmp(head, hdr.data, hdr.len) == 0)
+            {
+                out->already++;
+                done = true;
+            } else
+            {
+                rs_buf_addstr(&why, "it was rekeyed since, otherwise than this was staged");
+            }
+        } else
+        {
+            size_t off = got > 0 && rs_pgp_detect(head, (size_t)got)
+                             ? rs_pgp_data_offset(head, (size_t)got, &to_keys)
+                             : 0;
+
+            if (off == 0 || !to_keys || sb.size <= off)
+            {
+                rs_buf_addstr(&why, "it is not a file encrypted to OpenPGP keys");
+            } else if (u && rs_store_read(u, name, KEYS_HEAD, &kept, &why) &&
+                       (kept.len != off || memcmp(kept.data, head, off) != 0))
+            {
+                rs_buf_reset(&why);
+                rs_buf_addstr(&why, "its key packets are not those it had when the rekey was "
+                                    "staged");
+            } else
+            {
+                rs_buf_reset(&why);
+                if (rekey_place(r, name, off, sb.size, (const unsigned char *)hdr.data, hdr.len,
+                                true, fatal, &why))
+                {
+                    out->files++;
+                    out->bytes += sb.size;
+                    done = true;
+                } else if (*fatal)
+                {
+                    rs_buf_addf(err, "%s: %s", name, why.data ? why.data : "it failed");
+                }
+            }
+        }
+    }
+    if (done)
+    {
+        (void)rs_store_remove(a, name, false);
+    } else
+    {
+        rekey_failed(out, name, why.data);
+    }
+    free(head);
+    rs_buf_free(&hdr);
+    rs_buf_free(&kept);
+    rs_buf_free(&why);
+}
+
+/* Each file staged in `a` -- named as the repository's are -- applied, or
+ * with `discard` removed; each directory there left empty removed. A
+ * snapshot's files come in name order, its index before its signatures. */
+static bool apply_walk(struct rs_repo *r, const struct rs_store *a, const struct rs_store *u,
+                       bool discard, struct rs_repo_rekeyed *out, struct rs_buf *err)
+{
+    char **top;
+    size_t ntop = 0;
+    size_t i;
+    bool   fatal = false;
+
+    if (!discard)
+    {
+        rekey_tidy(r->st, "packs");
+        rekey_tidy(r->st, "");
+    }
+    top = rs_store_list(a, "", rs_store_keep_all, NULL, &ntop);
+    for (i = 0; i < ntop && !fatal && !stopping(r); i++)
+    {
+        bool   key = strcmp(top[i], "chunk-key") == 0 || strncmp(top[i], "chunk-key.", 10) == 0;
+        bool   snaps = strcmp(top[i], "snapshots") == 0;
+        char **names;
+        size_t m = 0;
+        size_t j;
+
+        if (key)
+        {
+            if (discard)
+            {
+                (void)rs_store_remove(a, top[i], false);
+                out->files++;
+            } else
+            {
+                apply_one(r, a, u, top[i], out, &fatal, err);
+            }
+            continue;
+        }
+        if (!snaps && strcmp(top[i], "packs") != 0)
+        {
+            continue;
+        }
+        names = rs_store_list(a, top[i], rs_store_keep_all, NULL, &m);
+        for (j = 0; j < m && !fatal && !stopping(r); j++)
+        {
+            char  *path = rs_xasprintf("%s/%s", top[i], names[j]);
+            char **files = NULL;
+            size_t nf = 1;
+            size_t k;
+
+            if (snaps)
+            {
+                nf = 0;
+                files = rs_store_list(a, path, rs_store_keep_all, NULL, &nf);
+                if (!discard)
+                {
+                    rekey_tidy(r->st, path);
+                }
+            }
+            for (k = 0; k < nf && !fatal && !stopping(r); k++)
+            {
+                char *file = snaps ? rs_xasprintf("%s/%s", path, files[k]) : rs_xstrdup(path);
+
+                if (discard)
+                {
+                    (void)rs_store_remove(a, file, false);
+                    out->files++;
+                } else
+                {
+                    apply_one(r, a, u, file, out, &fatal, err);
+                }
+                free(file);
+            }
+            if (snaps)
+            {
+                rs_repo_free_names(files, nf);
+                (void)rs_store_remove_dir(a, path, false);
+            }
+            free(path);
+        }
+        rs_repo_free_names(names, m);
+        (void)rs_store_remove_dir(a, top[i], false);
+    }
+    rs_repo_free_names(top, ntop);
+    out->stopped = stopping(r);
+    return !fatal;
+}
+
 bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
                         struct rs_buf *err)
 {
@@ -8721,6 +9229,28 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
     }
     undo_walk(r, u, false, out);
     rs_store_free(u);
+    /* What the same proxy staged and root has not applied, discarded: the
+     * rekey is undone, and it would be done again. */
+    {
+        char *apply = apply_beside(undo);
+
+        if (apply && !out->stopped)
+        {
+            struct rs_store     *a = rs_store_local(apply);
+            struct rs_store_stat as;
+
+            if (rs_store_stat(a, "", &as) == 0 && as.kind == RS_STORE_DIR)
+            {
+                struct rs_repo_rekeyed gone;
+
+                memset(&gone, 0, sizeof(gone));
+                (void)apply_walk(r, a, NULL, true, &gone, err);
+                out->staged = gone.files;
+            }
+            rs_store_free(a);
+        }
+        free(apply);
+    }
     return true;
 }
 
@@ -8813,6 +9343,73 @@ bool rs_repo_rekey_drop_undo(struct rs_repo *r, const char *undo, struct rs_repo
         }
     }
     rs_store_free(u);
+    return ok;
+}
+
+bool rs_repo_rekey_apply(struct rs_repo *r, const char *apply, struct rs_repo_rekeyed *out,
+                         struct rs_buf *err)
+{
+    struct rs_store *a;
+    struct rs_store *u = NULL;
+    char            *within = NULL;
+    char            *undo = undo_beside(apply);
+    bool             ok;
+
+    memset(out, 0, sizeof(*out));
+    /* STAGING/CLIENT given, rather than its rekey-apply: that, within it. */
+    if (!undo)
+    {
+        struct stat ws;
+
+        within = rs_xasprintf("%s/" RS_REKEY_APPLY_DIR, apply);
+        if (lstat(within, &ws) == 0 && S_ISDIR(ws.st_mode))
+        {
+            apply = within;
+            undo = undo_beside(apply);
+        } else
+        {
+            /* A client's staging with nothing staged in it: nothing to do. */
+            char *journal = rs_xasprintf("%s/" RS_REKEY_UNDO_DIR, apply);
+            bool  client = lstat(journal, &ws) == 0 && S_ISDIR(ws.st_mode);
+
+            free(journal);
+            free(within);
+            if (client && !rs_store_remote(r->st))
+            {
+                out->removed = true;
+                return true;
+            }
+            within = NULL;
+        }
+    }
+    a = undo_store(r, apply, "a staged rekey is applied", err);
+    if (!a)
+    {
+        free(undo);
+        free(within);
+        return false;
+    }
+    if (undo)
+    {
+        struct rs_store_stat us;
+
+        u = rs_store_local(undo);
+        if (rs_store_stat(u, "", &us) != 0 || us.kind != RS_STORE_DIR)
+        {
+            rs_store_free(u);
+            u = NULL;
+        }
+    }
+    ok = apply_walk(r, a, u, false, out, err);
+    /* The staging directory itself, once nothing is left in it. */
+    if (ok && !out->stopped && out->failed == 0)
+    {
+        out->removed = rmdir(apply) == 0;
+    }
+    rs_store_free(u);
+    rs_store_free(a);
+    free(undo);
+    free(within);
     return ok;
 }
 

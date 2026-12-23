@@ -157,6 +157,13 @@ static void other_jobs(void)
     refused("command = rekey\nrepository = /r\ndrop_undo = rekey-undo\n",
             "drop_undo: not an absolute path");
     refused("command = prune\nrepository = /r\ndrop_undo = /u\n", "drop_undo");
+    CHECK(parse(&job, "command = rekey\nrepository = /r\napply = /srv/staging/c\n", &why));
+    free(why);
+    CHECK(job.opts.command == CMD_REKEY);
+    CHECK_STR(job.opts.rekey_apply ? job.opts.rekey_apply : "", "/srv/staging/c");
+    refused("command = rekey\nrepository = /r\napply = staging/c\n",
+            "apply: not an absolute path");
+    refused("command = prune\nrepository = /r\napply = /u\n", "apply");
 
     TEST_CASE("jobs: estimate needs no repository");
     CHECK(parse(&job, "command = estimate\nroot = /srv\nall = true\n", &why));
@@ -533,7 +540,7 @@ static void bad_jobs(void)
 
         CHECK(n > 30);
         CHECK_STR(keys[0], "command");
-        CHECK_STR(keys[n - 1], "mac");
+        CHECK_STR(keys[n - 1], "apply");
     }
 }
 

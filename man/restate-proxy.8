@@ -275,6 +275,9 @@ the keys a grant may have,
 .B post_quantum_marker
 (5.6.0.15 on: a repository's marker is told of post-quantum files in place,
 so one whose directory is only added to takes them),
+.B rekey_protected
+(6.0 on: a rekey of files this account cannot replace is staged for
+.BR "restate rekey \-\-apply" ),
 .B post_quantum_tls
 (the groups it requires, when it does),
 .B config
@@ -348,6 +351,15 @@ read back with the new key, remove that directory with
 .IB STAGING / CLIENT /rekey\-undo
 .IR REPO :
 it holds the session keys wrapped to the old keys.
+Where the repository is made ready for machines only to add to, or
+protected, this account cannot replace its files: from 6.0 the header is
+staged in
+.IB STAGING / CLIENT /rekey\-apply
+instead, and answered 202, and nothing is written in the repository. Root on
+the storage host puts what is staged in place with
+.B "restate rekey \-\-apply"
+.IB STAGING / CLIENT
+.IR REPO .
 .B \-\-drop\-undo
 refuses while any file still has a key wrapped to OpenPGP.
 .PP

@@ -5,7 +5,6 @@
 #include "vmspec.h"
 
 #include <inttypes.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -207,10 +206,10 @@ static void arg(struct rs_jval *argv, const char *s)
 
 static void arg_u64(struct rs_jval *argv, uint64_t u)
 {
-    char buf[24];
+    char *text = rs_xasprintf("%" PRIu64, u);
 
-    (void)snprintf(buf, sizeof(buf), "%" PRIu64, u);
-    arg(argv, buf);
+    arg(argv, text);
+    free(text);
 }
 
 /* One NIC: its network, from --network in NIC order with the last reused,

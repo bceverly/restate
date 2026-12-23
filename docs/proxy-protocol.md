@@ -627,8 +627,40 @@ it.
 - `201`: rekeyed.
 - `200`: the file is sealed already, so nothing is done. This is also the
   answer when the client sends the header again after its answer was lost.
+- `202` (from 6.0): staged, not yet in place. See "Protected repositories"
+  below.
 - `403`, `404`, `422`: as above. The body says what is wrong, and the client
   goes on to its next file.
+
+**Protected repositories.** A repository made ready for machines only to add
+to (`chattr +a` on Linux, the delete-deny ACL on FreeBSD), or one `restate
+protect` guards, is one whose files the proxy's account cannot replace: by
+design, since that is what keeps a client from rewriting its backups. From
+6.0 the proxy checks this before it writes anything beside the file. Where
+it cannot replace a file, it keeps the old key packets in the undo journal as
+always, then writes the header to `STAGING/CLIENT/rekey-apply/NAME` and
+answers `202`. Nothing is written in the repository, so nothing is left
+there that the account could not remove again. The client counts the file
+as `staged` (in `rekey --json`), and does not read it back, as it is not
+there yet. A snapshot's signature, sent after an index that was staged, is
+staged beside it, and also answered `202`; one sent empty, to remove the
+signature, is staged as an empty file. The proxy's `--features`, and
+`restate features --json`, say `"rekey_protected": true`.
+
+Then on the storage host, as root, `restate rekey --apply STAGING/CLIENT
+REPO` (or `STAGING/CLIENT/rekey-apply`, or a `rekey` job with `apply`) puts
+each staged file in place. It opens the repository as a prune does, so no
+capture or prune runs while it works. For each header it checks again that
+it is a whole rekeyed header, that the file is still the OpenPGP file it was
+when it was staged (its key packets those the undo journal kept), and then
+writes the new file beside the old and renames it over, through protect's
+flags. The file keeps its owner, mode and flags. A file rekeyed already, the
+same, is counted `already`; one pruned since, `pruned`; one changed since is
+refused and left staged. Staged signatures go in after their index. Each
+entry is removed once it is in place, and the directory when it is empty.
+Its `--json` has `repository`, `apply`, `files`, `bytes`, `already`,
+`resigned`, `signatures_dropped`, `pruned`, `failed`, `removed` and
+`stopped`. Running it again with nothing staged does nothing.
 
 **Signatures.** A snapshot's signatures (`index.sig`, `index.sig.pq`) are over
 its index as stored, which a rekey rewrites. From 5.5 the client checks each
@@ -665,6 +697,8 @@ refuses before it rekeys anything, rather than leave them bad.
 STAGING/CLIENT/rekey-undo REPO` puts back every file kept there: the old key
 packets in place of the header, and the data as it is. Each file is then
 byte for byte what it was before its rekey, and its kept copy is removed.
+What was staged beside the journal and not yet applied is discarded with it,
+and counted in its `--json` as `staged_discarded`.
 The kept key packets are the RSA-wrapped session keys the rekey exists to be
 rid of. Once the rekeyed repository has been read back with the
 post-quantum key (`restate check --decrypt-with NAME.sec`), remove the
@@ -683,6 +717,7 @@ directory itself) and `stopped`.
 |-------|------------------------------------------------------------------------|
 | `200` | done; for a commit, it was there already, the same                     |
 | `201` | made: a session, an upload, a commit                                   |
+| `202` | a rekey staged for the storage host's root to apply (`rekey --apply`)  |
 | `204` | done, nothing to say: renew, end                                       |
 | `206` | the range asked for                                                    |
 | `400` | not a request this protocol has                                        |

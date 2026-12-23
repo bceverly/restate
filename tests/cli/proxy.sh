@@ -86,6 +86,7 @@ contains "$OUT" '"once"' "--features has once"
 contains "$OUT" '"snapshot"' "--features has snapshot"
 contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
 contains "$OUT" '"post_quantum_marker": true' "--features has post_quantum_marker"
+contains "$OUT" '"rekey_protected": true' "--features has rekey_protected"
 contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
@@ -865,6 +866,46 @@ EOF
       expect 0 "the repository is whole again, with the old key" -- \
         env GNUPGHOME="$WORK/gnupg" "$RESTATE" check edst
       rm -rf edst.before
+      # A repository the proxy's account cannot replace files in -- made
+      # ready for machines only to add to, or protected (6.0): the rekey is
+      # staged in the client's staging, and the storage host's root puts it
+      # in place with rekey --apply. Its directories made not the account's
+      # to write stand in for those here.
+      if [ "$(id -u)" != 0 ]; then
+        chmod 0555 edst/packs edst/snapshots/*
+        expect 0 "rekey through the proxy, where its account cannot replace the files" -- \
+          env GNUPGHOME="$WORK/gnupg" "${RUN[@]}" rekey --json --encrypt-to pqk.pub \
+          --sign-with signer.sec "${EON[@]}" "$EURL"
+        STAGED=$(printf '%s\n' "$OUT" | sed -n 's/.*"staged": \([0-9]*\).*/\1/p')
+        if [ -n "$STAGED" ] && [ "$STAGED" -ge 4 ]; then ok; else
+          fail "says what is staged: $STAGED"
+        fi
+        contains "$OUT" '"failed": 0' "and that nothing failed"
+        if [ -z "$(find edst -name '.rekey.*')" ]; then ok; else
+          fail "leaves nothing beside the files: $(find edst -name '.rekey.*')"
+        fi
+        if [ -n "$(find staging/en01/rekey-apply -name index.sig -type f)" ]; then ok; else
+          fail "stages the signature with the index"
+        fi
+        chmod 0755 edst/packs edst/snapshots/*
+        expect 0 "rekey --apply on the storage host" -- \
+          "$RESTATE" rekey --apply "$WORK/staging/en01" edst
+        contains "$ERR" "put in place $STAGED staged rekeys" "puts each in place"
+        contains "$ERR" "1 signatures made again" "and the signature"
+        if [ ! -e staging/en01/rekey-apply ]; then ok; else fail "and what was staged is gone"; fi
+        expect 0 "the signature made over the staged index holds" -- \
+          "${RUN[@]}" snapshots --json --trusted-key signer.pub "${EON[@]}" "$EURL"
+        contains "$OUT" '"trusted": true' "by the key that signed it"
+        expect 0 "the repository applied is whole, with the post-quantum key alone" -- \
+          env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqk.sec edst
+        expect 0 "rekey --apply again" -- \
+          "$RESTATE" rekey --apply "$WORK/staging/en01" edst
+        contains "$ERR" "put in place 0 staged rekeys" "has nothing to do"
+        expect 0 "rekey --undo of what was applied" -- \
+          "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
+        expect 0 "the repository is whole again, with the old key" -- \
+          env GNUPGHOME="$WORK/gnupg" "$RESTATE" check edst
+      fi
       # The journal let go of, once the rekey is done: refused before then.
       expect 2 "rekey --drop-undo while files are still wrapped to OpenPGP" -- \
         "$RESTATE" rekey --drop-undo "$WORK/staging/en01/rekey-undo" edst

@@ -159,7 +159,12 @@ static int features(void)
      * holding post-quantum sealed files is added to its marker in place, so
      * one whose directory the proxy only adds to (chattr +a, a deny-delete
      * ACL) takes them too. */
+    /* rekey_protected: from 6.0, a rekey of a file this account cannot
+     * replace -- a repository made ready for machines only to add to, or
+     * protected -- is staged for the storage host's root (rekey --apply)
+     * and answered 202. */
     (void)printf("], \"restore_grant\": true, \"post_quantum_marker\": true, "
+                 "\"rekey_protected\": true, "
                  "\"post_quantum_tls\": \"%s\", "
                  "\"config\": \"%s\", \"config_keys\": [", RS_TLS_POST_QUANTUM_GROUPS,
                  RS_PROXY_CONF);

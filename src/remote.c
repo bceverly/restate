@@ -2588,7 +2588,7 @@ int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *head
     if (run_batch(rm, q, 1, err) && q->answered)
     {
         status = q->ans.status;
-        if (status != 200 && status != 201)
+        if (status != 200 && status != 201 && status != 202)
         {
             char *what = rs_xasprintf("%s/%s", rm->url, name);
 

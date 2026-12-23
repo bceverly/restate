@@ -710,6 +710,11 @@ Options:
                           DIR once the rekey is done, which it refuses while
                           any file still has a key wrapped to OpenPGP; needs no
                           key
+      --apply=DIR         rekey, on the storage host, as root: put in place
+                          what rekeys through restate-proxy staged in DIR
+                          (STAGING/CLIENT/rekey-apply) where its account could
+                          not replace a file -- the repository made ready for
+                          machines only to add to, or protected; needs no key
       --drop-signatures   rekey: remove the signatures of each snapshot whose
                           index it rewrites, rather than sign them again, where
                           the signing keys are not to hand
@@ -2003,7 +2008,14 @@ packets in `STAGING/CLIENT/rekey-undo` before it puts the header in their
 place. A signed snapshot's new signatures go the same way, the client signing
 with keys it holds, and the old signatures are kept there too; this takes a
 restate-proxy of 5.5 or later, and against an older one a rekey with
-signatures to put refuses before it begins. On the storage host, `restate rekey --undo DIR REPO` puts every kept
+signatures to put refuses before it begins. Where the repository is made
+ready for machines only to add to, or protected, the proxy's account cannot
+replace its files. From 6.0 it stages each header in
+`STAGING/CLIENT/rekey-apply` instead, the client says how many it staged,
+and root on the storage host puts them in place with `restate rekey --apply
+STAGING/CLIENT REPO` (or a `rekey` job's `apply`). Each is checked again
+against the file, and the file keeps its owner, mode and flags. On the
+storage host, `restate rekey --undo DIR REPO` puts every kept
 file back, byte for byte as it was. Once the rekeyed repository has been read
 back with the new key, remove that directory with `restate rekey --drop-undo
 DIR REPO` (or a `rekey` job's `drop_undo`): it still holds the session keys

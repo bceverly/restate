@@ -126,7 +126,12 @@ directory again within a few seconds of a change, and on `SIGHUP`
   rekey replaces is kept in `STAGING/CLIENT/rekey-undo`, so `restate rekey
   --undo` can put it back. Remove `rekey` from the grant when the rekey is
   done, and remove that directory with `restate rekey --drop-undo` once
-  the repository has been read back with the new key.
+  the repository has been read back with the new key. Where the repository
+  is made ready for machines only to add to, or protected, the proxy's
+  account cannot replace its files: from 6.0 the rekey is staged in
+  `STAGING/CLIENT/rekey-apply` instead, the client says how many were, and
+  root on the storage host puts them in place with `restate rekey --apply
+  STAGING/CLIENT REPO`.
 - **Changing its token.** Add the new token's `token_sha256` line beside the
   old one, give the client the new token, and remove the old line: no run
   fails in between.

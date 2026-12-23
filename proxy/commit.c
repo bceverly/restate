@@ -213,6 +213,8 @@ void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *n
     struct rs_buf    header;
     struct rs_buf    err;
     struct rs_repo  *r;
+    char            *apply;
+    const char      *slash = strrchr(undo, '/');
     bool             busy = false;
     int              status;
 
@@ -240,12 +242,19 @@ void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *n
         rs_buf_free(&err);
         return;
     }
+    /* Where this account cannot replace a file, what it would put in place
+     * is staged beside the undo journal, for the storage host's root
+     * (rekey --apply), and answered 202 (6.0). */
+    apply = slash ? rs_xasprintf("%.*s/" RS_REKEY_APPLY_DIR, (int)(slash - undo), undo)
+                  : rs_xstrdup(RS_REKEY_APPLY_DIR);
     /* A snapshot's signature, made again over its rekeyed index (5.5); any
      * other file, its new header. */
     status = rs_repo_resign_name(name)
-                 ? rs_repo_resign_put(r, name, header.data, header.len, undo, &err)
+                 ? rs_repo_resign_put(r, name, header.data, header.len, undo, apply, &err)
                  : rs_repo_rekey_put(r, name, header.data, header.len,
-                                     (const char (*)[17])g->rekey_to, g->nrekey_to, undo, &err);
+                                     (const char (*)[17])g->rekey_to, g->nrekey_to, undo, apply,
+                                     &err);
+    free(apply);
     rs_repo_close(r);
     rs_buf_free(&header);
     out->status = status;
@@ -253,6 +262,7 @@ void rs_proxy_rekey(const struct rs_grant *g, const char *staging, const char *n
     {
     case 200:
     case 201:
+    case 202:
         out->reason = NULL;
         break;
     case 403:

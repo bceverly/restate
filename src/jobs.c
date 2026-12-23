@@ -171,6 +171,7 @@ enum key_id {
     KEY_CPUS,
     KEY_NETWORK,
     KEY_MAC,
+    KEY_APPLY,
     KEY_COUNT
 };
 
@@ -267,6 +268,8 @@ static const struct key {
     [KEY_CPUS] = { "cpus", K_CPUS, false, J_REBUILD | J_MACHINE },
     [KEY_NETWORK] = { "network", K_NETWORK, true, J_REBUILD | J_MACHINE },
     [KEY_MAC] = { "mac", K_MAC, false, J_REBUILD | J_MACHINE },
+    /* rekey --apply DIR (6.0): as drop_undo, the storage host's. */
+    [KEY_APPLY] = { "apply", K_PATH, false, J_REKEY },
 };
 
 const char *const *rs_job_keys(size_t *n)
@@ -704,6 +707,9 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_REPOSITORY_PIN_SHA256:
         add(&o->repository_pins, &o->nrepository_pins, v);
+        break;
+    case KEY_APPLY:
+        o->rekey_apply = v;
         break;
     case KEY_DROP_UNDO:
         o->drop_undo = v;
@@ -1335,7 +1341,7 @@ static bool only_reporting(const struct rs_options *o)
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
                 o->signing || o->drop_signatures || o->confirm || o->even_protected ||
                 o->grants || o->vm_name || o->vm_memory_mib || o->vm_cpus ||
-                o->nvm_networks || o->vm_mac;
+                o->nvm_networks || o->vm_mac || o->rekey_apply;
 
     return !said;
 }

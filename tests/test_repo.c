@@ -2085,16 +2085,16 @@ static void test_rekey(const char *top)
         CHECK(r != NULL);
         if (r)
         {
-            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 404);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, NULL, &err), 404);
             put(repo, sigfile, a.data ? a.data : "", 0644);
-            CHECK_INT(rs_repo_resign_put(r, sigfile, "junk", 4, sundo, &err), 422);
-            CHECK_INT(rs_repo_resign_put(r, pqfile, "junk", 4, sundo, &err), 422);
-            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 201);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, "junk", 4, sundo, NULL, &err), 422);
+            CHECK_INT(rs_repo_resign_put(r, pqfile, "junk", 4, sundo, NULL, &err), 422);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, NULL, &err), 201);
             CHECK(slurp(onfile, &got) && got.len == b.len &&
                   memcmp(got.data, b.data, b.len) == 0);
             rs_buf_free(&got);
-            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, &err), 200);
-            CHECK_INT(rs_repo_resign_put(r, pqfile, "", 0, sundo, &err), 200);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, sundo, NULL, &err), 200);
+            CHECK_INT(rs_repo_resign_put(r, pqfile, "", 0, sundo, NULL, &err), 200);
             rs_repo_close(r);
         }
         r = rs_repo_open(orig, RS_REPO_HELD, &busy, &err);
@@ -2102,7 +2102,7 @@ static void test_rekey(const char *top)
         if (r)
         {
             /* Only a rekeyed snapshot's signatures are put this way. */
-            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, NULL, &err), 422);
+            CHECK_INT(rs_repo_resign_put(r, sigfile, b.data, b.len, NULL, NULL, &err), 422);
             rs_repo_close(r);
         }
         /* Undone on the storage host: the signature as it was. */
@@ -2118,9 +2118,9 @@ static void test_rekey(const char *top)
         }
         /* Removed (--drop-signatures), and that undone too. */
         r = rs_repo_open(repo, RS_REPO_HELD, &busy, &err);
-        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, &err) == 201);
+        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, NULL, &err) == 201);
         CHECK(access(onfile, F_OK) != 0);
-        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, &err) == 200);
+        CHECK(r && rs_repo_resign_put(r, sigfile, "", 0, sundo, NULL, &err) == 200);
         if (r)
         {
             rs_repo_close(r);
@@ -2193,18 +2193,19 @@ static void test_rekey(const char *top)
             }
             CHECK(got == hlen);
             rs_buf_reset(&err);
-            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, other, 1, undo, &err), 403);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, other, 1, undo, NULL, &err), 403);
             CHECK_CONTAINS(err.data ? err.data : "", "may not rekey to");
             rs_buf_reset(&err);
-            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen - 1, ok_ids, 1, undo, &err), 422);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen - 1, ok_ids, 1, undo, NULL, &err),
+                      422);
             CHECK(access(kept, F_OK) != 0);
             rs_buf_reset(&err);
-            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 201);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, NULL, &err), 201);
             cmd = rs_xasprintf("cmp -s '%s' '%s'", from, to);
             CHECK(system(cmd) == 0);
             free(cmd);
             CHECK(access(kept, F_OK) == 0);
-            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 200);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, NULL, &err), 200);
             free(from);
             free(to);
             free(kept);
@@ -2215,8 +2216,7 @@ static void test_rekey(const char *top)
 
             rs_buf_reset(&err);
             CHECK_INT(rs_repo_rekey_put(r, "packs/none.tar.gz", hdr, sizeof(hdr), ok_ids, 1,
-                                        undo,
-                                        &err),
+                                        undo, NULL, &err),
                       422);
             rs_repo_close(r);
         }
@@ -2251,6 +2251,150 @@ static void test_rekey(const char *top)
         CHECK(r && !rs_repo_rekey_undo(r, "/nonexistent/undo", &k, &err));
         rs_repo_rekeyed_free(&k);
 
+        TEST_CASE("repo: a rekey the proxy's account cannot place is staged for rekey --apply");
+        {
+            char *client = rs_xasprintf("%s/client", dir);
+            char *cundo = rs_xasprintf("%s/client/" RS_REKEY_UNDO_DIR, dir);
+            char *capply = rs_xasprintf("%s/client/" RS_REKEY_APPLY_DIR, dir);
+            char *packs = rs_xasprintf("%s/packs", proxied);
+            char *snap = rs_xasprintf("%s/snapshots/%s", proxied, name);
+            int   pass;
+
+            CHECK(mkdir(client, 0700) == 0);
+            /* Once applied, once staged and undone. */
+            for (pass = 0; r && pass < 2; pass++)
+            {
+                /* Not this account's to write: as one made ready for
+                 * machines only to add to is not restate-proxy's. */
+                CHECK(chmod(packs, 0500) == 0 && chmod(snap, 0500) == 0);
+                for (i = 0; i < 2; i++)
+                {
+                    char         *from = rs_xasprintf("%s/%s", repo, files[i]);
+                    char         *was = rs_xasprintf("%s/%s", orig, files[i]);
+                    char         *to = rs_xasprintf("%s/%s", proxied, files[i]);
+                    char         *stg = rs_xasprintf("%s/%s", capply, files[i]);
+                    unsigned char hdr[32768];
+                    FILE         *f = fopen(from, "rb");
+                    size_t        got = f ? fread(hdr, 1, hlen, f) : 0;
+
+                    if (f)
+                    {
+                        (void)fclose(f);
+                    }
+                    CHECK(got == hlen);
+                    rs_buf_reset(&err);
+                    if (geteuid() != 0)
+                    {
+                        CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, cundo,
+                                                    capply, &err), 202);
+                        cmd = rs_xasprintf("cmp -s '%s' '%s'", was, to);
+                        CHECK(system(cmd) == 0);
+                        free(cmd);
+                        CHECK(access(stg, F_OK) == 0);
+                        /* Again: staged again, as nothing is in place. */
+                        CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, cundo,
+                                                    capply, &err), 202);
+                    }
+                    free(from);
+                    free(was);
+                    free(to);
+                    free(stg);
+                }
+                /* Nothing left beside the files, which it could not have
+                 * removed again. */
+                cmd = rs_xasprintf("ls -a '%s' '%s' | grep -q '^\\.rekey\\.'", packs, snap);
+                CHECK(system(cmd) != 0);
+                free(cmd);
+                CHECK(chmod(packs, 0700) == 0 && chmod(snap, 0700) == 0);
+                if (geteuid() == 0)
+                {
+                    break;
+                }
+                rs_buf_reset(&err);
+                if (pass == 0)
+                {
+                    /* As the storage host's root runs it, STAGING/CLIENT
+                     * given: its rekey-apply, within it. */
+                    CHECK(rs_repo_rekey_apply(r, client, &k, &err));
+                    CHECK_STR(err.data ? err.data : "", "");
+                    CHECK_INT((int)k.files, 2);
+                    CHECK_INT((int)k.failed, 0);
+                    CHECK(k.removed);
+                    CHECK(access(capply, F_OK) != 0);
+                    rs_repo_rekeyed_free(&k);
+                    for (i = 0; i < 2; i++)
+                    {
+                        char *a = rs_xasprintf("%s/%s", repo, files[i]);
+                        char *b = rs_xasprintf("%s/%s", proxied, files[i]);
+
+                        cmd = rs_xasprintf("cmp -s '%s' '%s'", a, b);
+                        CHECK(system(cmd) == 0);
+                        free(cmd);
+                        free(a);
+                        free(b);
+                    }
+                    /* Undone, through the journal kept as it was staged. */
+                    CHECK(rs_repo_rekey_undo(r, cundo, &k, &err));
+                    CHECK_INT((int)k.files, 2);
+                    CHECK_INT((int)k.staged, 0);
+                    rs_repo_rekeyed_free(&k);
+                } else
+                {
+                    /* Undone before it was applied: what was staged goes. */
+                    CHECK(rs_repo_rekey_undo(r, cundo, &k, &err));
+                    CHECK_INT((int)k.files, 0);
+                    CHECK_INT((int)k.already, 2);
+                    CHECK_INT((int)k.staged, 2);
+                    rs_repo_rekeyed_free(&k);
+                    cmd = rs_xasprintf("%s/%s", capply, files[0]);
+                    CHECK(access(cmd, F_OK) != 0);
+                    free(cmd);
+                }
+            }
+            /* Staged, then the file changed under it: refused, kept. */
+            if (r && geteuid() != 0)
+            {
+                char         *from = rs_xasprintf("%s/%s", repo, files[1]);
+                unsigned char hdr[32768];
+                FILE         *f = fopen(from, "rb");
+                size_t        got = f ? fread(hdr, 1, hlen, f) : 0;
+
+                if (f)
+                {
+                    (void)fclose(f);
+                }
+                CHECK(got == hlen && chmod(packs, 0500) == 0);
+                CHECK_INT(rs_repo_rekey_put(r, files[1], hdr, hlen, ok_ids, 1, cundo, capply,
+                                            &err), 202);
+                CHECK(chmod(packs, 0700) == 0);
+                cmd = rs_xasprintf("printf 'junk' > '%s/%s'", cundo, files[1]);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                rs_buf_reset(&err);
+                CHECK(rs_repo_rekey_apply(r, capply, &k, &err));
+                CHECK_INT((int)k.files, 0);
+                CHECK_INT((int)k.failed, 1);
+                CHECK(k.nfailures == 1 &&
+                      strstr(k.failures[0], "not those it had when the rekey was staged"));
+                CHECK(!k.removed);
+                rs_repo_rekeyed_free(&k);
+                /* Undone: the journal's junk is not key packets, so that
+                 * one fails, and what was staged is discarded. */
+                cmd = rs_xasprintf("rm -rf '%s' '%s'", cundo, capply);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                free(from);
+            }
+            rs_buf_reset(&err);
+            CHECK(r && !rs_repo_rekey_apply(r, "/nonexistent/rekey-apply", &k, &err));
+            rs_repo_rekeyed_free(&k);
+            free(client);
+            free(cundo);
+            free(capply);
+            free(packs);
+            free(snap);
+        }
+
         TEST_CASE("repo: rekey --drop-undo, refused until the rekey is done");
         for (i = 0; r && i < 2; i++)
         {
@@ -2264,7 +2408,7 @@ static void test_rekey(const char *top)
                 (void)fclose(f);
             }
             CHECK(got == hlen);
-            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, &err), 201);
+            CHECK_INT(rs_repo_rekey_put(r, files[i], hdr, hlen, ok_ids, 1, undo, NULL, &err), 201);
             free(from);
         }
         rs_buf_reset(&err);

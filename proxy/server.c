@@ -965,7 +965,7 @@ static void ask_commit(void *ctx, const char *repository, const char *staging, c
     out->snapshot_added = out->status == 201 && strcmp(added, "s") == 0;
     out->bytes = strtoull(bytes, NULL, 10);
     out->reason = known_reason(reason);
-    if (out->status != 200 && out->status != 201 && !out->reason)
+    if (out->status != 200 && out->status != 201 && out->status != 202 && !out->reason)
     {
         out->status = 500;
         out->reason = "proxy-failed";

@@ -481,7 +481,16 @@ struct rs_repo_rekeyed {
     size_t   dropped;
     size_t   unkeyed_openpgp;
     size_t   unkeyed_post_quantum;
+    /* Through restate-proxy, where its account could not replace them
+     * (6.0): staged for the storage host's root to apply (rekey --apply);
+     * and --undo's, staged and not applied, discarded. */
+    size_t   staged;
 };
+
+/* Beside each other in a client's staging (STAGING/CLIENT): what rekeys
+ * through restate-proxy replaced, and what they staged for root to apply. */
+#define RS_REKEY_UNDO_DIR  "rekey-undo"
+#define RS_REKEY_APPLY_DIR "rekey-apply"
 
 /*
  * What a rekey does about signatures. A snapshot's signatures are over its
@@ -512,7 +521,8 @@ struct rs_repo_resigning {
  * which the session holds.
  */
 int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, size_t len,
-                      const char (*ids)[17], size_t nids, const char *undo, struct rs_buf *err);
+                      const char (*ids)[17], size_t nids, const char *undo, const char *apply,
+                      struct rs_buf *err);
 
 /*
  * restate-proxy's half of a rekey's signing: `sig`, `len` bytes, put in place
@@ -524,7 +534,7 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
  * signature or the index not rekeyed, 507 or 500; why into `err`.
  */
 int rs_repo_resign_put(const struct rs_repo *r, const char *name, const void *sig,
-                       size_t len, const char *undo, struct rs_buf *err);
+                       size_t len, const char *undo, const char *apply, struct rs_buf *err);
 
 /* Whether `name` is one rs_repo_resign_put takes: snapshots/NAME/index.sig or
  * snapshots/NAME/index.sig.pq. */
@@ -562,6 +572,23 @@ bool rs_repo_rekey_undo(struct rs_repo *r, const char *undo, struct rs_repo_reke
  */
 bool rs_repo_rekey_drop_undo(struct rs_repo *r, const char *undo, struct rs_repo_rekeyed *out,
                              struct rs_buf *err);
+
+/*
+ * What rekeys through restate-proxy staged in `apply` (STAGING/CLIENT/
+ * rekey-apply) put in place (restate rekey --apply, on the storage host, as
+ * root), 6.0: where the proxy's account could not replace a file -- the
+ * repository made ready for machines only to add to, or protected -- it
+ * staged the header (or signature) instead and answered 202. Each header is
+ * checked again, and the file to be as it was when it was staged (its key
+ * packets those the undo journal beside `apply` kept), then put in place as
+ * a local rekey puts one, through protect's flags, the file keeping its
+ * owner, mode and flags. Counted into `out`: `files` and their `bytes`,
+ * `already`, `left` (pruned), `failed`, signatures `resigned` and `dropped`.
+ * What a rekey left beside a file is removed. False, with why, only where
+ * nothing more could be done. Opened RS_REPO_PRUNE.
+ */
+bool rs_repo_rekey_apply(struct rs_repo *r, const char *apply, struct rs_repo_rekeyed *out,
+                         struct rs_buf *err);
 
 /*
  * Rekeys the repository -- or, `dry_run`, counts what it would, by age as of

@@ -2616,6 +2616,7 @@ contains "$OUT" '"job_schema": 1' "as JSON: the job schema"
 contains "$OUT" '"result_schema": 1' "the result schema"
 contains "$OUT" '"post_quantum_marker": true' "the marker is told of post-quantum files in place"
 contains "$OUT" '"vm_spec": true' "machine --target vm describes the virtual machine"
+contains "$OUT" '"rekey_protected": true' "a rekey through the proxy of a protected repository"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"
 contains "$OUT" '"job_keys": [' "the keys a job takes"
@@ -2661,6 +2662,8 @@ if [ "$(uname -s)" = Linux ]; then
 else
   contains "$OUT" '"protect_flags": false' "and that protect sets no flags here"
 fi
+expect 2 "rekey --apply with --undo" -- "$BIN" rekey --apply /nonexistent --undo /nonexistent "$PWD"
+contains "$ERR" "give one of them" "is refused, saying why"
 
 expect 0 "estimate" -- "$BIN" estimate -N -r ptree
 contains "$OUT" "/srv/data" "says where the bytes are"

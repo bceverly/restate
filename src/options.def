@@ -289,6 +289,10 @@ RS_OPT(OPT_UNDO, "undo",              required_argument, "DIR",
 RS_OPT(OPT_DROP_UNDO, "drop-undo",    required_argument, "DIR",
        "rekey, on the storage host: remove the undo journal DIR once the rekey is done, "
        "which it refuses while any file still has a key wrapped to OpenPGP; needs no key")
+RS_OPT(OPT_REKEY_APPLY, "apply",    required_argument, "DIR",
+       "rekey, on the storage host, as root: put in place what rekeys through restate-proxy "
+       "staged in DIR (STAGING/CLIENT/rekey-apply) where its account could not replace a file "
+       "-- the repository made ready for machines only to add to, or protected; needs no key")
 RS_OPT(OPT_DROP_SIGNATURES, "drop-signatures", no_argument, NULL,
        "rekey: remove the signatures of each snapshot whose index it rewrites, rather than "
        "sign them again, where the signing keys are not to hand")

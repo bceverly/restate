@@ -388,6 +388,9 @@ rekey, on the storage host: put back what rekeys through restate\-proxy replaced
 \-\-drop\-undo=DIR
 rekey, on the storage host: remove the undo journal DIR once the rekey is done, which it refuses while any file still has a key wrapped to OpenPGP; needs no key
 .TP
+\fB\-\-apply\fR=\fIDIR\fR
+rekey, on the storage host, as root: put in place what rekeys through restate\-proxy staged in DIR (STAGING/CLIENT/rekey\-apply) where its account could not replace a file \-\- the repository made ready for machines only to add to, or protected; needs no key
+.TP
 \-\-drop\-signatures
 rekey: remove the signatures of each snapshot whose index it rewrites, rather than sign them again, where the signing keys are not to hand
 .TP

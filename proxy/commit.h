@@ -48,7 +48,7 @@ void rs_proxy_commit(const char *repository, const char *staging, const char *na
  * rekey replaces is kept, in the client's staging (STAGING/CLIENT): not a
  * session's, which nothing that cleans the staging removes. */
 #define RS_PROXY_REKEY_HEADER "rekey-header"
-#define RS_PROXY_REKEY_UNDO   "rekey-undo"
+#define RS_PROXY_REKEY_UNDO   RS_REKEY_UNDO_DIR
 /* The most a rekeyed file's header may be: one sealed to as many keys as a
  * file may be (seal.h), with room to spare. */
 #define RS_PROXY_REKEY_MAX 65536

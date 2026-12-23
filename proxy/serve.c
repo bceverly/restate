@@ -70,6 +70,8 @@ static const char *status_text(int status)
         return "OK";
     case 201:
         return "Created";
+    case 202:
+        return "Accepted";
     case 204:
         return "No Content";
     case 206:
@@ -1132,7 +1134,8 @@ static void committed_answer(const struct rs_proxy_conn *c, const struct rs_rout
                              const char *what, const struct rs_proxy_committed *out,
                              struct answer *a)
 {
-    if (out->status == 200 || out->status == 201)
+    /* 202: a rekey staged for the storage host's root (rekey --apply). */
+    if (out->status == 200 || out->status == 201 || out->status == 202)
     {
         a->status = out->status;
         return;

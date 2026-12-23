@@ -96,7 +96,8 @@ enum {
     OPT_MEMORY,
     OPT_CPUS,
     OPT_NETWORK,
-    OPT_MAC
+    OPT_MAC,
+    OPT_REKEY_APPLY
 };
 
 enum rs_command {
@@ -207,6 +208,7 @@ struct rs_options {
     const char     *tmpdir;         /* --tmpdir DIR */
     const char     *undo;           /* --undo DIR: rekey */
     const char     *drop_undo;      /* --drop-undo DIR: rekey */
+    const char     *rekey_apply;    /* --apply DIR: rekey (6.0) */
     bool            drop_signatures; /* --drop-signatures: rekey (5.5) */
     bool            signing;        /* --signing: keygen */
     const char     *confirm;        /* --confirm ID: destroy (5.6) */

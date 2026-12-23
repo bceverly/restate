@@ -445,6 +445,9 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
                                               sizeof(*o->vm_networks));
             o->vm_networks[o->nvm_networks++] = optarg;
             break;
+        case OPT_REKEY_APPLY:
+            o->rekey_apply = optarg;
+            break;
         case OPT_MAC:
             if (strcmp(optarg, "keep") != 0 && strcmp(optarg, "new") != 0)
             {
