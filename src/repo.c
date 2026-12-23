@@ -872,6 +872,7 @@ struct rs_repo {
     int                version;    /* of its format: 1 or 2 */
     bool               encrypted;
     bool               post_quantum;  /* "post-quantum" in its marker */
+    size_t             pq_torn;    /* bytes of an unfinished "post-quantum" line at its end */
     char               id[ID_LEN + 1];
     char              *cache;      /* this machine's cache of it, if it is encrypted */
     const char *const *recips;     /* the keys to encrypt to, given for this run */
@@ -1028,6 +1029,16 @@ static bool parse_marker(const char *text, struct rs_repo *r, bool *newer)
     {
         size_t len = strcspn(p, "\n");
 
+        /* The "post-quantum" line is added to the end of the marker in place
+         * (mark_post_quantum), so a marker read while it is written, or one
+         * a crash cut short, ends in part of it: nothing is sealed with those
+         * keys until the whole line is there, so it is not marked yet. */
+        if (p[len] == '\0' && len > 0 && len <= 12 && strncmp(p, "post-quantum", len) == 0 &&
+            r->encrypted && !r->post_quantum)
+        {
+            r->pq_torn = len;
+            break;
+        }
         if (len == 3 + ID_LEN && strncmp(p, "id ", 3) == 0 &&
             strspn(p + 3, "0123456789abcdef") >= ID_LEN)
         {
@@ -1203,7 +1214,19 @@ static bool init_leftover(int dfd, const char *name)
     return empty;
 }
 
+static bool init_marked(const char *dir, bool encrypted, bool post_quantum, struct rs_buf *err);
+
 bool rs_repo_init(const char *dir, bool encrypted, struct rs_buf *err)
+{
+    return init_marked(dir, encrypted, false, err);
+}
+
+bool rs_repo_init_for(const char *dir, const char *const *recips, size_t n, struct rs_buf *err)
+{
+    return init_marked(dir, n > 0, pq_keys(recips, n), err);
+}
+
+static bool init_marked(const char *dir, bool encrypted, bool post_quantum, struct rs_buf *err)
 {
     static const char *const subdirs[] = { "packs", "snapshots" };
     static const char *const empty[] = { "lock", "readers" };
@@ -1316,7 +1339,7 @@ bool rs_repo_init(const char *dir, bool encrypted, struct rs_buf *err)
         char *text;
 
         random_id(id);
-        text = marker_text(id, encrypted, false);
+        text = marker_text(id, encrypted, post_quantum);
         ok = rs_store_write_new(store, RS_REPO_MARKER, text, strlen(text), err);
         free(text);
         rs_store_sync_dir(store, "");
@@ -1652,9 +1675,9 @@ static bool upgrade(struct rs_repo *r, struct rs_buf *err)
  */
 static bool mark_post_quantum(struct rs_repo *r, struct rs_buf *err)
 {
-    char *text;
-    char *tmp;
-    bool  ok;
+    const char   *line;
+    struct rs_buf why;
+    bool          ok;
 
     if (r->post_quantum || rs_store_remote(r->st))
     {
@@ -1666,27 +1689,24 @@ static bool mark_post_quantum(struct rs_repo *r, struct rs_buf *err)
                     r->dir);
         return false;
     }
-    text = marker_text(r->id, true, true);
-    tmp = rs_xasprintf(".%s.pq", RS_REPO_MARKER);
-    (void)rs_store_remove(r->st, tmp, true);
-    ok = rs_store_write_new(r->st, tmp, text, strlen(text), err);
-    if (ok && rs_store_rename(r->st, tmp, RS_REPO_MARKER, true) != 0)
+    /* Added to its end, never written anew and renamed over it: a directory
+     * made ready for a group or the proxy to add to (chattr +a, FreeBSD's
+     * deny-delete ACL) refuses a rename even to root, and the line is always
+     * the marker's last. What a cut-short line left is finished. */
+    rs_buf_init(&why);
+    line = "post-quantum\n" + r->pq_torn;
+    ok = rs_store_append(r->st, RS_REPO_MARKER, line, strlen(line), &why);
+    if (!ok)
     {
-        char *final = rs_store_path(r->st, RS_REPO_MARKER);
-
-        rs_buf_addf(err, "%s: %s; it is not marked as holding post-quantum sealed files, so "
-                    "none is written", final, strerror(errno));
-        (void)rs_store_remove(r->st, tmp, true);
-        free(final);
-        ok = false;
-    }
-    if (ok)
+        rs_buf_addf(err, "%s; it is not marked as holding post-quantum sealed files, so none is "
+                    "written", why.data ? why.data : RS_REPO_MARKER);
+    } else
     {
         rs_store_sync_dir(r->st, "");
         r->post_quantum = true;
+        r->pq_torn = 0;
     }
-    free(text);
-    free(tmp);
+    rs_buf_free(&why);
     return ok;
 }
 

@@ -85,6 +85,7 @@ contains "$OUT" '"grant_keys": [' "--features names the grant keys"
 contains "$OUT" '"once"' "--features has once"
 contains "$OUT" '"snapshot"' "--features has snapshot"
 contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
+contains "$OUT" '"post_quantum_marker": true' "--features has post_quantum_marker"
 contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
@@ -387,6 +388,13 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
     "$RESTATE" keygen -q pqk
     "$RESTATE" init -q --encrypt-to pqk.pub pqsrc
     "$RESTATE" init -q --encrypt-to pqk.pub pqdst
+    # init marks a repository made for post-quantum keys at once; as one made
+    # before 5.6.0.15, or for OpenPGP keys and moving over, it is not.
+    grep -vx post-quantum pqdst/restate-repository > pqdst.marker
+    cat pqdst.marker > pqdst/restate-repository
+    rm -f pqdst.marker
+    PQINODE="$(stat -c '%i' pqdst/restate-repository 2> /dev/null ||
+      stat -f '%i' pqdst/restate-repository)"
     expect 0 "the post-quantum client's token" -- "$BIN" --new-token pq01.token
     printf 'repository = %s/pqdst\noperations = read, append\n%s\n' "$WORK" "$OUT" \
       > proxy.d/.pq01.tmp
@@ -492,6 +500,14 @@ if command -v curl > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 &&
       ok
     else
       fail "the proxy marks the repository as holding post-quantum sealed files"
+    fi
+    # Added to the marker in place, never renamed over it: a directory the
+    # proxy's account only adds to (chattr +a) refuses a rename even to root.
+    if [ "$(stat -c '%i' pqdst/restate-repository 2> /dev/null ||
+      stat -f '%i' pqdst/restate-repository)" = "$PQINODE" ]; then
+      ok
+    else
+      fail "the proxy adds the line to the marker in place"
     fi
     expect 0 "what went in is whole, read with the secret key" -- \
       "$RESTATE" check --read-all --decrypt-with pqk.sec pqdst

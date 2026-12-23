@@ -982,6 +982,43 @@ bool rs_store_replace(const struct rs_store *st, const char *name, const void *d
     return local_replace(st, name, data, len, err);
 }
 
+static bool local_append(const struct rs_store *st, const char *name, const void *data, size_t len,
+                         struct rs_buf *err)
+{
+    char                    *path = rs_store_path(st, name);
+    int                      fd = p_open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0);
+    struct rs_fsflags_thawed thawed = {-1, 0};
+    bool                     ok;
+
+    /* Immutable where protect made it so: root adds to it all the same. */
+    if (fd < 0 && errno == EPERM && rs_fsflags_thaw(path, &thawed))
+    {
+        fd = p_open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0);
+    }
+    ok = fd >= 0 && write_all(fd, data, len) && fsync(fd) == 0;
+    if (fd >= 0 && close(fd) != 0)
+    {
+        ok = false;
+    }
+    if (!ok)
+    {
+        rs_buf_addf(err, "%s: %s", path, strerror(errno));
+    }
+    rs_fsflags_refreeze(&thawed);
+    free(path);
+    return ok;
+}
+
+bool rs_store_append(const struct rs_store *st, const char *name, const void *data, size_t len,
+                     struct rs_buf *err)
+{
+    if (st->remote)
+    {
+        return refused_write(st, err);
+    }
+    return local_append(st, name, data, len, err);
+}
+
 static int local_rename(const struct rs_store *st, const char *from, const char *to, bool thawed)
 {
     char *a = rs_store_path(st, from);

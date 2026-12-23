@@ -443,6 +443,14 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    builds with `-Werror` again; a wrong passphrase with EL 8's gpg 2.2 is
    no longer blamed on libgcrypt 1.12; the Tumbleweed package check keeps
    manpages whatever its image calls the drop-in that drops them.
+   5.6.0.15 (from SysManage's lab): the marker's `post-quantum` line is
+   added to the end of the marker in place, where it was written anew and
+   renamed over it, which a repository whose directory is append-only
+   (`chattr +a`, FreeBSD's `group@:D::deny`) refused even to root: the
+   first post-quantum file through the proxy, a capture or a rekey failed.
+   A line a crash cut short is finished. `init --encrypt-to` with
+   post-quantum keys writes it at once. `features` and `restate-proxy
+   --features` say `post_quantum_marker`.
 
 ## Done — 0.1
 

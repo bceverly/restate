@@ -549,7 +549,10 @@ to a post-quantum key (`restate keygen`; restate's own format, beginning
 repository, the proxy gives the repository's marker the line
 `post-quantum`, which only the client could not: an older restate then
 refuses the repository as a newer restate's, rather than misread what is
-sealed. The proxy holds no key, and decrypts nothing, either way. A proxy
+sealed. From 5.6.0.15 the line is added to the end of the marker in place,
+never renamed over it, so a repository whose directory the proxy's account
+only adds to (`chattr +a`, a deny-delete ACL) takes it; `--features` says
+`"post_quantum_marker": true`. The proxy holds no key, and decrypts nothing, either way. A proxy
 before 5.1 refuses such a file (`422`): it is not encrypted as it knows
 encryption.
 

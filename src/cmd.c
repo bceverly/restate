@@ -2756,7 +2756,8 @@ int rs_cmd_capture(const struct rs_options *o)
         if (!recipients_usable(o))
         {
             status = RESTATE_EXIT_TROUBLE;
-        } else if (!rs_repo_init(o->output, o->nrecipients > 0, &err))
+        } else if (!rs_repo_init_for(o->output, (const char *const *)o->recipients,
+                                     o->nrecipients, &err))
         {
             rs_error("--create: %s", err.data);
             status = RESTATE_EXIT_TROUBLE;
@@ -2855,7 +2856,8 @@ int rs_cmd_init(const struct rs_options *o)
         return RESTATE_EXIT_TROUBLE;
     }
     rs_buf_init(&err);
-    if (!rs_repo_init(o->args[0], o->nrecipients > 0, &err))
+    if (!rs_repo_init_for(o->args[0], (const char *const *)o->recipients, o->nrecipients,
+                          &err))
     {
         rs_error("%s", err.data);
         rs_buf_free(&err);
@@ -5112,6 +5114,12 @@ int rs_cmd_features(const struct rs_options *o)
     rs_jobj_str(&doc, "version", RESTATE_VERSION);
     rs_jobj_u64(&doc, "job_schema", RS_JOB_SCHEMA);
     rs_jobj_u64(&doc, "result_schema", RS_RESULT_SCHEMA);
+    /* From 5.6.0.15, the line marking a repository as holding post-quantum
+     * sealed files is added to its marker in place, never by a rename, so a
+     * repository whose directory is only added to (chattr +a, a deny-delete
+     * ACL) takes them too: what a program asks before giving one a
+     * post-quantum key, of restate here and of restate-proxy. */
+    rs_jobj_bool(&doc, "post_quantum_marker", true);
     /* The system it runs on, as --os names it, or null where it has no
      * rules of its own. */
     {

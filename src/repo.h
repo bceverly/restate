@@ -129,6 +129,10 @@ struct rs_repo;
 /* Makes an empty repository at `dir`, which must not exist or be empty;
  * encrypted if `encrypted`. */
 bool rs_repo_init(const char *dir, bool encrypted, struct rs_buf *err);
+/* The same, encrypted to `recips` (`n` of them, all of one kind): marked as
+ * holding post-quantum sealed files from the start when they are restate's
+ * post-quantum keys, so the first such file needs no change to the marker. */
+bool rs_repo_init_for(const char *dir, const char *const *recips, size_t n, struct rs_buf *err);
 
 /* Whether `dir` is a repository, and whether it is an encrypted one. */
 bool rs_repo_is(const char *dir);

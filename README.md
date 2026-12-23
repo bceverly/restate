@@ -1873,6 +1873,13 @@ not know and refuses the repository for rather than misread it -- behind
 restate-proxy, the proxy adds it as the first such file comes in -- so give a
 repository no post-quantum key until every machine writing to it, and its proxy,
 runs 5.1 or later (`restate features --json` says `encryption.post_quantum`).
+The line is added to the end of the marker in place, never by writing the
+marker anew and renaming it over the old one, so a repository whose directory
+is only added to (`chattr +a`, a FreeBSD ACL denying delete) takes it too:
+before 5.6.0.15 that was refused, and the first post-quantum file with it.
+`features --json` and `restate-proxy --features` say `post_quantum_marker`.
+`restate init --encrypt-to NAME.pub` with post-quantum keys writes the line at
+once.
 `du` says which keys are post-quantum ones and how many files are sealed to
 them (`wrapping` in its JSON: `openpgp`, `mixed` or `post-quantum`).
 

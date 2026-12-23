@@ -163,6 +163,13 @@ bool rs_store_write_new_thawed(const struct rs_store *st, const char *name, cons
  * them. */
 bool rs_store_replace(const struct rs_store *st, const char *name, const void *data, size_t len,
                       struct rs_buf *err);
+/* `len` bytes added to the end of the file `name`, which is there, and
+ * flushed to disk: never renamed or replaced, so a directory a machine only
+ * adds to (chattr +a, a deny-delete ACL) has it all the same. Through the
+ * file's own immutable flag where protect set it, as root. On failure, part of
+ * it may be there. Not through restate-proxy. */
+bool rs_store_append(const struct rs_store *st, const char *name, const void *data, size_t len,
+                     struct rs_buf *err);
 /* `from` renamed to `to`, replacing what is there: 0, or -1 with errno. With
  * `thawed`, through protect's flags, where it set them. */
 int rs_store_rename(const struct rs_store *st, const char *from, const char *to, bool thawed);

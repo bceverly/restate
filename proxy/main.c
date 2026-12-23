@@ -155,7 +155,12 @@ static int features(void)
     {
         (void)printf("%s\"%s\"", i > 0 ? ", " : "", keys[i]);
     }
-    (void)printf("], \"restore_grant\": true, \"post_quantum_tls\": \"%s\", "
+    /* post_quantum_marker: from 5.6.0.15, the line marking a repository as
+     * holding post-quantum sealed files is added to its marker in place, so
+     * one whose directory the proxy only adds to (chattr +a, a deny-delete
+     * ACL) takes them too. */
+    (void)printf("], \"restore_grant\": true, \"post_quantum_marker\": true, "
+                 "\"post_quantum_tls\": \"%s\", "
                  "\"config\": \"%s\", \"config_keys\": [", RS_TLS_POST_QUANTUM_GROUPS,
                  RS_PROXY_CONF);
     keys = rs_proxy_conf_keys(&n);

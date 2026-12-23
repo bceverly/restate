@@ -1864,6 +1864,20 @@ check "and both halves name the key" sh -c \
   'test "$(sed -n "s/^id //p" pq1.pub)" = "$(sed -n "s/^id //p" pq1.sec)"'
 expect 2 "keygen will not write over a key" -- "$BIN" keygen pq1
 expect 0 "init a post-quantum repository" -- "$BIN" init -q --encrypt-to pq1.pub pqrepo
+check "init marks it as holding post-quantum sealed files at once" \
+  grep -qx post-quantum pqrepo/restate-repository
+# The line added in place, never by a rename, to a repository made before
+# 5.6.0.15 or moving over from OpenPGP keys: its marker keeps its inode.
+expect 0 "init an encrypted repository to mark later" -- "$BIN" init -q --encrypt-to pq1.pub pqlate
+grep -vx post-quantum pqlate/restate-repository > pqlate.marker
+cat pqlate.marker > pqlate/restate-repository
+rm -f pqlate.marker
+pqino="$(inode pqlate/restate-repository)"
+expect 0 "capture into it with a post-quantum key" -- \
+  env XDG_CACHE_HOME="$WORK/pqcache" \
+  "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqlate
+check "its marker gains the line" grep -qx post-quantum pqlate/restate-repository
+check "in place: the marker is the same file" test "$(inode pqlate/restate-repository)" = "$pqino"
 expect 0 "capture into it" -- \
   env XDG_CACHE_HOME="$WORK/pqcache" \
   "$BIN" capture -q -r rtree --os=linux --encrypt-to pq1.pub -o pqrepo
@@ -2563,6 +2577,7 @@ contains "$OUT" "job schema 1, result schema 1" "says what it can do"
 expect 0 "features --json" -- "$BIN" features --json
 contains "$OUT" '"job_schema": 1' "as JSON: the job schema"
 contains "$OUT" '"result_schema": 1' "the result schema"
+contains "$OUT" '"post_quantum_marker": true' "the marker is told of post-quantum files in place"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"
 contains "$OUT" '"job_keys": [' "the keys a job takes"

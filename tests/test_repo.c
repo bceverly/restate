@@ -318,6 +318,18 @@ static void test_pure(void)
         CHECK(version == 2 && enc && !newer);
         CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
                                     "post-quantum\n", &version, &enc, &newer) && newer);
+        /* Ending in part of a "post-quantum" line -- read while it was being
+         * added, or cut short by a crash: not marked yet, and not a newer
+         * restate's. Never in an unencrypted one. */
+        CHECK(rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                   "encrypted\npost-qu", &version, &enc, &newer));
+        CHECK(version == 2 && enc && !newer);
+        CHECK(rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                   "encrypted\npost-quantum", &version, &enc, &newer));
+        CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                    "post-qu", &version, &enc, &newer));
+        CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
+                                    "encrypted\npost-quantum\npost-qu", &version, &enc, &newer));
         /* No identity, a line a later restate knows, a later version. */
         CHECK(!rs_repo_parse_marker("restate-repository 2\n", &version, &enc, &newer) && !newer);
         CHECK(!rs_repo_parse_marker("restate-repository 2\nid 0123456789abcdef0123456789abcdef\n"
@@ -2332,6 +2344,129 @@ done:
     free(orig);
     free(proxied);
     free(undo);
+}
+
+/* The inode of the repository `repo`'s marker: the same while it is only
+ * added to, never replaced. */
+static ino_t marker_inode(const char *repo)
+{
+    char       *path = rs_xasprintf("%s/" RS_REPO_MARKER, repo);
+    struct stat st;
+    ino_t       ino = stat(path, &st) == 0 ? st.st_ino : 0;
+
+    free(path);
+    return ino;
+}
+
+/*
+ * The "post-quantum" line added to the marker in place: never written anew
+ * and renamed over it, which a directory made ready for a machine or the
+ * proxy only to add to (chattr +a, FreeBSD's deny-delete ACL) refuses even to
+ * root; written at init when the keys are post-quantum ones; and a line a
+ * crash cut short, finished.
+ */
+static void test_pq_marker(const char *top)
+{
+    char                *dir = rs_xasprintf("%s/pqmark", top);
+    char                *base = rs_xasprintf("%s/key", dir);
+    char                *pub = rs_xasprintf("%s/key.pub", dir);
+    char                *sec = rs_xasprintf("%s/key.sec", dir);
+    char                *tree = rs_xasprintf("%s/tree", dir);
+    char                *fresh = rs_xasprintf("%s/fresh", dir);
+    char                *kept = rs_xasprintf("%s/kept", dir);
+    char                *torn = rs_xasprintf("%s/torn", dir);
+    char                *plain = rs_xasprintf("%s/plain", dir);
+    char                *marker;
+    char                *text;
+    const char          *recips[1];
+    const char          *secs[1];
+    char                 id[17];
+    struct rs_buf        err;
+    struct rs_scan_stats st;
+    struct rs_repo      *r;
+    char                *name = NULL;
+    bool                 busy;
+    ino_t                ino;
+    FILE                *f;
+
+    rs_buf_init(&err);
+    (void)mkdir(dir, 0700);
+    CHECK(rs_seal_keygen(base, id, &err));
+    recips[0] = pub;
+    secs[0] = sec;
+    CHECK(rs_seal_use_secret_keys(secs, 1, &err));
+    rs_repo_set_cache_dir(dir);
+    put(tree, "etc/conf", "conf\n", 0644);
+
+    TEST_CASE("repo: init with post-quantum keys marks the repository from the start");
+    CHECK(rs_repo_init_for(fresh, recips, 1, &err));
+    CHECK(marked_post_quantum(fresh));
+    CHECK(rs_repo_dir_encrypted(fresh));
+    CHECK(rs_repo_init_for(plain, NULL, 0, &err));
+    CHECK(!rs_repo_dir_encrypted(plain) && !marked_post_quantum(plain));
+
+    TEST_CASE("repo: the post-quantum line is added to the marker, never renamed over it");
+    CHECK(rs_repo_init(kept, true, &err));
+    ino = marker_inode(kept);
+    CHECK(ino != 0);
+    /* Its directory one nothing is renamed in or removed from: as a
+     * machine's own account, not writable at all (root writes anyway, and
+     * the inode says it all the same). */
+    CHECK(chmod(kept, 0500) == 0);
+    r = rs_repo_open(kept, RS_REPO_APPEND, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_repo_set_recipients(r, recips, 1);
+        CHECK(snap(r, tree, "2026-12-23T00:00:00.000000000Z", NULL, &st, &name));
+        CHECK_STR(err.data ? err.data : "", "");
+        rs_repo_close(r);
+    }
+    (void)chmod(kept, 0700);
+    CHECK(marked_post_quantum(kept));
+    CHECK(marker_inode(kept) == ino);
+    free(name);
+    name = NULL;
+
+    TEST_CASE("repo: a post-quantum line a crash cut short is finished, once");
+    CHECK(rs_repo_init(torn, true, &err));
+    marker = rs_xasprintf("%s/" RS_REPO_MARKER, torn);
+    f = fopen(marker, "a");
+    CHECK(f != NULL);
+    if (f)
+    {
+        (void)fputs("post-qu", f);
+        (void)fclose(f);
+    }
+    CHECK(rs_repo_dir_encrypted(torn));
+    CHECK(!marked_post_quantum(torn));
+    r = rs_repo_open(torn, RS_REPO_WRITE, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_repo_set_recipients(r, recips, 1);
+        CHECK(snap(r, tree, "2026-12-23T00:00:01.000000000Z", NULL, &st, &name));
+        rs_repo_close(r);
+    }
+    text = rs_test_slurp(marker);
+    CHECK(strlen(text) > 24 &&
+          strcmp(text + strlen(text) - 24, "\nencrypted\npost-quantum\n") == 0);
+    CHECK(strstr(text, "post-qupost") == NULL);
+    free(text);
+    free(marker);
+    free(name);
+
+    rs_seal_forget_secret_keys();
+    rs_buf_free(&err);
+    free(plain);
+    free(torn);
+    free(kept);
+    free(fresh);
+    free(tree);
+    free(sec);
+    free(pub);
+    free(base);
+    free(dir);
 }
 
 /*
@@ -4700,6 +4835,7 @@ void test_repo(void)
     test_stopped(dir);
     test_encrypted(dir, false);
     test_encrypted(dir, true);
+    test_pq_marker(dir);
     test_rekey(dir);
     test_ingest(dir);
     rs_test_rmtree(dir);
