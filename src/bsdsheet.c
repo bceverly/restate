@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bsdrebuild.h"
 #include "layout.h"
 
 #define MIB ((uint64_t)1024 * 1024)
@@ -78,6 +79,7 @@ struct bs {
     char                      **pools;
     size_t                      npools;
     const char                 *firmware;  /* "uefi", "bios", or NULL */
+    const struct rs_auto_opts  *ao;        /* an autoinstall file's, or NULL */
 };
 
 static void say(struct bs *b, const char *fmt, ...) RESTATE_PRINTF(2, 3);
@@ -1847,10 +1849,34 @@ static void auto_header(struct bs *b, const char *what)
                 b->o->image ? b->o->image : "the running system");
     line(b->out, "#");
     line(b->out, "# Before using it, replace every CHANGE-ME below. It ERASES the disks it names:");
-    line(b->out, "# try it in a VM first (restate autoinstall --target vm). It installs the");
-    line(b->out, "# system and stops; then follow `restate buildsheet` from \"Put restate on the");
-    line(b->out, "# new system\": the packages, and the restore, which keeps this install's");
-    line(b->out, "# /etc/fstab.");
+    line(b->out, "# try it in a VM first (restate autoinstall --target vm).");
+    if (b->ao && rs_bsd_rebuild_wanted(b->ao))
+    {
+        line(b->out, "#");
+        line(b->out, "# It installs the system; then, at the new system's first boot, where the");
+        line(b->out, "# network is up, restate puts back the package manager's settings, the");
+        if (b->ao->image_at || b->ao->from)
+        {
+            line(b->out, "# packages, then the files (keeping this install's /etc/fstab),");
+            line(b->out, "# removes what it read the image with, and reboots; at the next boot");
+            line(b->out, "# it runs the --first-boot files, if any. A failed restore runs none.");
+        } else
+        {
+            line(b->out, "# --first-boot files, as given (there is no image to restore from).");
+        }
+        line(b->out, "# What each step did: " RS_BSD_REBUILD_STATUS " and");
+        line(b->out, "# " RS_BSD_REBUILD_LOG ".");
+        if (b->ao->from)
+        {
+            line(b->out, "#");
+            line(b->out, "# It carries the grant's token and the key to decrypt with: serve it");
+            line(b->out, "# only to the machine it rebuilds.");
+        }
+        return;
+    }
+    line(b->out, "# It installs the system and stops; then follow `restate buildsheet` from \"Put");
+    line(b->out, "# restate on the new system\": the packages, and the restore, which keeps this");
+    line(b->out, "# install's /etc/fstab.");
 }
 
 /* ZFS as bsdinstall's zfsboot makes it: one pool, its root dataset at
@@ -2100,6 +2126,14 @@ static bool freebsd_auto(struct bs *b, struct rs_buf *err)
     line(b->out, "# `bsdinstall script FILE`.");
     rs_buf_addstr(b->out, body.data);
     rs_buf_free(&body);
+    if (b->ao && b->ao->sets_url)
+    {
+        rs_buf_init(&cmd);
+        rs_buf_addstr(&cmd, "export BSDINSTALL_DISTSITE=");
+        rs_shell_word(&cmd, b->ao->sets_url);
+        line(b->out, cmd.data);
+        rs_buf_free(&cmd);
+    }
     rs_buf_addf(b->out, "DISTRIBUTIONS=\"kernel.txz base.txz%s\"\n",
                 eq(arch, "amd64") ? " lib32.txz" : "");
     line(b->out, "");
@@ -2130,6 +2164,10 @@ static bool freebsd_auto(struct bs *b, struct rs_buf *err)
     rs_buf_free(&cmd);
     line(b->out, "echo 'CHANGE-ME' | pw usermod root -h 0    # until the restore puts back the "
                  "old one");
+    if (b->ao && rs_bsd_rebuild_wanted(b->ao))
+    {
+        return rs_bsd_rebuild_freebsd(b->machine, b->ao, b->out, err);
+    }
     return true;
 }
 
@@ -2173,6 +2211,15 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     line(b->out, "# a and give its URL -- or serve it as install.conf from the server DHCP");
     line(b->out, "# names. The disklabel template it fetches is below: serve those lines,");
     line(b->out, "# without the \"# \", at the URL the template's answer gives.");
+    if (b->ao && rs_bsd_rebuild_wanted(b->ao))
+    {
+        char *site = rs_bsd_site_name(rs_jobject_str(b->sys, "version_id"));
+
+        rs_buf_addf(b->out, "# The site set (--site-set) goes beside the release's sets, as %s,\n"
+                    "# named in the directory's index.txt; the release's SHA256.sig stays as it\n"
+                    "# is, so the other sets are still checked.\n", site ? site : "siteNN.tgz");
+        free(site);
+    }
     if (others > 0)
     {
         rs_buf_addf(b->out, "# The installer partitions the root disk only: the other%s, as the\n"
@@ -2210,7 +2257,66 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     rs_buf_addf(b->out, "URL to autopartitioning template for disklabel = "
                 "http://CHANGE-ME/%s.disklabel\n", host ? host : "the");
     line(b->out, "Location of sets = http");
-    line(b->out, "HTTP Server = cdn.openbsd.org");
+    if (b->ao && b->ao->sets_url)
+    {
+        const char *u = b->ao->sets_url;
+        const char *server = strstr(u, "://") ? strstr(u, "://") + 3 : u;
+        const char *slash = strchr(server, '/');
+
+        /* The scheme stays: https:// makes the installer insist on TLS. */
+        rs_buf_addf(b->out, "HTTP Server = %.*s\n", (int)(slash ? (size_t)(slash - u) : strlen(u)),
+                    u);
+        if (slash && slash[1])
+        {
+            size_t len = strlen(slash + 1);
+
+            while (len > 0 && slash[1 + len - 1] == '/')
+            {
+                len--;
+            }
+            rs_buf_addf(b->out, "Server directory = %.*s\n", (int)len, slash + 1);
+        }
+    } else
+    {
+        line(b->out, "HTTP Server = cdn.openbsd.org");
+    }
+    if (b->ao && rs_bsd_rebuild_wanted(b->ao))
+    {
+        char *site = rs_bsd_site_name(rs_jobject_str(b->sys, "version_id"));
+
+        if (!site)
+        {
+            rs_buf_addstr(err, "the machine description does not say which OpenBSD release it "
+                               "ran, which the site set is named for");
+            return false;
+        }
+        if (!b->ao->site_set)
+        {
+            rs_buf_addf(err, "OpenBSD's installer runs the restore's first steps from a site set: "
+                        "give --site-set FILE, and serve it as %s beside the sets", site);
+            free(site);
+            return false;
+        }
+        /* Named, so that these answers let through the site set alone: a
+         * base set that fails its checksum, or a tree with no good
+         * SHA256.sig, is asked otherwise, and with no answer the install
+         * stops. */
+        rs_buf_addf(b->out, "Set name(s) = +%s done\n", site);
+        rs_buf_addf(b->out, "Checksum test for %s failed. Continue anyway = yes\n", site);
+        rs_buf_addf(b->out, "Unverified sets: %s. Continue without verification = yes\n", site);
+        rs_buf_reset(b->ao->site_set);
+        if (!rs_bsd_rebuild_site(b->machine, b->ao, b->ao->site_set, err))
+        {
+            free(site);
+            return false;
+        }
+        if (b->ao->site_name)
+        {
+            rs_buf_reset(b->ao->site_name);
+            rs_buf_addstr(b->ao->site_name, site);
+        }
+        free(site);
+    }
     return true;
 }
 
@@ -2241,16 +2347,20 @@ bool rs_bsdsheet_autoinstall(const struct rs_jval *machine, const struct rs_auto
                            "instead (restate buildsheet)");
         return false;
     }
-    if (ao->clones || ao->firmware || ao->image_at || ao->from)
+    if (ao->clones || ao->firmware)
     {
-        rs_buf_addf(err, "%s is for Ubuntu's autoinstall files; %s's installs the system, and "
-                    "the restore follows by hand", ao->clones     ? "--clones"
-                                                    : ao->firmware ? "--firmware"
-                                                    : ao->from     ? "--image-from"
-                                                                   : "--image-at",
-                    os_names[b.os]);
+        rs_buf_addf(err, "%s is for Ubuntu's autoinstall files, not %s's",
+                    ao->clones ? "--clones" : "--firmware", os_names[b.os]);
         return false;
     }
+    if (ao->site_set && (b.os != OS_OPENBSD || !rs_bsd_rebuild_wanted(ao)))
+    {
+        rs_buf_addstr(err, b.os != OS_OPENBSD ? "--site-set is for OpenBSD's install.conf"
+                                              : "--site-set carries the restore: give "
+                                                "--image-from, --image-at or --first-boot");
+        return false;
+    }
+    b.ao = ao;
     rs_buf_init(&notes);
     collect(&b);
     for (i = 0; i < b.ndisks; i++)

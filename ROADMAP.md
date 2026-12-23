@@ -471,6 +471,11 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
      copy's shows in the JSON).
    - The build sheet's `virt-install` step is written from the same object.
    - `features` says `vm_spec`.
+   - From SysManage's lab: where the machine keeps its identity (the same
+     machine, or `--mac keep`), the autoinstall file keeps the restored SSH
+     host keys. cloud-init's first boot deleted and remade them; it is now
+     told `ssh_deletekeys: false`, and still makes any type that is
+     missing.
 10. **6.0: rekeying a protected repository through restate-proxy** (built,
     at SysManage's request: a rekey of a repository made ready for machines
     only to add to failed on the first file, and left a `.rekey.NAME.PID`
@@ -494,6 +499,34 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
       of the proxy's staging and undo journal is never reached through a
       link, and only a regular file of the directory's owner with no other
       name is read, opened so that a FIFO cannot make it wait.
+    - From SysManage's review: `--drop-undo` refuses an entry of the journal
+      that is a link or not a regular file, says so, and leaves it in place.
+      `--apply` and `--undo` say "a link is not followed" of a directory of
+      the staging they will not enter.
+11. **FreeBSD's and OpenBSD's unattended restore** (built, at SysManage's
+    request: its rebuild of a BSD machine stopped where the installer did).
+    - `autoinstall` for FreeBSD and OpenBSD takes `--image-from`,
+      `--image-at` and `--first-boot`. The restore runs at the new system's
+      first boot, where the network is up:
+      1. the package manager's settings;
+      2. the packages installed by hand;
+      3. the files, keeping the new install's fstab and boot settings;
+      4. the secrets and the image removed whatever happened, then a reboot.
+
+      At the next boot the `--first-boot` files run. Each step is recorded
+      in `/var/db/restate-rebuild/status.json`, and nothing runs twice.
+    - FreeBSD: the bsdinstall script's own part writes the files and an
+      rc.d script. OpenBSD: `--site-set FILE` (job key `site_set`) writes
+      the site set, whose `install.site` queues the script in
+      `rc.firsttime`. install.conf lets through that one set unverified, so
+      the release's `SHA256.sig` still checks the rest.
+    - `--sets-url URL` (job key `sets_url`): the installer's sets from a
+      mirror. With `--json` and `-o`, the site set's name and SHA-256 are
+      printed.
+    - The kit's restate must be the target system's own build (its ELF
+      note) and the target processor's.
+    - `features` says `bsd_unattended`. NetBSD (sysinst reads no answers)
+      and macOS stay on the build sheet for now.
 
 ## Done — 0.1
 

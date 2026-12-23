@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "autoinstall.h"
+#include "bsdrebuild.h"
 #include "bsdsheet.h"
 #include "buildsheet.h"
 #include "json.h"
@@ -514,7 +515,7 @@ static void autoinstall_cases(void)
     free(s);
     free(why);
     CHECK(!autoinst(freebsd_zfs, RS_TARGET_SAME, "uefi", &s, &why));
-    CHECK_CONTAINS(why, "--firmware is for Ubuntu's autoinstall files; FreeBSD's installs");
+    CHECK_CONTAINS(why, "--firmware is for Ubuntu's autoinstall files, not FreeBSD's");
     free(s);
     free(why);
     fx = with(freebsd_zfs, "zroot/home", "tank/home");
@@ -554,6 +555,487 @@ static void autoinstall_cases(void)
     free(why);
 }
 
+/* ------------------------------------------------------------------------- */
+/* The restore at the first boot (bsdrebuild.c)                              */
+/* ------------------------------------------------------------------------- */
+
+static bool auto_with(const char *fixture, struct rs_auto_opts *o, char **text, char **why)
+{
+    struct rs_jval m;
+    struct rs_buf  out;
+    struct rs_buf  err;
+    bool           ok;
+
+    parse(fixture, &m);
+    o->image = "web.tar";
+    o->version = "9.9";
+    rs_buf_init(&out);
+    rs_buf_init(&err);
+    ok = rs_autoinstall(&m, o, &out, &err);
+    *text = rs_buf_detach(&out);
+    *why = rs_buf_detach(&err);
+    rs_jval_free(&m);
+    return ok;
+}
+
+/* The octal number in a ustar header's field. */
+static unsigned long tar_octal(const unsigned char *field, size_t width)
+{
+    unsigned long v = 0;
+    size_t        i;
+
+    for (i = 0; i < width && field[i] >= '0' && field[i] <= '7'; i++)
+    {
+        v = v * 8 + (unsigned long)(field[i] - '0');
+    }
+    return v;
+}
+
+/* Whether the archive has member `name`, of type `type` and mode `mode`,
+ * every header's checksum right; its data into `data`, if not NULL. */
+static bool tar_has(const struct rs_buf *tar, const char *name, char type, unsigned long mode,
+                    struct rs_buf *data)
+{
+    size_t at = 0;
+
+    while (at + 512 <= tar->len)
+    {
+        const unsigned char *h = (const unsigned char *)tar->data + at;
+        unsigned long        sum = 0;
+        unsigned long        size;
+        size_t               i;
+
+        if (h[0] == 0)
+        {
+            return false;
+        }
+        for (i = 0; i < 512; i++)
+        {
+            sum += (i >= 148 && i < 156) ? ' ' : h[i];
+        }
+        if (sum != tar_octal(h + 148, 8) || memcmp(h + 257, "ustar", 6) != 0)
+        {
+            rs_test_fail(__FILE__, __LINE__, "a bad header at %zu", at);
+            return false;
+        }
+        size = tar_octal(h + 124, 12);
+        if (strcmp((const char *)h, name) == 0)
+        {
+            if (data)
+            {
+                rs_buf_add(data, (const char *)h + 512, size);
+            }
+            return h[156] == (unsigned char)type && tar_octal(h + 100, 8) == mode &&
+                   strcmp((const char *)h + 265, "root") == 0;
+        }
+        at += 512 + (size + 511) / 512 * 512;
+    }
+    return false;
+}
+
+/* An ELF header and one PT_NOTE named `note`, 64-bit little-endian, or
+ * 32-bit big-endian; OS ABI `abi`. */
+static size_t elf(unsigned char *b, bool wide, const char *note, unsigned char abi)
+{
+    size_t len = note ? strlen(note) + 1 : 0;
+    size_t ph = wide ? 64 : 52;
+    size_t nt = ph + (wide ? 56 : 32);
+
+    memset(b, 0, 512);
+    b[0] = 0x7f;
+    b[1] = 'E';
+    b[2] = 'L';
+    b[3] = 'F';
+    b[4] = wide ? 2 : 1;
+    b[5] = wide ? 1 : 2;
+    b[7] = abi;
+    if (wide)
+    {
+        b[32] = (unsigned char)ph;
+        b[54] = 56;
+        b[56] = note ? 1 : 0;
+        b[ph] = 4;
+        b[ph + 8] = (unsigned char)nt;
+        b[ph + 32] = (unsigned char)(12 + ((len + 3) & ~(size_t)3) + 4);
+        b[nt] = (unsigned char)len;
+        b[nt + 4] = 4;
+    } else
+    {
+        b[31] = (unsigned char)ph;
+        b[43] = 32;
+        b[45] = note ? 1 : 0;
+        b[ph + 3] = 4;
+        b[ph + 7] = (unsigned char)nt;
+        b[ph + 19] = (unsigned char)(12 + ((len + 3) & ~(size_t)3) + 4);
+        b[nt + 3] = (unsigned char)len;
+        b[nt + 7] = 4;
+    }
+    if (note)
+    {
+        memcpy(b + nt + 12, note, len);
+    }
+    return 512;
+}
+
+static const char freebsd_packages[] =
+    "{\"freebsd-pkg\": [{\"name\": \"nginx\", \"automatic\": false},"
+    " {\"name\": \"pcre2\", \"automatic\": true},"
+    " {\"name\": \"py311-certbot\"}, {\"name\": \"bad name\"}, {\"name\": \"-x\"}]}";
+
+static const char openbsd_packages[] =
+    "{\"pkg\": [{\"name\": \"rsync--iconv\"}, {\"name\": \"libiconv\", \"automatic\": true}]}";
+
+static void rebuild_parts(void)
+{
+    unsigned char b[512] = { 0 };
+
+    TEST_CASE("bsdrebuild: where the installer may get its sets");
+    CHECK(rs_bsd_sets_url_ok("https://mirror.example/pub/OpenBSD/7.6/amd64"));
+    CHECK(rs_bsd_sets_url_ok("http://10.0.0.1:8080/sets/"));
+    CHECK(rs_bsd_sets_url_ok("https://[fd00::1]:8443/s"));
+    CHECK(rs_bsd_sets_url_ok("https://mirror.example"));
+    CHECK(!rs_bsd_sets_url_ok(NULL));
+    CHECK(!rs_bsd_sets_url_ok("ftp://mirror.example/pub"));
+    CHECK(!rs_bsd_sets_url_ok("https://"));
+    CHECK(!rs_bsd_sets_url_ok("https://-x/pub"));
+    CHECK(!rs_bsd_sets_url_ok("https://a b/pub"));
+    CHECK(!rs_bsd_sets_url_ok("https://m/pub'x"));
+    CHECK(!rs_bsd_sets_url_ok("https://m/a/../b"));
+    CHECK(!rs_bsd_sets_url_ok("https://m?x"));
+
+    TEST_CASE("bsdrebuild: the names the script carries");
+    CHECK(rs_bsd_package_word("py311-certbot"));
+    CHECK(rs_bsd_package_word("rsync--iconv"));
+    CHECK(rs_bsd_package_word("gtk+3@x"));
+    CHECK(!rs_bsd_package_word(NULL));
+    CHECK(!rs_bsd_package_word(""));
+    CHECK(!rs_bsd_package_word("-rf"));
+    CHECK(!rs_bsd_package_word("a b"));
+    CHECK(!rs_bsd_package_word("a;b"));
+
+    TEST_CASE("bsdrebuild: the site set's name");
+    {
+        char *n = rs_bsd_site_name("7.6");
+
+        CHECK_STR(n, "site76.tgz");
+        free(n);
+        n = rs_bsd_site_name("10.12");
+        CHECK_STR(n, "site1012.tgz");
+        free(n);
+        CHECK(rs_bsd_site_name(NULL) == NULL);
+        CHECK(rs_bsd_site_name("7") == NULL);
+        CHECK(rs_bsd_site_name("7.") == NULL);
+        CHECK(rs_bsd_site_name(".6") == NULL);
+        CHECK(rs_bsd_site_name("7.6-current") == NULL);
+        CHECK(rs_bsd_site_name("a.6") == NULL);
+    }
+
+    TEST_CASE("bsdrebuild: the system a program was built for");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, true, "OpenBSD", 0)), "OpenBSD");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, true, "FreeBSD", 9)), "FreeBSD");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, true, "GNU", 0)), "GNU");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, false, "NetBSD", 0)), "NetBSD");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, true, NULL, 9)), "FreeBSD");
+    CHECK_STR(rs_bsd_elf_os(b, elf(b, false, "Go", 3)), "GNU");
+    CHECK(rs_bsd_elf_os(b, elf(b, true, "Xen", 0)) == NULL);
+    CHECK(rs_bsd_elf_os(b, 40) == NULL);
+    CHECK(rs_bsd_elf_os(NULL, 0) == NULL);
+    (void)elf(b, true, "OpenBSD", 0);
+    b[64 + 39] = 1; /* the note runs past what was read */
+    CHECK(rs_bsd_elf_os(b, 512) == NULL);
+    (void)elf(b, true, "OpenBSD", 0);
+    b[32] = 250; /* the program headers too */
+    CHECK(rs_bsd_elf_os(b, 512) == NULL);
+    b[3] = 'G';
+    CHECK(rs_bsd_elf_os(b, 512) == NULL);
+}
+
+static void rebuild_freebsd(void)
+{
+    struct rs_auto_opts        o;
+    const struct rs_first_boot fb[2] = {
+        { "/srv/setup/join domain!.sh", "#!/bin/sh\necho hi\n" }, { "enroll", "#!/bin/sh\n" }
+    };
+    struct rs_jval             pk;
+    struct rs_auto_from        from;
+    char                      *s;
+    char                      *why;
+
+    TEST_CASE("bsdrebuild: FreeBSD's restore, from an image, at the first boot");
+    parse(freebsd_packages, &pk);
+    memset(&o, 0, sizeof(o));
+    o.target = RS_TARGET_SAME;
+    o.image_at = "/mnt/images/web.tar";
+    o.packages = &pk;
+    o.first_boot = fb;
+    o.nfirst_boot = 2;
+    o.sets_url = "https://mirror.example/pub/FreeBSD/releases/amd64/14.2-RELEASE";
+    CHECK(auto_with(freebsd_zfs, &o, &s, &why));
+    CHECK_CONTAINS(s, "# It installs the system; then, at the new system's first boot, where");
+    CHECK_CONTAINS(s, "# What each step did: " RS_BSD_REBUILD_STATUS " and");
+    CHECK(strstr(s, "follow `restate buildsheet`") == NULL);
+    CHECK_CONTAINS(s, "export BSDINSTALL_DISTSITE=https://mirror.example/pub/FreeBSD/releases/"
+                      "amd64/14.2-RELEASE\nDISTRIBUTIONS=");
+    CHECK_CONTAINS(s, "mkdir -p -m 0700 /var/db/restate-rebuild /usr/local/etc/rc.d\n");
+    CHECK_CONTAINS(s, "mkdir -p -m 0700 /var/db/restate-rebuild/first-boot\n");
+    CHECK_CONTAINS(s, "b64decode -r <<'RESTATE-END' > /var/db/restate-rebuild/rebuild.sh\n");
+    CHECK_CONTAINS(s, "chmod 700 /var/db/restate-rebuild/rebuild.sh\n");
+    CHECK_CONTAINS(s, "> /var/db/restate-rebuild/first-boot/01-join_domain_.sh\n");
+    CHECK_CONTAINS(s, "> /var/db/restate-rebuild/first-boot/02-enroll\n");
+    CHECK_CONTAINS(s, "> " RS_BSD_REBUILD_RCD "\n");
+    CHECK_CONTAINS(s, "chmod 0555 " RS_BSD_REBUILD_RCD "\n");
+    CHECK(strstr(s, "secret/") == NULL);
+    free(s);
+    free(why);
+
+    TEST_CASE("bsdrebuild: FreeBSD's script, from an image");
+    {
+        struct rs_jval m;
+        struct rs_buf  sc;
+
+        parse(freebsd_zfs, &m);
+        rs_buf_init(&sc);
+        rs_bsd_rebuild_script(RS_BSD_FREEBSD, &m, &o, &sc);
+        CHECK_CONTAINS(sc.data, "#!/bin/sh\n# restate 9.9: the restore of fbsd1 at its first "
+                                "boots");
+        CHECK_CONTAINS(sc.data, "D=/var/db/restate-rebuild\n");
+        CHECK_CONTAINS(sc.data, "exec >> /var/log/restate-rebuild.log 2>&1\n");
+        CHECK_CONTAINS(sc.data, "  IMAGE=/mnt/images/web.tar\n");
+        CHECK_CONTAINS(sc.data, "tar -xf \"$IMAGE\" -C \"$D/kit\" restate/kit.tar.gz");
+        CHECK_CONTAINS(sc.data, "\"$R\" restore --root / --include /etc/pkg --include "
+                                "/usr/local/etc/pkg \"$IMAGE\"\n");
+        CHECK_CONTAINS(sc.data, "PACKAGES=\"nginx py311-certbot\"\n# 2 more, whose names");
+        CHECK_CONTAINS(sc.data, "pkg bootstrap -f");
+        CHECK_CONTAINS(sc.data, "pkg install -y \"$1\"");
+        CHECK_CONTAINS(sc.data, "restore --root / --exclude /etc/fstab --exclude "
+                                "/boot/loader.conf --exclude /boot/zfs");
+        CHECK_CONTAINS(sc.data, "pwd_mkdb -p /etc/master.passwd");
+        CHECK_CONTAINS(sc.data, "tidy() { rm -f " RS_BSD_REBUILD_RCD "; }");
+        CHECK_CONTAINS(sc.data, "pending) restore ;;\nrestored) first_boot ;;\n"
+                                "running|first-boot) setstate interrupted; secrets; tidy ;;\n");
+        CHECK_CONTAINS(sc.data, "shutdown -r +1");
+        CHECK(strstr(sc.data, "gnupg") == NULL);
+        CHECK(strstr(sc.data, "rc.firsttime") == NULL);
+        rs_buf_free(&sc);
+
+        TEST_CASE("bsdrebuild: the --first-boot files alone, with no image");
+        o.image_at = NULL;
+        o.packages = NULL;
+        rs_buf_init(&sc);
+        rs_bsd_rebuild_script(RS_BSD_FREEBSD, &m, &o, &sc);
+        CHECK_CONTAINS(sc.data, "pending) secrets; first_boot ;;\n");
+        CHECK_CONTAINS(sc.data, "PACKAGES=\"\"\n");
+        rs_buf_free(&sc);
+        rs_jval_free(&m);
+    }
+
+    TEST_CASE("bsdrebuild: FreeBSD's restore, from the repository");
+    memset(&from, 0, sizeof(from));
+    from.ref = "https://proxy.example:8443/v1/fbsd1::daily-2026";
+    from.restate = "H4sIAAAAAAAAAytJLS4BAH7ZCcoEAAAA"; /* gzip of "test" */
+    from.token = "dG9rZW4K";
+    from.ca = "Y2EK";
+    from.key = "a2V5Cg==";
+    {
+        static const char *const pins[] = { "AAAA" };
+
+        from.pins = pins;
+        from.npins = 1;
+        o.from = &from;
+        o.gpg_needed = true;
+        o.trust_keyring = "a2V5cmluZwo=";
+        o.nfirst_boot = 0;
+        CHECK(auto_with(freebsd_zfs, &o, &s, &why));
+        CHECK_CONTAINS(s, "# It carries the grant's token and the key to decrypt with: serve it\n"
+                          "# only to the machine it rebuilds.");
+        CHECK_CONTAINS(s, "b64decode -r <<'RESTATE-END' | gzip -dc > "
+                          "/var/db/restate-rebuild/bin/restate\n");
+        CHECK_CONTAINS(s, "chmod 700 /var/db/restate-rebuild/bin/restate\n");
+        CHECK_CONTAINS(s, "> /var/db/restate-rebuild/secret/token\n");
+        CHECK_CONTAINS(s, "> /var/db/restate-rebuild/secret/ca.pem\n");
+        CHECK_CONTAINS(s, "> /var/db/restate-rebuild/secret/key\n");
+        CHECK_CONTAINS(s, "> /var/db/restate-rebuild/secret/trusted.gpg\n");
+        CHECK_CONTAINS(s, "chmod 600 /var/db/restate-rebuild/secret/token\n");
+        free(s);
+        free(why);
+    }
+    {
+        struct rs_jval m;
+        struct rs_buf  sc;
+
+        parse(freebsd_zfs, &m);
+        rs_buf_init(&sc);
+        rs_bsd_rebuild_script(RS_BSD_FREEBSD, &m, &o, &sc);
+        CHECK_CONTAINS(sc.data, "inst gnupg ||");
+        CHECK_CONTAINS(sc.data, "\"$R\" export "
+                                "https://proxy.example:8443/v1/fbsd1::daily-2026 -o "
+                                "\"$D/image.tar\" --repository-token-file \"$D/secret/token\" "
+                                "--repository-ca-file \"$D/secret/ca.pem\" "
+                                "--repository-pin-sha256 AAAA --decrypt-with \"$D/secret/key\" "
+                                "--trusted-key \"$D/secret/trusted.gpg\" || ");
+        CHECK_CONTAINS(sc.data, "--allow-unverified \"$IMAGE\"");
+        rs_buf_free(&sc);
+        rs_jval_free(&m);
+    }
+
+    TEST_CASE("bsdrebuild: what the first boot cannot be given");
+    {
+        struct rs_auto_from none = from;
+        struct rs_auto_from bad = from;
+
+        none.restate = NULL;
+        bad.restate = "not base64!";
+        o.from = &none;
+        CHECK(!auto_with(freebsd_zfs, &o, &s, &why));
+        CHECK_CONTAINS(why, "the snapshot's kit has no restate for the first boot");
+        free(s);
+        free(why);
+        o.from = &bad;
+        CHECK(!auto_with(freebsd_zfs, &o, &s, &why));
+        CHECK_CONTAINS(why, "the kit's restate could not be read back");
+        free(s);
+        free(why);
+        o.from = &from;
+    }
+    o.trust_keyring = "!!";
+    CHECK(!auto_with(freebsd_zfs, &o, &s, &why));
+    CHECK_CONTAINS(why, "the trusted keys could not be read back");
+    free(s);
+    free(why);
+    o.trust_keyring = NULL;
+    {
+        struct rs_buf site;
+
+        rs_buf_init(&site);
+        o.site_set = &site;
+        CHECK(!auto_with(freebsd_zfs, &o, &s, &why));
+        CHECK_CONTAINS(why, "--site-set is for OpenBSD's install.conf");
+        free(s);
+        free(why);
+        rs_buf_free(&site);
+    }
+    rs_jval_free(&pk);
+}
+
+static void rebuild_openbsd(void)
+{
+    struct rs_auto_opts        o;
+    const struct rs_first_boot fb[1] = { { "hello.sh", "#!/bin/sh\necho hello\n" } };
+    struct rs_jval             pk;
+    struct rs_buf              site;
+    struct rs_buf              name;
+    struct rs_buf              data;
+    char                      *s;
+    char                      *why;
+    char                      *fx;
+
+    TEST_CASE("bsdrebuild: OpenBSD's restore, from its site set");
+    parse(openbsd_packages, &pk);
+    rs_buf_init(&site);
+    rs_buf_init(&name);
+    rs_buf_init(&data);
+    memset(&o, 0, sizeof(o));
+    o.target = RS_TARGET_SAME;
+    o.image_at = "/mnt/web.tar";
+    o.packages = &pk;
+    o.first_boot = fb;
+    o.nfirst_boot = 1;
+    o.sets_url = "https://mirror.example:8443/pub/OpenBSD/7.6/amd64/";
+    o.site_set = &site;
+    o.site_name = &name;
+    CHECK(auto_with(openbsd, &o, &s, &why));
+    CHECK_CONTAINS(s, "Location of sets = http\n"
+                      "HTTP Server = https://mirror.example:8443\n"
+                      "Server directory = pub/OpenBSD/7.6/amd64\n"
+                      "Set name(s) = +site76.tgz done\n"
+                      "Checksum test for site76.tgz failed. Continue anyway = yes\n"
+                      "Unverified sets: site76.tgz. Continue without verification = yes\n");
+    CHECK_CONTAINS(s, "# The site set (--site-set) goes beside the release's sets, as "
+                      "site76.tgz,");
+    CHECK(strstr(s, "cdn.openbsd.org") == NULL);
+    CHECK_STR(name.data, "site76.tgz");
+    CHECK(site.len > 0 && site.len % 512 == 0);
+    CHECK(tar_has(&site, "install.site", '0', 0755, &data));
+    CHECK_CONTAINS(data.data, "echo \"/bin/sh $D/rebuild.sh\" >> /etc/rc.firsttime\n");
+    rs_buf_reset(&data);
+    CHECK(tar_has(&site, "var/db/restate-rebuild/", '5', 0700, NULL));
+    CHECK(tar_has(&site, "var/db/restate-rebuild/first-boot/", '5', 0700, NULL));
+    CHECK(tar_has(&site, "var/db/restate-rebuild/first-boot/01-hello.sh", '0', 0700, &data));
+    CHECK_CONTAINS(data.data, "echo hello");
+    rs_buf_reset(&data);
+    CHECK(tar_has(&site, "var/db/restate-rebuild/rebuild.sh", '0', 0700, &data));
+    rs_buf_add(&data, "", 1);
+    CHECK_CONTAINS(data.data, "inst() { pkg_add -I \"$1\"; }");
+    CHECK_CONTAINS(data.data, "--include /etc/installurl");
+    CHECK_CONTAINS(data.data, "PACKAGES=\"rsync--iconv\"\n");
+    CHECK_CONTAINS(data.data, "  echo \"/bin/sh $D/rebuild.sh\" >> /etc/rc.firsttime\n");
+    CHECK_CONTAINS(data.data, "restore --root / --exclude /etc/fstab \"$IMAGE\"");
+    CHECK(strstr(data.data, "loader.conf") == NULL);
+    CHECK(!tar_has(&site, "var/db/restate-rebuild/secret/", '5', 0700, NULL));
+    free(s);
+    free(why);
+
+    TEST_CASE("bsdrebuild: OpenBSD's site set, with the repository's secrets");
+    {
+        struct rs_auto_from from;
+
+        memset(&from, 0, sizeof(from));
+        from.ref = "https://proxy.example/v1/puffy::n";
+        from.restate = "H4sIAAAAAAAAAytJLS4BAH7ZCcoEAAAA";
+        from.token = "dG9rZW4K";
+        o.image_at = NULL;
+        o.from = &from;
+        o.sets_url = "http://10.0.0.5";
+        CHECK(auto_with(openbsd, &o, &s, &why));
+        CHECK_CONTAINS(s, "HTTP Server = http://10.0.0.5\nSet name(s)");
+        CHECK(strstr(s, "Server directory") == NULL);
+        rs_buf_reset(&data);
+        CHECK(tar_has(&site, "var/db/restate-rebuild/secret/token", '0', 0600, &data));
+        CHECK(data.len == 6 && memcmp(data.data, "token\n", 6) == 0);
+        rs_buf_reset(&data);
+        CHECK(tar_has(&site, "var/db/restate-rebuild/bin/restate.gz", '0', 0600, &data));
+        CHECK(data.len > 2 && (unsigned char)data.data[0] == 0x1f);
+        free(s);
+        free(why);
+        o.from = NULL;
+    }
+
+    TEST_CASE("bsdrebuild: what OpenBSD's restore needs");
+    o.site_set = NULL;
+    o.image_at = "/mnt/web.tar";
+    CHECK(!auto_with(openbsd, &o, &s, &why));
+    CHECK_CONTAINS(why, "give --site-set FILE, and serve it as site76.tgz beside the sets");
+    free(s);
+    free(why);
+    o.site_set = &site;
+    fx = with(openbsd, "\"version_id\": \"7.6\",", "");
+    CHECK(!auto_with(fx, &o, &s, &why));
+    CHECK_CONTAINS(why, "does not say which OpenBSD release it ran");
+    free(s);
+    free(why);
+    free(fx);
+    o.image_at = NULL;
+    o.nfirst_boot = 0;
+    CHECK(!auto_with(openbsd, &o, &s, &why));
+    CHECK_CONTAINS(why, "--site-set carries the restore: give --image-from, --image-at or "
+                        "--first-boot");
+    free(s);
+    free(why);
+    o.site_set = NULL;
+    o.sets_url = "https://m.example/pub/OpenBSD/7.6/amd64";
+    CHECK(auto_with(openbsd, &o, &s, &why));
+    CHECK_CONTAINS(s, "HTTP Server = https://m.example\n"
+                      "Server directory = pub/OpenBSD/7.6/amd64\n");
+    CHECK(strstr(s, "Set name(s)") == NULL);
+    CHECK_CONTAINS(s, "# It installs the system and stops; then follow");
+    free(s);
+    free(why);
+    rs_buf_free(&site);
+    rs_buf_free(&name);
+    rs_buf_free(&data);
+    rs_jval_free(&pk);
+}
+
 void test_bsdsheet(void)
 {
     freebsd_cases();
@@ -561,4 +1043,7 @@ void test_bsdsheet(void)
     netbsd_cases();
     refusal_cases();
     autoinstall_cases();
+    rebuild_parts();
+    rebuild_freebsd();
+    rebuild_openbsd();
 }

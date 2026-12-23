@@ -97,7 +97,9 @@ enum {
     OPT_CPUS,
     OPT_NETWORK,
     OPT_MAC,
-    OPT_REKEY_APPLY
+    OPT_REKEY_APPLY,
+    OPT_SITE_SET,
+    OPT_SETS_URL
 };
 
 enum rs_command {
@@ -209,6 +211,8 @@ struct rs_options {
     const char     *undo;           /* --undo DIR: rekey */
     const char     *drop_undo;      /* --drop-undo DIR: rekey */
     const char     *rekey_apply;    /* --apply DIR: rekey (6.0) */
+    const char     *site_set;       /* autoinstall --site-set FILE: OpenBSD's */
+    const char     *sets_url;       /* autoinstall --sets-url URL: the BSDs' sets */
     bool            drop_signatures; /* --drop-signatures: rekey (5.5) */
     bool            signing;        /* --signing: keygen */
     const char     *confirm;        /* --confirm ID: destroy (5.6) */

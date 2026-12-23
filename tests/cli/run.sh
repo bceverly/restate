@@ -625,6 +625,73 @@ expect 2 "autoinstall --first-boot of what is not text" -- \
 contains "$ERR" "not text" "says why"
 expect 2 "autoinstall --first-boot of nothing" -- \
   "$BIN" autoinstall --first-boot no-such.sh layout.json
+# FreeBSD and OpenBSD: the restore, or --first-boot alone, at the first boot.
+cat > obsd.json << 'EOF'
+{"system": {"kernel_name": "OpenBSD", "id": "openbsd", "version_id": "7.8",
+ "architecture": "amd64", "hostname": "puffy"},
+ "disks": [{"name": "sd0", "size": 21474836480, "table": {"type": "disklabel"},
+  "duid": "3eb7f9d8cd4f05ee", "partitions": [
+  {"name": "sd0a", "number": 1, "start": 33554432, "size": 1073741824, "type": "4.2BSD",
+   "content": {"type": "ffs"}},
+  {"name": "sd0b", "number": 2, "start": 1107296256, "size": 536870912, "type": "swap",
+   "content": {"type": "swap"}}]}],
+ "fstab": [{"spec": "3eb7f9d8cd4f05ee.a", "file": "/", "type": "ffs"},
+  {"spec": "3eb7f9d8cd4f05ee.b", "file": "none", "type": "swap"}]}
+EOF
+cat > fbsd.json << 'EOF'
+{"system": {"kernel_name": "FreeBSD", "version_id": "14.2", "architecture": "amd64",
+ "hostname": "fbsd1"},
+ "firmware": {"mode": "bios"},
+ "disks": [{"name": "ada0", "size": 53687091200, "table": {"type": "gpt"}, "partitions": [
+  {"name": "ada0p1", "number": 1, "start": 20480, "size": 524288, "type_name": "freebsd-boot"},
+  {"name": "ada0p2", "number": 2, "start": 544768, "size": 49392123904,
+   "type_name": "freebsd-ufs", "content": {"type": "ufs"}}]}],
+ "fstab": [{"spec": "/dev/ada0p2", "file": "/", "type": "ufs", "options": "rw"}],
+ "mounts": [{"mountpoint": "/", "type": "ufs", "source": "/dev/ada0p2", "used": 6000000000}]}
+EOF
+expect 0 "autoinstall --first-boot for FreeBSD" -- "$BIN" autoinstall --first-boot first.sh \
+  --sets-url https://mirror.example/pub/FreeBSD/releases/amd64/14.2-RELEASE fbsd.json
+contains "$OUT" "/usr/local/etc/rc.d/restate_rebuild" "puts the rc.d script that runs it"
+contains "$OUT" "/var/db/restate-rebuild/first-boot/01-first.sh" "carries the file"
+contains "$OUT" "export BSDINSTALL_DISTSITE=https://mirror.example/" "gets the sets there"
+if command -v base64 > /dev/null 2>&1; then
+  awk '/b64decode -r <<.RESTATE-END. > \/var\/db\/restate-rebuild\/rebuild.sh/ {on = 1; next}
+       on && /^RESTATE-END$/ {exit} on {print}' out.txt | base64 -d > fbsd-rebuild.sh 2> /dev/null
+  check "FreeBSD's rebuild.sh is a shell script" sh -n fbsd-rebuild.sh
+  contains "$(cat fbsd-rebuild.sh)" "pending) secrets; first_boot ;;" "of the first-boot files alone"
+fi
+expect 0 "autoinstall --site-set for OpenBSD" -- "$BIN" autoinstall --first-boot first.sh \
+  --site-set site78.tgz --sets-url https://mirror.example/pub/OpenBSD/7.8/amd64 \
+  -o obsd.conf --json obsd.json
+contains "$OUT" '"name": "site78.tgz"' "says the site set's name"
+contains "$(cat obsd.conf)" "Set name(s) = +site78.tgz done" "install.conf takes the site set"
+contains "$(cat obsd.conf)" "HTTP Server = https://mirror.example" "from the server given"
+contains "$(cat obsd.conf)" "Server directory = pub/OpenBSD/7.8/amd64" "and its directory"
+if command -v sha256sum > /dev/null 2>&1; then
+  contains "$OUT" "\"sha256\": \"$(sha256sum site78.tgz | cut -d' ' -f1)\"" "and its SHA-256"
+fi
+check "the site set is a gzipped tar" tar -tzf site78.tgz
+contains "$(tar -tzf site78.tgz)" "install.site" "with its install.site"
+contains "$(tar -tzf site78.tgz)" "var/db/restate-rebuild/first-boot/01-first.sh" "and the file"
+rm -rf siteout && mkdir siteout && tar -xzf site78.tgz -C siteout
+check "OpenBSD's rebuild.sh is a shell script" sh -n siteout/var/db/restate-rebuild/rebuild.sh
+check "and install.site" sh -n siteout/install.site
+expect 2 "autoinstall for OpenBSD's restore with no --site-set" -- \
+  "$BIN" autoinstall --first-boot first.sh obsd.json
+contains "$ERR" "give --site-set FILE, and serve it as site78.tgz" "says what it needs"
+expect 2 "autoinstall --site-set for FreeBSD" -- \
+  "$BIN" autoinstall --first-boot first.sh --site-set x.tgz -o x.conf fbsd.json
+contains "$ERR" "--site-set is for OpenBSD's install.conf" "says what it is for"
+expect 2 "autoinstall --site-set for Ubuntu" -- \
+  "$BIN" autoinstall --site-set x.tgz -o x.conf layout.json
+contains "$ERR" "--site-set is for OpenBSD's install.conf" "there too"
+expect 2 "autoinstall --site-set -" -- "$BIN" autoinstall --site-set - obsd.json
+expect 2 "autoinstall --json to standard output" -- "$BIN" autoinstall --json obsd.json
+contains "$ERR" "give -o FILE for the autoinstall file" "says why"
+expect 2 "autoinstall --sets-url of ftp" -- "$BIN" autoinstall --sets-url ftp://m/x obsd.json
+contains "$ERR" "is not http[s]://HOST[:PORT]/DIR" "says what it takes"
+expect 0 "autoinstall --json with no site set" -- "$BIN" autoinstall -o x.conf --json layout.json
+contains "$OUT" '"site_set": null' "says there is none"
 # --image-from: the installer reads a snapshot through restate-proxy.
 expect 2 "autoinstall --image-from of an image file" -- \
   "$BIN" autoinstall --image-from https://backup.example.com/v1/rb01 --image-token-file x layout.json
@@ -739,6 +806,14 @@ chmod 644 rjobs/auto.conf
 expect 0 "run an autoinstall job" -- "$BIN" run -q "$WORK/rjobs/auto.conf"
 contains "$(cat rjobs/user-data 2> /dev/null)" "#cloud-config" "writes the file"
 contains "$(cat rjobs/user-data 2> /dev/null)" "first-boot/01-first.sh" "with its first-boot file"
+printf 'command = autoinstall\nimage = %s\nfirst_boot = %s\nsite_set = %s\nsets_url = %s\noutput = %s\n' \
+  "$WORK/obsd.json" "$WORK/first.sh" "$WORK/rjobs/site78.tgz" \
+  "https://mirror.example/pub/OpenBSD/7.8/amd64" "$WORK/rjobs/install.conf" > rjobs/obsd.conf
+chmod 644 rjobs/obsd.conf
+expect 0 "run an OpenBSD autoinstall job" -- "$BIN" run -q "$WORK/rjobs/obsd.conf"
+contains "$(cat rjobs/install.conf 2> /dev/null)" "Set name(s) = +site78.tgz done" \
+  "writes install.conf"
+check "and the site set" test -s rjobs/site78.tgz
 printf 'command = buildsheet\nimage = %s\ntarget = metal\noutput = %s\n' \
   "$WORK/layout.json" "$WORK/rjobs/sheet.txt" > rjobs/sheet.conf
 chmod 644 rjobs/sheet.conf
@@ -2618,6 +2693,7 @@ contains "$OUT" '"post_quantum_marker": true' "the marker is told of post-quantu
 contains "$OUT" '"vm_spec": true' "machine --target vm describes the virtual machine"
 contains "$OUT" '"rekey_protected": true' "a rekey through the proxy of a protected repository"
 contains "$OUT" '"rekey_apply_dirs": true' "rekey --apply lifts a directory's flags too"
+contains "$OUT" '"bsd_unattended": true' "FreeBSD's and OpenBSD's restore at the first boot"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"
 contains "$OUT" '"job_keys": [' "the keys a job takes"

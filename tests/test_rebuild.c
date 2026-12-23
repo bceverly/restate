@@ -867,6 +867,7 @@ static void vm_spec_cases(void)
     {
         struct rs_auto_opts ao;
         struct rs_buf       out;
+        struct rs_jval      pk;
 
         memset(&ao, 0, sizeof(ao));
         ao.target = RS_TARGET_VM;
@@ -883,6 +884,30 @@ static void vm_spec_cases(void)
         CHECK_CONTAINS(s, "      eno1:\n        match:\n"
                           "          macaddress: \"52:54:00:00:00:01\"");
         free(s);
+
+        TEST_CASE("autoinstall: the SSH host keys kept where the identity is");
+        parse("{\"dpkg\": []}", &pk);
+        ao.packages = &pk;
+        ao.image_at = "/restate/web01.tar";
+        rs_buf_init(&out);
+        CHECK(rs_autoinstall(&m, &ao, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "printf 'ssh_deletekeys: false\\\\n' > "
+                          "/target/etc/cloud/cloud.cfg.d/99-restate-keep-host-keys.cfg");
+        free(s);
+        ao.keep_macs = false;
+        rs_buf_init(&out);
+        CHECK(rs_autoinstall(&m, &ao, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK(strstr(s, "99-restate-keep-host-keys") == NULL);
+        free(s);
+        ao.target = RS_TARGET_SAME;
+        rs_buf_init(&out);
+        CHECK(rs_autoinstall(&m, &ao, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "99-restate-keep-host-keys.cfg");
+        free(s);
+        rs_jval_free(&pk);
     }
     rs_jval_free(&m);
     rs_buf_free(&err);
@@ -1596,7 +1621,8 @@ static void autoinstall_cases(void)
     TEST_CASE("autoinstall: what it refuses");
     {
         struct rs_auto_opts o = { RS_TARGET_SAME, "x.tgz", NULL, NULL, NULL, false,
-                                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, false };
+                                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, false,
+                                  false, NULL, NULL, NULL };
         struct rs_buf       out;
         struct rs_buf       err;
 

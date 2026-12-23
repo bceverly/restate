@@ -821,10 +821,13 @@ static bool local_read(const struct rs_store *st, const char *name, size_t max, 
     rs_buf_add(out, "", 0);
     if (fd < 0)
     {
+        /* A link refused by O_NOFOLLOW is ELOOP on Linux, EMLINK on the
+         * BSDs: said the same, as what it is. */
         rs_buf_addf(err, "%s: %s", path,
-                    errno == EPERM && st->strict
-                        ? "not a regular file of the directory's owner, and not read"
-                        : strerror(errno));
+                    errno == EPERM && st->strict ? "not a regular file of the directory's owner, "
+                                                   "and not read"
+                    : st->strict && (errno == ELOOP || errno == EMLINK) ? "a link, not followed"
+                                                                         : strerror(errno));
         free(path);
         return false;
     }

@@ -2547,6 +2547,31 @@ static void test_rekey(const char *top)
         rs_buf_reset(&err);
         CHECK(r && !rs_repo_rekey_drop_undo(r, undo, &k, &err));
         rs_repo_rekeyed_free(&k);
+
+        TEST_CASE("repo: rekey --drop-undo refuses a link in the journal, and says so");
+        cmd = rs_xasprintf("mkdir -p '%s/outside/x' '%s/snapshots' && echo keep > '%s/outside/x/f' "
+                           "&& ln -s '%s/outside/x/f' '%s/chunk-key.linked' && "
+                           "ln -s '%s/outside/x' '%s/snapshots/linked'",
+                           dir, undo, dir, dir, undo, dir, undo);
+        CHECK(system(cmd) == 0);
+        free(cmd);
+        rs_buf_reset(&err);
+        CHECK(r && rs_repo_rekey_drop_undo(r, undo, &k, &err));
+        CHECK_INT((int)k.files, 0);
+        CHECK_INT((int)k.failed, 2);
+        CHECK(!k.removed);
+        CHECK(k.nfailures == 2 && strstr(k.failures[0], "a link is not followed") &&
+              strstr(k.failures[1], "a link is not followed"));
+        rs_repo_rekeyed_free(&k);
+        cmd = rs_xasprintf("%s/outside/x/f", dir);
+        CHECK(access(cmd, F_OK) == 0);
+        free(cmd);
+        cmd = rs_xasprintf("%s/chunk-key.linked", undo);
+        CHECK(unlink(cmd) == 0);
+        free(cmd);
+        cmd = rs_xasprintf("rm -rf '%s'", undo);
+        CHECK(system(cmd) == 0);
+        free(cmd);
         if (r)
         {
             rs_repo_close(r);

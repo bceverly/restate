@@ -184,7 +184,8 @@ RS_OPT(OPT_IMAGE_DECRYPT_WITH, "image-decrypt-with", required_argument, "KEYFILE
        "the snapshot with, carried in the file; needed where the repository is encrypted")
 RS_OPT(OPT_FIRST_BOOT, "first-boot", required_argument, "FILE",
        "autoinstall: run FILE, a script or program, on the new system at its first boot, after "
-       "the restore and the snaps, as root; repeatable, run in the order given. It is carried "
+       "the restore and the snaps (on FreeBSD and OpenBSD, at the boot after the restore), as "
+       "root; repeatable, run in the order given. It is carried "
        "in the autoinstall file, which whoever can fetch that file can read: no secret in it")
 RS_OPT(OPT_CLONES, "clones",          required_argument, "FILE",
        "autoinstall: one file for the copies FILE lists, a CSV of name, mac, serial, "
@@ -293,6 +294,15 @@ RS_OPT(OPT_REKEY_APPLY, "apply",    required_argument, "DIR",
        "rekey, on the storage host, as root: put in place what rekeys through restate-proxy "
        "staged in DIR (STAGING/CLIENT/rekey-apply) where its account could not replace a file "
        "-- the repository made ready for machines only to add to, or protected; needs no key")
+RS_OPT(OPT_SITE_SET, "site-set",     required_argument, "FILE",
+       "autoinstall, for OpenBSD with --image-from, --image-at or --first-boot: write the site "
+       "set, siteNN.tgz, to FILE: its install.site sets the restore going at the first boot. "
+       "Serve it beside the release's sets, named in index.txt, to the machine it rebuilds alone "
+       "(it carries --image-from's token and key)")
+RS_OPT(OPT_SETS_URL, "sets-url",     required_argument, "URL",
+       "autoinstall, for FreeBSD and OpenBSD: where the installer gets the system's sets, "
+       "http[s]://HOST[:PORT]/DIR, rather than the project's own servers -- for OpenBSD, the "
+       "directory the site set is served from too")
 RS_OPT(OPT_DROP_SIGNATURES, "drop-signatures", no_argument, NULL,
        "rekey: remove the signatures of each snapshot whose index it rewrites, rather than "
        "sign them again, where the signing keys are not to hand")

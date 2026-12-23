@@ -105,6 +105,16 @@ struct rs_auto_opts {
     /* --target vm --mac keep: the VM has the original's NICs and MACs, so
      * its network matches them by MAC, with their old names. */
     bool                        keep_macs;
+    /* FreeBSD's and OpenBSD's restore at the first boot (bsdrebuild.h):
+     * whether the key or keyring the image is read with is OpenPGP's, so
+     * gpg is installed first; where the installer gets its sets (OpenBSD's
+     * HTTP server, FreeBSD's BSDINSTALL_DISTSITE), or NULL for the
+     * project's; and, for OpenBSD, where the site set is written, and its
+     * name, or NULL where --site-set was not given. */
+    bool                        gpg_needed;
+    const char                 *sets_url;
+    struct rs_buf              *site_set;
+    struct rs_buf              *site_name;
 };
 
 /*

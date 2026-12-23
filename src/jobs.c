@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "arch.h"
+#include "bsdrebuild.h"
 #include "identity.h"
 #include "remote.h"
 #include "repo.h"
@@ -91,7 +92,8 @@ enum kind {
     K_MEMORY,     /* MiB, or GiB ending in G */
     K_CPUS,       /* 1 to 512 */
     K_NETWORK,    /* a libvirt network, or bridge=NAME */
-    K_MAC         /* keep or new */
+    K_MAC,        /* keep or new */
+    K_SETS_URL    /* http[s]://HOST[:PORT]/DIR */
 };
 
 enum key_id {
@@ -172,6 +174,8 @@ enum key_id {
     KEY_NETWORK,
     KEY_MAC,
     KEY_APPLY,
+    KEY_SITE_SET,
+    KEY_SETS_URL,
     KEY_COUNT
 };
 
@@ -270,6 +274,8 @@ static const struct key {
     [KEY_MAC] = { "mac", K_MAC, false, J_REBUILD | J_MACHINE },
     /* rekey --apply DIR (6.0): as drop_undo, the storage host's. */
     [KEY_APPLY] = { "apply", K_PATH, false, J_REKEY },
+    [KEY_SITE_SET] = { "site_set", K_PATH, false, J_AUTO },
+    [KEY_SETS_URL] = { "sets_url", K_SETS_URL, false, J_AUTO },
 };
 
 const char *const *rs_job_keys(size_t *n)
@@ -568,6 +574,8 @@ static bool value_ok(enum kind kind, const char *v)
         return rs_vm_network_ok(v);
     case K_MAC:
         return strcmp(v, "keep") == 0 || strcmp(v, "new") == 0;
+    case K_SETS_URL:
+        return rs_bsd_sets_url_ok(v);
     case K_URL:
     {
         struct rs_buf why;
@@ -633,6 +641,8 @@ static const char *kind_words(enum kind kind)
         return "a libvirt network's name, or bridge=NAME";
     case K_MAC:
         return "keep or new";
+    case K_SETS_URL:
+        return "where the installer gets its sets, http[s]://HOST[:PORT]/DIR";
     case K_COMMAND:
     default:
         return "a command";
@@ -710,6 +720,12 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_APPLY:
         o->rekey_apply = v;
+        break;
+    case KEY_SITE_SET:
+        o->site_set = v;
+        break;
+    case KEY_SETS_URL:
+        o->sets_url = v;
         break;
     case KEY_DROP_UNDO:
         o->drop_undo = v;
@@ -1341,7 +1357,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
                 o->signing || o->drop_signatures || o->confirm || o->even_protected ||
                 o->grants || o->vm_name || o->vm_memory_mib || o->vm_cpus ||
-                o->nvm_networks || o->vm_mac || o->rekey_apply;
+                o->nvm_networks || o->vm_mac || o->rekey_apply || o->site_set ||
+                o->sets_url;
 
     return !said;
 }

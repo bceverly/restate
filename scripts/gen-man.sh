@@ -1073,13 +1073,45 @@ sheet's. On OpenBSD it writes an
 for
 .BR autoinstall (8),
 with the disklabel template it fetches in its comments, to serve beside it.
-Either installs the system and stops: the restore is the build sheet's,
-from \(lqPut restate on the new system\(rq. NetBSD's installer reads no
-answers, so there is none for NetBSD;
-.BR \-\-clones ,
-.B \-\-firmware
+Given no image, either installs the system and stops: the restore is the
+build sheet's, from \(lqPut restate on the new system\(rq. With
+.B \-\-image\-from
+or
+.BR \-\-image\-at ,
+the restore runs at the new system's first boot, where the network is up.
+First the package manager's settings, then the packages installed by hand,
+then the files, keeping the new install's
+.I /etc/fstab
+(and on FreeBSD the loader's settings, the pool's cache, the GELI key and
+the host ID). Then the token, the key and the image are removed whatever
+happened, and the system reboots. At the next boot the
+.B \-\-first\-boot
+files run. A failed restore runs none of them, and nothing is begun twice.
+What each step did is in
+.IR /var/db/restate\-rebuild/status.json ,
+and the log is
+.IR /var/log/restate\-rebuild.log .
+On FreeBSD the bsdinstall script's own part writes the files and an rc.d
+script. On OpenBSD,
+.B \-\-site\-set
+.I FILE
+writes the site set,
+.RI site NN .tgz,
+whose
+.I install.site
+queues the restore in
+.IR /etc/rc.firsttime .
+Serve it beside the release's sets, named in
+.IR index.txt ,
+and leave the release's
+.I SHA256.sig
+as it is: install.conf lets through that set alone unverified.
+.B \-\-sets\-url
+points either installer at a mirror. NetBSD's installer reads no answers,
+so there is none for NetBSD;
+.B \-\-clones
 and
-.B \-\-image\-at
+.B \-\-firmware
 are Ubuntu's.
 .PP
 With

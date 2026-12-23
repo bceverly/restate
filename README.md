@@ -382,9 +382,11 @@ Commands:
                           or the one IMAGE (or a snapshot in a repository) was
                           taken from: disks, encryption, LVM, filesystems,
                           installer, restore
-  autoinstall [IMAGE]     write an Ubuntu autoinstall file that rebuilds this
-                          machine, or the one IMAGE was taken from, unattended:
-                          storage, locale, network, identity
+  autoinstall [IMAGE]     write an autoinstall file (Ubuntu's, Windows',
+                          FreeBSD's bsdinstall script, OpenBSD's install.conf)
+                          that rebuilds this machine, or the one IMAGE was
+                          taken from, unattended: storage, locale, network,
+                          identity
   classify PATH...        show the class each path falls under, and the rule
                           that decided it
   rules                   print the rules in effect, in the format --rules
@@ -592,7 +594,8 @@ Options:
                           encrypted
       --first-boot=FILE   autoinstall: run FILE, a script or program, on the
                           new system at its first boot, after the restore and
-                          the snaps, as root; repeatable, run in the order
+                          the snaps (on FreeBSD and OpenBSD, at the boot after
+                          the restore), as root; repeatable, run in the order
                           given. It is carried in the autoinstall file, which
                           whoever can fetch that file can read: no secret in it
       --clones=FILE       autoinstall: one file for the copies FILE lists, a
@@ -715,6 +718,18 @@ Options:
                           (STAGING/CLIENT/rekey-apply) where its account could
                           not replace a file -- the repository made ready for
                           machines only to add to, or protected; needs no key
+      --site-set=FILE     autoinstall, for OpenBSD with --image-from,
+                          --image-at or --first-boot: write the site set,
+                          siteNN.tgz, to FILE: its install.site sets the
+                          restore going at the first boot. Serve it beside the
+                          release's sets, named in index.txt, to the machine it
+                          rebuilds alone (it carries --image-from's token and
+                          key)
+      --sets-url=URL      autoinstall, for FreeBSD and OpenBSD: where the
+                          installer gets the system's sets,
+                          http[s]://HOST[:PORT]/DIR, rather than the project's
+                          own servers -- for OpenBSD, the directory the site
+                          set is served from too
       --drop-signatures   rekey: remove the signatures of each snapshot whose
                           index it rewrites, rather than sign them again, where
                           the signing keys are not to hand
@@ -1221,10 +1236,37 @@ the partitions at their sizes, or bsdinstall's zfsboot settings and the
 datasets that were mounted for a pool whose root is a boot environment
 (`POOL/ROOT/NAME`), the sets, then the host name, network, SSH server, time
 zone and keymap. On OpenBSD it writes an `install.conf` for `autoinstall(8)`,
-with the disklabel template it fetches in its comments. Either installs the
-system and stops; the restore follows the build sheet from "Put restate on the
-new system". NetBSD's installer reads no answers, so NetBSD has the build
-sheet alone.
+with the disklabel template it fetches in its comments. Given no image, either
+installs the system and stops; the restore follows the build sheet from "Put
+restate on the new system". NetBSD's installer reads no answers, so NetBSD has
+the build sheet alone.
+
+With `--image-from` or `--image-at`, the restore is unattended on both. It runs
+at the new system's first boot, where the network is up. First it puts back
+the package manager's settings (`/etc/pkg` and `/usr/local/etc/pkg`;
+`/etc/installurl`). Then it installs the packages installed by hand, one at a
+time, and restores the files. It keeps what the installer made for these
+disks: `/etc/fstab`, and on FreeBSD the loader's settings, the pool's cache,
+the GELI key and the host ID. It removes the token, the key and the image
+whatever happened, and reboots. At the next boot it runs the `--first-boot`
+files in order. A failed restore runs none of them, and a step found begun
+and not finished is never begun again. What each step did is in
+`/var/db/restate-rebuild/status.json`, and the log is
+`/var/log/restate-rebuild.log`.
+
+- FreeBSD: the bsdinstall script's own part writes the files and an rc.d
+  script.
+- OpenBSD: the installer runs nothing but a site set's `install.site`, so
+  `--site-set FILE` writes one (`siteNN.tgz`). Serve it beside the release's
+  sets and name it in the directory's `index.txt`. The release's
+  `SHA256.sig` stays as it is: install.conf lets through the site set alone
+  unverified, so a base set that fails its checksum still stops the install.
+- `--sets-url URL` points either installer at a mirror of its own.
+- With `--json` (and `-o`), autoinstall prints the site set's name and
+  SHA-256.
+
+A file made with `--image-from` carries the grant's token and the key:
+serve it only to the machine it rebuilds.
 
 Another operating system's partitions -- Windows, BitLocker, macOS, VeraCrypt
 -- are never formatted. For the same machine, both keep them, and the EFI
@@ -1254,7 +1296,9 @@ repeatable, one for each interface in turn), and `--mac keep`, which gives it
 the original's wired interfaces with their MAC addresses -- so DHCP
 reservations and licenses tied to them still hold, and the autoinstall file
 matches them by MAC with their old names -- where by default it has one with
-a new address. `restate machine --target vm` gives the same as data, a `"vm"`
+a new address. With `--mac keep`, as on the same machine, the restored SSH host
+keys stay: the file tells cloud-init's first boot not to replace them
+(`ssh_deletekeys: false`), so clients still know the machine. `restate machine --target vm` gives the same as data, a `"vm"`
 object beside the description: the name, processor and QEMU machine, memory
 and CPUs (and the original's, with `capped` saying whether restate's own
 share lowered them), firmware, the libosinfo id of the system
@@ -1325,12 +1369,16 @@ given, and the service then removes them and itself; what they say goes to
 the journal (`journalctl -u restate-firstboot`), and one that fails is said
 there and the rest still run. A file is carried in the autoinstall file
 itself, in base64, so whoever can fetch that file can read it: put no secret
-in one, or only one that is good for that single use. (FreeBSD's and
-OpenBSD's install files don't take it yet.)
+in one, or only one that is good for that single use. On FreeBSD and OpenBSD
+the files run at the boot after the restore, from
+`/var/db/restate-rebuild/first-boot`. Their exit codes are in its
+`status.json`.
 
 ```console
 $ restate autoinstall --target vm --image-at /restate/web01.tar web01.tar -o user-data
 $ restate autoinstall --image-at /restate/web01.tar --first-boot enroll.sh web01.tar -o user-data
+$ restate autoinstall --image-at /restate/puffy.tar --site-set site78.tgz \
+    --sets-url https://mirror.example/pub/OpenBSD/7.8/amd64 puffy.tar -o install.conf
 ```
 
 `--image-from URL` has the installer read the snapshot straight from its

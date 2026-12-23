@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "arch.h"
+#include "bsdrebuild.h"
 #include "crypto.h"
 #include "identity.h"
 #include "remote.h"
@@ -447,6 +448,17 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
             break;
         case OPT_REKEY_APPLY:
             o->rekey_apply = optarg;
+            break;
+        case OPT_SITE_SET:
+            o->site_set = optarg;
+            break;
+        case OPT_SETS_URL:
+            if (!rs_bsd_sets_url_ok(optarg))
+            {
+                rs_buf_addf(err, "--sets-url: \"%s\" is not http[s]://HOST[:PORT]/DIR", optarg);
+                return false;
+            }
+            o->sets_url = optarg;
             break;
         case OPT_MAC:
             if (strcmp(optarg, "keep") != 0 && strcmp(optarg, "new") != 0)

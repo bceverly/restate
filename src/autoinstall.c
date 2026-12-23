@@ -1460,6 +1460,17 @@ static void late_packages(struct gen *g)
                                  g->o->clones ? RS_AUTO_COPY : NULL);
     }
     late(g, b.data);
+    if (!g->o->clones &&
+        (g->o->target == RS_TARGET_SAME || (g->o->target == RS_TARGET_VM && g->o->keep_macs)))
+    {
+        /* The machine keeps its identity, so its SSH host keys as well:
+         * cloud-init's first boot of the new system would delete the ones
+         * just restored and make new ones. It still makes any type that is
+         * missing. */
+        late_comment(g, "The restored SSH host keys kept at the first boot.");
+        late(g, "mkdir -p /target/etc/cloud/cloud.cfg.d && printf 'ssh_deletekeys: false\\n' > "
+                "/target/etc/cloud/cloud.cfg.d/99-restate-keep-host-keys.cfg");
+    }
     late(g, "curtin in-target -- update-initramfs -u -k all");
     late(g, "curtin in-target -- update-grub");
     rs_buf_free(&b);
@@ -1878,14 +1889,8 @@ bool rs_autoinstall(const struct rs_jval *machine, const struct rs_auto_opts *o,
     g.out = out;
     if (rs_bsdsheet_for(rs_jobject_str(g.sys, "kernel_name")))
     {
-        if (o->nfirst_boot > 0)
-        {
-            rs_buf_addstr(err, "--first-boot is for Ubuntu's autoinstall files, for now: "
-                               "FreeBSD's and OpenBSD's are to have it with their unattended "
-                               "restore");
-            return false;
-        }
-        /* FreeBSD's bsdinstall script, OpenBSD's install.conf. */
+        /* FreeBSD's bsdinstall script, OpenBSD's install.conf: with the
+         * restore at the first boot (bsdrebuild.h). */
         return rs_bsdsheet_autoinstall(machine, o, out, err);
     }
     if (eq(rs_jobject_str(g.sys, "kernel_name"), "Windows"))

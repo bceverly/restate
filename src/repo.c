@@ -7798,6 +7798,10 @@ static int rekey_one(struct rs_repo *r, const char *name, size_t off, uint64_t s
 }
 
 /* One file that could not be rekeyed, counted, and the first few said. */
+/* What a walk of the proxy's staging or undo journal says of a directory
+ * there it will not list: a link, or not the account's. */
+#define NOT_FOLLOWED_DIR "not a directory of the staging's own (a link is not followed)"
+
 static void rekey_failed(struct rs_repo_rekeyed *out, const char *name, const char *why)
 {
     out->failed++;
@@ -8907,6 +8911,15 @@ static void undo_walk(struct rs_repo *r, const struct rs_store *u, bool drop,
             size_t j;
             char **names = rs_store_list(u, top[i], rs_store_keep_all, NULL, &m);
 
+            if (!names)
+            {
+                if (errno != 0)
+                {
+                    rekey_failed(out, top[i], NOT_FOLLOWED_DIR);
+                }
+                m = 0;
+            }
+
             for (j = 0; j < m && !stopping(r); j++)
             {
                 char *path = rs_xasprintf("%s/%s", top[i], names[j]);
@@ -8920,6 +8933,14 @@ static void undo_walk(struct rs_repo *r, const struct rs_store *u, bool drop,
                     size_t nf = 0;
                     char **files = rs_store_list(u, path, rs_store_keep_all, NULL, &nf);
 
+                    if (!files)
+                    {
+                        if (errno != 0)
+                        {
+                            rekey_failed(out, path, NOT_FOLLOWED_DIR);
+                        }
+                        nf = 0;
+                    }
                     rekey_tidy(r->st, path);
                     for (k = 0; k < nf && !stopping(r); k++)
                     {
@@ -9190,10 +9211,14 @@ static bool apply_walk(struct rs_repo *r, const struct rs_store *a, const struct
             continue;
         }
         names = rs_store_list(a, top[i], rs_store_keep_all, NULL, &m);
-        if (!names && errno != 0)
+        if (!names)
         {
             /* Not a directory of the staging's owner: a link, say. */
-            rekey_failed(out, top[i], "not a directory of the staging's own, and not followed");
+            if (errno != 0)
+            {
+                rekey_failed(out, top[i], NOT_FOLLOWED_DIR);
+            }
+            m = 0;
         }
         for (j = 0; j < m && !fatal && !stopping(r); j++)
         {
@@ -9206,10 +9231,13 @@ static bool apply_walk(struct rs_repo *r, const struct rs_store *a, const struct
             {
                 nf = 0;
                 files = rs_store_list(a, path, rs_store_keep_all, NULL, &nf);
-                if (!files && errno != 0)
+                if (!files)
                 {
-                    rekey_failed(out, path,
-                                 "not a directory of the staging's own, and not followed");
+                    if (errno != 0)
+                    {
+                        rekey_failed(out, path, NOT_FOLLOWED_DIR);
+                    }
+                    nf = 0;
                 }
                 if (!discard)
                 {
@@ -9308,6 +9336,14 @@ static void drop_one(const struct rs_repo *r, const struct rs_store *u, const ch
         rekeyed = got > 0 && rs_seal_detect(head, (size_t)got);
     }
     free(index);
+    /* Only a file the journal kept is let go of: a link in its place (the
+     * proxy's account could put one there) is refused, and left. */
+    if (rs_store_stat(u, name, &kept) != 0 || kept.kind != RS_STORE_FILE)
+    {
+        rekey_failed(out, name, "not a regular file of the journal's (a link is not "
+                                "followed), and left as it is");
+        return;
+    }
     if (there && !rekeyed)
     {
         /* Not rekeyed now: what was kept is what would put it back. */
@@ -9319,10 +9355,7 @@ static void drop_one(const struct rs_repo *r, const struct rs_store *u, const ch
         }
         return;
     }
-    if (rs_store_stat(u, name, &kept) == 0)
-    {
-        out->bytes += kept.size;
-    }
+    out->bytes += kept.size;
     if (rs_store_remove(u, name, false) != 0)
     {
         out->failed++;

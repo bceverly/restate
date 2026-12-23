@@ -133,7 +133,7 @@ list the exact packages this machine, or the one IMAGE was taken from, had insta
 write a plain\-text runbook to rebuild this machine, or the one IMAGE (or a snapshot in a repository) was taken from: disks, encryption, LVM, filesystems, installer, restore
 .TP
 \fBautoinstall\fR \fI[IMAGE]\fR
-write an Ubuntu autoinstall file that rebuilds this machine, or the one IMAGE was taken from, unattended: storage, locale, network, identity
+write an autoinstall file (Ubuntu's, Windows', FreeBSD's bsdinstall script, OpenBSD's install.conf) that rebuilds this machine, or the one IMAGE was taken from, unattended: storage, locale, network, identity
 .TP
 \fBclassify\fR \fIPATH...\fR
 show the class each path falls under, and the rule that decided it
@@ -296,7 +296,7 @@ autoinstall \-\-image\-from: the proxy's public key, as \-\-repository\-pin\-sha
 autoinstall \-\-image\-from: the secret key, with no passphrase, the installer decrypts the snapshot with, carried in the file; needed where the repository is encrypted
 .TP
 \-\-first\-boot=FILE
-autoinstall: run FILE, a script or program, on the new system at its first boot, after the restore and the snaps, as root; repeatable, run in the order given. It is carried in the autoinstall file, which whoever can fetch that file can read: no secret in it
+autoinstall: run FILE, a script or program, on the new system at its first boot, after the restore and the snaps (on FreeBSD and OpenBSD, at the boot after the restore), as root; repeatable, run in the order given. It is carried in the autoinstall file, which whoever can fetch that file can read: no secret in it
 .TP
 \fB\-\-clones\fR=\fIFILE\fR
 autoinstall: one file for the copies FILE lists, a CSV of name, mac, serial, address, gateway and dns: the installer finds the machine it is on in FILE by a MAC address or disk serial, and installs that copy, with its host name and network, and restores it with \-\-as (see COPIES)
@@ -390,6 +390,12 @@ rekey, on the storage host: remove the undo journal DIR once the rekey is done, 
 .TP
 \fB\-\-apply\fR=\fIDIR\fR
 rekey, on the storage host, as root: put in place what rekeys through restate\-proxy staged in DIR (STAGING/CLIENT/rekey\-apply) where its account could not replace a file \-\- the repository made ready for machines only to add to, or protected; needs no key
+.TP
+\-\-site\-set=FILE
+autoinstall, for OpenBSD with \-\-image\-from, \-\-image\-at or \-\-first\-boot: write the site set, siteNN.tgz, to FILE: its install.site sets the restore going at the first boot. Serve it beside the release's sets, named in index.txt, to the machine it rebuilds alone (it carries \-\-image\-from's token and key)
+.TP
+\-\-sets\-url=URL
+autoinstall, for FreeBSD and OpenBSD: where the installer gets the system's sets, http[s]://HOST[:PORT]/DIR, rather than the project's own servers \-\- for OpenBSD, the directory the site set is served from too
 .TP
 \-\-drop\-signatures
 rekey: remove the signatures of each snapshot whose index it rewrites, rather than sign them again, where the signing keys are not to hand
@@ -1327,13 +1333,45 @@ sheet's. On OpenBSD it writes an
 for
 .BR autoinstall (8),
 with the disklabel template it fetches in its comments, to serve beside it.
-Either installs the system and stops: the restore is the build sheet's,
-from \(lqPut restate on the new system\(rq. NetBSD's installer reads no
-answers, so there is none for NetBSD;
-.BR \-\-clones ,
-.B \-\-firmware
+Given no image, either installs the system and stops: the restore is the
+build sheet's, from \(lqPut restate on the new system\(rq. With
+.B \-\-image\-from
+or
+.BR \-\-image\-at ,
+the restore runs at the new system's first boot, where the network is up.
+First the package manager's settings, then the packages installed by hand,
+then the files, keeping the new install's
+.I /etc/fstab
+(and on FreeBSD the loader's settings, the pool's cache, the GELI key and
+the host ID). Then the token, the key and the image are removed whatever
+happened, and the system reboots. At the next boot the
+.B \-\-first\-boot
+files run. A failed restore runs none of them, and nothing is begun twice.
+What each step did is in
+.IR /var/db/restate\-rebuild/status.json ,
+and the log is
+.IR /var/log/restate\-rebuild.log .
+On FreeBSD the bsdinstall script's own part writes the files and an rc.d
+script. On OpenBSD,
+.B \-\-site\-set
+.I FILE
+writes the site set,
+.RI site NN .tgz,
+whose
+.I install.site
+queues the restore in
+.IR /etc/rc.firsttime .
+Serve it beside the release's sets, named in
+.IR index.txt ,
+and leave the release's
+.I SHA256.sig
+as it is: install.conf lets through that set alone unverified.
+.B \-\-sets\-url
+points either installer at a mirror. NetBSD's installer reads no answers,
+so there is none for NetBSD;
+.B \-\-clones
 and
-.B \-\-image\-at
+.B \-\-firmware
 are Ubuntu's.
 .PP
 With

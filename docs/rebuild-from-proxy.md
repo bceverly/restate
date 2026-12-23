@@ -157,6 +157,57 @@ restate is carried whole, gzip-compressed, in base64: it makes the file one
 to two mebibytes. The installer needs `curl`, `gzip` and, for an encrypted
 repository, `gpg`, which Ubuntu's server installer has.
 
+## FreeBSD and OpenBSD
+
+The two installers install the system and stop. So the export and the
+restore run at the new system's first boot, by the restate of the snapshot's
+own kit. That program must be the system's own build: `autoinstall` refuses
+a kit whose restate was built for another system or another processor.
+
+Under `/var/db/restate-rebuild`, readable by root alone, the new system gets:
+
+- `rebuild.sh`, which does the work;
+- `bin/restate`;
+- `secret/` (the token, the certificate, the key, the trusted keyring);
+- `first-boot/`.
+
+On FreeBSD the bsdinstall script's own part writes them, with
+`/usr/local/etc/rc.d/restate_rebuild` to run `rebuild.sh`. On OpenBSD they
+come in the site set `--site-set FILE` writes. Its `install.site` adds
+`rebuild.sh` to `/etc/rc.firsttime`.
+
+At the first boot, `rebuild.sh`:
+
+1. Exports the snapshot as above, to `/var/db/restate-rebuild/image.tar`.
+2. Puts back the package manager's settings from it, then installs the
+   packages: `pkg install -y` (after `pkg bootstrap`), or `pkg_add -I`. Where
+   the key or the trusted keyring is OpenPGP's, it installs `gnupg` first.
+3. Restores the files, `--allow-unverified` as on Ubuntu, keeping the new
+   install's `/etc/fstab`, and on FreeBSD the loader's settings, the pool's
+   cache, the GELI key and the host ID.
+4. Removes `secret/`, `bin/`, the kit and the image, whatever happened,
+   then reboots.
+
+At the next boot it runs the `--first-boot` files. `status.json` beside it
+says:
+
+- `state`: `pending`, `running`, `restored`, `first-boot`, `done`, `failed`
+  or `interrupted`;
+- `image`;
+- the packages installed and those that failed;
+- `restored` and `restore_exit`;
+- `secrets_removed`;
+- each first-boot file's name and exit code.
+
+A failed restore runs no first-boot file, and a state of `running` or
+`first-boot` found at a boot becomes `interrupted`: nothing is run twice.
+
+The site set and the bsdinstall script carry the token and the key. Serve
+them only to the machine they rebuild (HTTPS, with access for that host).
+OpenBSD's release `SHA256.sig` stays as it is. The install.conf answers
+name the site set alone, so the installer goes on without verifying that
+one set, while a base set that fails its checksum still stops the install.
+
 ## Jobs and features
 
 An `autoinstall` job takes `repository` and `snapshot` with `image_from`
@@ -164,6 +215,10 @@ An `autoinstall` job takes `repository` and `snapshot` with `image_from`
 `image_pin_sha256` (repeatable) and `image_decrypt_with`. The token file and
 the key are held to what `decrypt_with` is: regular files, root's or the
 user's, readable by no one else, in a directory only their owner can change.
+
+An `autoinstall` job takes `site_set` (a path) and `sets_url` too.
+`restate features` says `"bsd_unattended": true` where FreeBSD's and
+OpenBSD's files take `--image-from`, `--image-at` and `--first-boot`.
 
 `restate features` says `"image_from": true`; its `grant_keys` gains
 `snapshot` and `once`, so a program writes them only to a proxy that reads

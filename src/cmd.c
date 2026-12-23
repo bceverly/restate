@@ -22,6 +22,7 @@
 #include "arch.h"
 #include "autoinstall.h"
 #include "baseline.h"
+#include "bsdrebuild.h"
 #include "buildsheet.h"
 #include "clones.h"
 #include "crypto.h"
@@ -55,6 +56,7 @@
 #include "scan.h"
 #include "seal.h"
 #include "self.h"
+#include "sha256.h"
 #include "sign.h"
 #include "snap.h"
 #include "sources.h"
@@ -5181,6 +5183,11 @@ int rs_cmd_features(const struct rs_options *o)
      * directory a file is in (protect's on a snapshot's) as well as its
      * own, and read what the proxy staged never through a link or a FIFO. */
     rs_jobj_bool(&doc, "rekey_apply_dirs", true);
+    /* After 6.0.0.2, autoinstall for FreeBSD and OpenBSD takes --image-from,
+     * --image-at and --first-boot: the restore runs at the new system's first
+     * boot (bsdrebuild.h); --site-set writes OpenBSD's site set for it, and
+     * --sets-url says where the installer gets its sets. */
+    rs_jobj_bool(&doc, "bsd_unattended", true);
     /* The system it runs on, as --os names it, or null where it has no
      * rules of its own. */
     {
@@ -8411,16 +8418,12 @@ static bool gzip_bytes(const void *data, size_t len, struct rs_buf *out)
  * authorities and the key, each in base64. False, having said why.
  */
 /* Whether the machine description `m` is of a Windows machine. */
-static bool windows_machine(const struct rs_jval *m)
-{
-    const char *k = rs_jobject_str(rs_jobject_get(m, "system"), "kernel_name");
-
-    return k && strcmp(k, "Windows") == 0;
-}
-
 static bool from_prepare(const struct rs_options *o, const char *exact, bool sealed, bool knows,
-                         bool windows, struct from_owned *fo)
+                         const char *kernel, struct from_owned *fo)
 {
+    bool          windows = kernel && strcmp(kernel, "Windows") == 0;
+    bool          bsd = kernel && (strcmp(kernel, "FreeBSD") == 0 ||
+                                   strcmp(kernel, "OpenBSD") == 0);
     const char   *name = strstr(rs_remote_sep_from(exact), "::");
     struct rs_buf bytes;
     struct rs_buf gz;
@@ -8466,10 +8469,20 @@ static bool from_prepare(const struct rs_options *o, const char *exact, bool sea
         const struct rs_arch *built = rs_arch_of_elf((const unsigned char *)bytes.data, bytes.len);
         const struct rs_arch *want = o->arch ? rs_arch_find(o->arch) : NULL;
 
+        const char *os = rs_bsd_elf_os((const unsigned char *)bytes.data, bytes.len);
+
         if (want && built && want != built)
         {
             rs_error("--image-from with --arch %s: the restate in the snapshot's kit, which the "
                      "installer reads it with, is %s's", o->arch, built->name);
+        } else if (bsd && (!os || strcmp(os, kernel) != 0))
+        {
+            /* The first boot runs it on the new system itself. */
+            rs_error("--image-from: the restate in the snapshot's kit, which the new system "
+                     "reads it with at its first boot, is %s, not %s's",
+                     os ? (strcmp(os, "GNU") == 0 ? "Linux's" : os) : "not a program this can "
+                                                                       "tell the system of",
+                     kernel);
         } else if (gzip_bytes(bytes.data, bytes.len, &gz))
         {
             ok = true;
@@ -8605,6 +8618,84 @@ static void first_boot_free(struct rs_first_boot *fb, size_t n)
     free(fb);
 }
 
+/*
+ * OpenBSD's site set, `tar`, gzipped, written to --site-set as -o's file is
+ * (readable by --report-group alone); what it is, in the result and, with
+ * --json, on standard output: its name, which it is served as, and its
+ * SHA-256, which whoever serves it can check it by.
+ */
+static int site_set_write(const struct rs_options *o, const struct rs_buf *tar, const char *name)
+{
+    struct rs_options so = *o;
+    struct output     out;
+    struct rs_buf     gz;
+    struct rs_jval   *r = rs_result();
+    struct rs_jval   *s;
+    char              hex[RS_SHA256_HEX_SIZE];
+    uint64_t          bytes;
+    bool              ok;
+
+    if (!o->site_set)
+    {
+        (void)rs_jobj_add(r, "site_set");
+        if (o->json)
+        {
+            return fputs("{\n  \"site_set\": null\n}\n", stdout) == EOF ? RESTATE_EXIT_TROUBLE
+                                                                         : RESTATE_EXIT_OK;
+        }
+        return RESTATE_EXIT_OK;
+    }
+    rs_buf_init(&gz);
+    if (!gzip_bytes(tar->data, tar->len, &gz))
+    {
+        rs_buf_free(&gz);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    so.output = o->site_set;
+    if (!output_open(&so, &out))
+    {
+        rs_buf_free(&gz);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    ok = fwrite(gz.data, 1, gz.len, out.fp) == gz.len;
+    if (!output_close(&out, ok))
+    {
+        rs_buf_free(&gz);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    rs_sha256_hex(gz.data, gz.len, hex);
+    bytes = gz.len;
+    s = rs_jobj_add(r, "site_set");
+    rs_jval_set_object(s);
+    rs_jobj_str(s, "name", name);
+    rs_jobj_str(s, "file", o->site_set);
+    rs_jobj_str(s, "sha256", hex);
+    rs_jobj_u64(s, "bytes", bytes);
+    rs_buf_free(&gz);
+    if (o->json)
+    {
+        struct rs_jval  doc;
+        struct rs_jval *d;
+        struct rs_buf   text;
+
+        memset(&doc, 0, sizeof(doc));
+        rs_jval_set_object(&doc);
+        d = rs_jobj_add(&doc, "site_set");
+        rs_jval_set_object(d);
+        rs_jobj_str(d, "name", name);
+        rs_jobj_str(d, "file", o->site_set);
+        rs_jobj_str(d, "sha256", hex);
+        rs_jobj_u64(d, "bytes", bytes);
+        rs_buf_init(&text);
+        rs_json_write(&text, &doc, 2, 0);
+        rs_buf_addstr(&text, "\n");
+        ok = fwrite(text.data, 1, text.len, stdout) == text.len;
+        rs_buf_free(&text);
+        rs_jval_free(&doc);
+    }
+    return ok ? RESTATE_EXIT_OK : RESTATE_EXIT_TROUBLE;
+}
+
 int rs_cmd_autoinstall(const struct rs_options *o)
 {
     const char           *image = o->nargs > 0 ? o->args[0] : NULL;
@@ -8625,9 +8716,23 @@ int rs_cmd_autoinstall(const struct rs_options *o)
     struct rs_first_boot *fb = NULL;
     struct from_owned     fo;
     char                 *exact = NULL;
+    struct rs_buf         site;
+    struct rs_buf         site_name;
+    int                   rc;
     bool                  ok;
 
     memset(&fo, 0, sizeof(fo));
+    if (o->site_set && strcmp(o->site_set, "-") == 0)
+    {
+        rs_error("--site-set: a file to write, not standard output (the autoinstall file's)");
+        return RESTATE_EXIT_TROUBLE;
+    }
+    if (o->json && (!o->output || strcmp(o->output, "-") == 0))
+    {
+        rs_error("--json: give -o FILE for the autoinstall file, so that standard output "
+                 "is the JSON's alone");
+        return RESTATE_EXIT_TROUBLE;
+    }
     /* --image-from: a snapshot, named exactly, which the installer reads
      * from the repository; otherwise an image's file. */
     if (o->image_from)
@@ -8660,8 +8765,7 @@ int rs_cmd_autoinstall(const struct rs_options *o)
 
             if (!machine_for(o, image, &m, NULL, &oi, &kn, NULL) ||
                 !from_prepare(o, exact, sealed, kn,
-                              windows_machine(&m),
-                              &fo))
+                              rs_jobject_str(rs_jobject_get(&m, "system"), "kernel_name"), &fo))
             {
                 rs_jval_free(&m);
                 free(exact);
@@ -8728,6 +8832,16 @@ int rs_cmd_autoinstall(const struct rs_options *o)
     ao.first_boot = fb;
     ao.nfirst_boot = o->nfirst_boot;
     ao.from = o->image_from ? &fo.f : NULL;
+    /* gpg, on a new BSD system, is a package to install first: wanted
+     * where what the image is read with is OpenPGP's. */
+    ao.gpg_needed = keyring != NULL ||
+                    (o->image_decrypt_with &&
+                     rs_seal_file_kind(o->image_decrypt_with) != RS_SEAL_SECRET);
+    ao.sets_url = o->sets_url;
+    rs_buf_init(&site);
+    rs_buf_init(&site_name);
+    ao.site_set = o->site_set ? &site : NULL;
+    ao.site_name = &site_name;
     rs_buf_init(&text);
     rs_buf_init(&err);
     ok = rs_autoinstall(&machine, &ao, &text, &err);
@@ -8742,15 +8856,26 @@ int rs_cmd_autoinstall(const struct rs_options *o)
     free(keyring);
     free(created);
     free(snapshot);
+    if (ok && o->site_set && site.len == 0)
+    {
+        rs_buf_addstr(&err, "--site-set is for OpenBSD's install.conf, with --image-from, "
+                            "--image-at or --first-boot");
+        ok = false;
+    }
     if (!ok)
     {
         rs_error("%s", err.data);
         rs_buf_free(&err);
         rs_buf_free(&text);
+        rs_buf_free(&site);
+        rs_buf_free(&site_name);
         return RESTATE_EXIT_TROUBLE;
     }
     rs_buf_free(&err);
-    return emit(o, &text);
+    rc = site_set_write(o, &site, site_name.data);
+    rs_buf_free(&site);
+    rs_buf_free(&site_name);
+    return rc == RESTATE_EXIT_OK ? emit(o, &text) : (rs_buf_free(&text), rc);
 }
 
 OUTPUT_HELD_BEGIN

@@ -115,8 +115,9 @@ RS_CMD(CMD_BUILDSHEET, "buildsheet", "[IMAGE]", 0, 1,
        "snapshot in a repository) was taken from: disks, encryption, LVM, filesystems, "
        "installer, restore")
 RS_CMD(CMD_AUTOINSTALL, "autoinstall", "[IMAGE]", 0, 1,
-       "write an Ubuntu autoinstall file that rebuilds this machine, or the one "
-       "IMAGE was taken from, unattended: storage, locale, network, identity")
+       "write an autoinstall file (Ubuntu's, Windows', FreeBSD's bsdinstall script, "
+       "OpenBSD's install.conf) that rebuilds this machine, or the one IMAGE was taken from, "
+       "unattended: storage, locale, network, identity")
 RS_CMD(CMD_CLASSIFY, "classify", "PATH...",    1, -1,
        "show the class each path falls under, and the rule that decided it")
 RS_CMD(CMD_RULES,    "rules",    "",           0,  0,
