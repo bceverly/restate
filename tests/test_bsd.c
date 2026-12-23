@@ -114,7 +114,7 @@ void test_bsd(void)
     {
         struct rs_layout     l;
         struct rs_sheet_opts o = { RS_TARGET_SAME, NULL, NULL, NULL, false,
-                                   NULL, NULL, NULL, NULL, false };
+                                   NULL, NULL, NULL, NULL, false, NULL };
         struct rs_buf        out;
         struct rs_buf        err;
         struct rs_jval      *sys = rs_jobj_add(&m, "system");

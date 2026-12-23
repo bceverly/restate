@@ -140,6 +140,24 @@ RS_OPT(OPT_ARCH, "arch",        required_argument, "ARCH",
 RS_OPT(OPT_FIRMWARE, "firmware", required_argument, "MODE",
        "buildsheet, autoinstall, with --target: boot the rebuilt machine by UEFI (uefi) or "
        "BIOS (bios) rather than as the old one did, with the partition that needs")
+RS_OPT(OPT_NAME, "name",        required_argument, "NAME",
+       "machine, buildsheet, autoinstall, with --target vm: the virtual machine's name in "
+       "libvirt, rather than --as or the original's host name")
+RS_OPT(OPT_MEMORY, "memory",    required_argument, "MIB",
+       "machine, buildsheet, autoinstall, with --target vm: the virtual machine's memory, in "
+       "MiB or ending in G, rather than a share of the host (at most 8 GiB, never more than "
+       "the original)")
+RS_OPT(OPT_CPUS, "cpus",        required_argument, "N",
+       "machine, buildsheet, autoinstall, with --target vm: the virtual machine's CPUs, rather "
+       "than a share of the host (at most 4, never more than the original)")
+RS_OPT(OPT_NETWORK, "network",  required_argument, "NET",
+       "machine, buildsheet, autoinstall, with --target vm: the libvirt network, or "
+       "bridge=NAME, of the virtual machine's network interfaces rather than \"default\"; "
+       "repeatable, one for each interface in turn, the last for any more")
+RS_OPT(OPT_MAC, "mac",          required_argument, "keep|new",
+       "machine, buildsheet, autoinstall, with --target vm: give the virtual machine the "
+       "original's wired network interfaces with their MAC addresses (keep), or one with a new "
+       "address (new, the default)")
 RS_OPT(OPT_EXACT_VERSIONS, "exact-versions", no_argument, NULL,
        "buildsheet, autoinstall, restore --packages: each package at the "
        "version recorded, from the archive's snapshot (snapshot.ubuntu.com, "

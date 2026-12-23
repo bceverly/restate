@@ -14,6 +14,7 @@
 #include "identity.h"
 #include "remote.h"
 #include "rules.h"
+#include "vmspec.h"
 
 /* Descriptions start at this column in --help, and wrap to fit 80. */
 #define HELP_COLUMN 26
@@ -164,6 +165,9 @@ static const char *offending(char **argv, int code)
 
 void rs_options_free(struct rs_options *o)
 {
+    free(o->vm_networks);
+    o->vm_networks = NULL;
+    o->nvm_networks = 0;
     free(o->rules_files);
     o->rules_files = NULL;
     o->nrules_files = 0;
@@ -399,6 +403,55 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
                 return false;
             }
             o->firmware = optarg;
+            break;
+        case OPT_NAME:
+            if (!rs_vm_name_ok(optarg))
+            {
+                rs_buf_addf(err, "--name: \"%s\" is not a virtual machine's name: 1 to 64 "
+                            "letters, digits, '.', '-' and '_', not starting with '.' or '-'",
+                            optarg);
+                return false;
+            }
+            o->vm_name = optarg;
+            break;
+        case OPT_MEMORY:
+            if (!rs_vm_memory_parse(optarg, &o->vm_memory_mib))
+            {
+                rs_buf_addf(err, "--memory: \"%s\" is not MiB, or GiB ending in G, from 512 "
+                            "MiB to 16 TiB", optarg);
+                return false;
+            }
+            break;
+        case OPT_CPUS:
+            if (!rs_vm_cpus_parse(optarg, &o->vm_cpus))
+            {
+                rs_buf_addf(err, "--cpus: \"%s\" is not a number from 1 to 512", optarg);
+                return false;
+            }
+            break;
+        case OPT_NETWORK:
+            if (!rs_vm_network_ok(optarg))
+            {
+                rs_buf_addf(err, "--network: \"%s\" is not a libvirt network's name or "
+                            "bridge=NAME", optarg);
+                return false;
+            }
+            if (o->nvm_networks >= RS_VM_MAX_NETWORKS)
+            {
+                rs_buf_addf(err, "--network: at most %d", RS_VM_MAX_NETWORKS);
+                return false;
+            }
+            o->vm_networks = rs_xreallocarray(o->vm_networks, o->nvm_networks + 1,
+                                              sizeof(*o->vm_networks));
+            o->vm_networks[o->nvm_networks++] = optarg;
+            break;
+        case OPT_MAC:
+            if (strcmp(optarg, "keep") != 0 && strcmp(optarg, "new") != 0)
+            {
+                rs_buf_addf(err, "--mac: \"%s\" is not keep or new", optarg);
+                return false;
+            }
+            o->vm_mac = optarg;
             break;
         case OPT_ARCH:
             if (!rs_arch_find(optarg))

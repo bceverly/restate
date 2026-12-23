@@ -16,6 +16,7 @@
 #include "layout.h"
 #include "packages.h"
 #include "test.h"
+#include "vmspec.h"
 
 /*
  * A server with everything: UEFI with Secure Boot, a LUKS2 partition (TPM
@@ -577,6 +578,309 @@ static void layout_cases(void)
     rs_jval_free(&m);
 }
 
+/* The `i`th word of a VM's virt-install command, or "". */
+static const char *vm_arg(const struct rs_jval *vm, size_t i)
+{
+    const struct rs_jval *argv = rs_jobject_get(vm, "virt_install");
+
+    return argv && i < argv->n && argv->items[i].type == RS_JSTRING ? argv->items[i].s : "";
+}
+
+/* Whether the VM's virt-install command has the word `w`. */
+static bool vm_has(const struct rs_jval *vm, const char *w)
+{
+    const struct rs_jval *argv = rs_jobject_get(vm, "virt_install");
+    size_t                i;
+
+    for (i = 0; argv && i < argv->n; i++)
+    {
+        if (strcmp(vm_arg(vm, i), w) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint64_t vm_u64(const struct rs_jval *obj, const char *key)
+{
+    const struct rs_jval *v = rs_jobject_get(obj, key);
+
+    return v && v->type == RS_JINT ? v->u : 0;
+}
+
+/* --target vm's machine as data (vmspec.h), and the sheet and autoinstall
+ * file written from it. */
+static void vm_spec_cases(void)
+{
+    struct rs_jval        m;
+    struct rs_jval        vm;
+    struct rs_vm_opts     vo;
+    struct rs_buf         err;
+    const struct rs_jval *nets;
+    const struct rs_jval *orig;
+    const char           *two[] = { "default", "bridge=br0" };
+    uint64_t              mib;
+    unsigned              n;
+    char                 *s;
+
+    TEST_CASE("vmspec: what --name, --memory, --cpus and --network take");
+    CHECK(rs_vm_name_ok("web01-vm.2_x"));
+    CHECK(!rs_vm_name_ok("") && !rs_vm_name_ok(NULL) && !rs_vm_name_ok("-x") &&
+          !rs_vm_name_ok(".x") && !rs_vm_name_ok("a b") && !rs_vm_name_ok("a/b"));
+    CHECK(rs_vm_name_ok("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    CHECK(!rs_vm_name_ok("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    CHECK(rs_vm_memory_parse("2048", &mib) && mib == 2048);
+    CHECK(rs_vm_memory_parse("2048M", &mib) && mib == 2048);
+    CHECK(rs_vm_memory_parse("6g", &mib) && mib == 6144);
+    CHECK(rs_vm_memory_parse("16384G", &mib) && mib == (uint64_t)16 * 1024 * 1024);
+    CHECK(!rs_vm_memory_parse("16385G", &mib) && !rs_vm_memory_parse("511", &mib) &&
+          !rs_vm_memory_parse("", &mib) && !rs_vm_memory_parse("G", &mib) &&
+          !rs_vm_memory_parse("1T", &mib) && !rs_vm_memory_parse("2GB", &mib) &&
+          !rs_vm_memory_parse("99999999999999999999", &mib) && !rs_vm_memory_parse(NULL, &mib));
+    CHECK(rs_vm_cpus_parse("1", &n) && n == 1);
+    CHECK(rs_vm_cpus_parse("512", &n) && n == 512);
+    CHECK(!rs_vm_cpus_parse("0", &n) && !rs_vm_cpus_parse("513", &n) &&
+          !rs_vm_cpus_parse("12345", &n) && !rs_vm_cpus_parse("1x", &n) &&
+          !rs_vm_cpus_parse("", &n) && !rs_vm_cpus_parse(NULL, &n));
+    CHECK(rs_vm_network_ok("default") && rs_vm_network_ok("bridge=br0"));
+    CHECK(!rs_vm_network_ok("bridge=") && !rs_vm_network_ok("a,b") &&
+          !rs_vm_network_ok("x;y"));
+
+    TEST_CASE("vmspec: the system's libosinfo id, where restate knows it");
+    {
+        static const char *const cases[][3] = {
+            { "ubuntu", "26.04", "ubuntu26.04" },  { "debian", "13", "debian13" },
+            { "fedora", "43", "fedora43" },        { "rhel", "9.6", "rhel9.6" },
+            { "almalinux", "9.6", "almalinux9" },  { "rocky", "10.1", "rocky10" },
+            { "centos", "10", "centos-stream10" }, { "alpine", "3.23.2", "alpinelinux3.23" },
+            { "opensuse-leap", "16.0", "opensuse16.0" },
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        {
+            char *text = rs_xasprintf("{\"system\": {\"id\": \"%s\", \"version_id\": \"%s\"}}",
+                                      cases[i][0], cases[i][1]);
+            char *got;
+
+            parse(text, &m);
+            got = rs_vm_os_variant(&m);
+            CHECK_STR(got ? got : "(null)", cases[i][2]);
+            free(got);
+            free(text);
+            rs_jval_free(&m);
+        }
+        parse("{\"system\": {\"id\": \"arch\"}}", &m);
+        s = rs_vm_os_variant(&m);
+        CHECK_STR(s ? s : "(null)", "archlinux");
+        free(s);
+        rs_jval_free(&m);
+        parse("{\"system\": {\"id\": \"gentoo\", \"version_id\": \"2.17\"}}", &m);
+        CHECK(rs_vm_os_variant(&m) == NULL);
+        rs_jval_free(&m);
+        parse("{\"system\": {\"id\": \"ubuntu\", \"version_id\": \"bad\"}}", &m);
+        CHECK(rs_vm_os_variant(&m) == NULL);
+        rs_jval_free(&m);
+    }
+
+    server(&m);
+    rs_buf_init(&err);
+    memset(&vo, 0, sizeof(vo));
+    memset(&vm, 0, sizeof(vm));
+
+    TEST_CASE("vmspec: a share of the host, and what the original had");
+    CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+    CHECK_STR(rs_jobject_str(&vm, "name"), "web01");
+    CHECK_STR(rs_jobject_str(&vm, "machine"), "q35");
+    CHECK(vm_u64(&vm, "memory_mib") == 8192 && vm_u64(&vm, "cpus") == 4);
+    orig = rs_jobject_get(&vm, "original");
+    CHECK(vm_u64(orig, "memory_mib") == 32768 && vm_u64(orig, "cpus") == 16);
+    CHECK(rs_jobject_get(&vm, "capped")->b);
+    CHECK_STR(rs_jobject_str(&vm, "firmware"), "uefi");
+    CHECK(rs_jobject_get(&vm, "secure_boot")->b);
+    CHECK_STR(rs_jobject_str(&vm, "os_variant"), "ubuntu26.04");
+    CHECK_STR(rs_jobject_str(&vm, "graphics"), "none");
+    CHECK_CONTAINS(rs_jobject_str(&vm, "installer"), "ubuntu-26.04.1-live-server-amd64.iso");
+    CHECK(rs_jobject_get(&vm, "disks")->n >= 1);
+    CHECK(vm_u64(&rs_jobject_get(&vm, "disks")->items[0], "size_gib") > 0);
+    nets = rs_jobject_get(&vm, "networks");
+    CHECK(nets->n == 1);
+    CHECK_STR(rs_jobject_str(&nets->items[0], "network"), "default");
+    CHECK(rs_jobject_get(&nets->items[0], "mac")->type == RS_JNULL);
+    CHECK_STR(vm_arg(&vm, 0), "virt-install");
+    CHECK_STR(vm_arg(&vm, 2), "web01");
+    CHECK(vm_has(&vm, "network=default,model=virtio") && vm_has(&vm, "uefi") &&
+          vm_has(&vm, "host-passthrough"));
+    /* The machine's shape only: whoever makes it boots what it chooses. */
+    CHECK(!vm_has(&vm, "--cdrom") && !vm_has(&vm, "--location") && !vm_has(&vm, "--noreboot"));
+    rs_jval_free(&vm);
+
+    TEST_CASE("vmspec: the caller's name, memory, CPUs and networks");
+    vo.name = "web01-vm";
+    vo.memory_mib = 20000;
+    vo.cpus = 8;
+    vo.networks = two;
+    vo.nnetworks = 2;
+    CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+    CHECK_STR(rs_jobject_str(&vm, "name"), "web01-vm");
+    CHECK(vm_u64(&vm, "memory_mib") == 20000 && vm_u64(&vm, "cpus") == 8);
+    CHECK(!rs_jobject_get(&vm, "capped")->b);
+    nets = rs_jobject_get(&vm, "networks");
+    CHECK(nets->n == 2);
+    CHECK_STR(rs_jobject_str(&nets->items[1], "bridge"), "br0");
+    CHECK(vm_has(&vm, "bridge=br0,model=virtio"));
+    rs_jval_free(&vm);
+
+    TEST_CASE("vmspec: --mac keep, the original's wired interfaces with their MACs");
+    vo.keep_macs = true;
+    vo.nnetworks = 1;
+    CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+    nets = rs_jobject_get(&vm, "networks");
+    /* eno1; not wlp2s0 (wireless) or eno2 (no MAC recorded). */
+    CHECK(nets->n == 1);
+    CHECK_STR(rs_jobject_str(&nets->items[0], "mac"), "52:54:00:00:00:01");
+    CHECK(vm_has(&vm, "network=default,model=virtio,mac=52:54:00:00:00:01"));
+    rs_jval_free(&vm);
+
+    TEST_CASE("vmspec: --as names it, and one copy's MAC is its own");
+    {
+        struct rs_clones c;
+
+        rs_clones_init(&c);
+        CHECK(rs_clones_parse(&c, "name,mac,serial,address,gateway,dns\n"
+                                  "web02,52:54:00:aa:bb:cc,,,,\n", 64, "c.csv", &err));
+        memset(&vo, 0, sizeof(vo));
+        vo.clones = &c;
+        CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+        CHECK_STR(rs_jobject_str(&vm, "name"), "web02");
+        nets = rs_jobject_get(&vm, "networks");
+        CHECK_STR(rs_jobject_str(&nets->items[0], "mac"), "52:54:00:aa:bb:cc");
+        rs_jval_free(&vm);
+        vo.as = "web03";
+        CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+        CHECK_STR(rs_jobject_str(&vm, "name"), "web03");
+        rs_jval_free(&vm);
+        rs_clones_free(&c);
+    }
+
+    TEST_CASE("vmspec: --firmware, and what it refuses");
+    memset(&vo, 0, sizeof(vo));
+    vo.firmware = "bios";
+    CHECK(rs_vm_spec(&m, &vo, &vm, &err));
+    CHECK_STR(rs_jobject_str(&vm, "firmware"), "bios");
+    CHECK(!vm_has(&vm, "--boot"));
+    rs_jval_free(&vm);
+    rs_jval_free(&m);
+    parse("{\"system\": {\"id\": \"ubuntu\"}}", &m);
+    memset(&vo, 0, sizeof(vo));
+    CHECK(!rs_vm_spec(&m, &vo, &vm, &err));
+    CHECK_CONTAINS(err.data, "has none to size it by");
+    rs_jval_free(&m);
+    rs_buf_reset(&err);
+    server(&m);
+    {
+        /* No wired interface with a MAC: nothing for --mac keep. */
+        struct rs_jval *hw = NULL;
+        size_t          i;
+
+        for (i = 0; i < m.n; i++)
+        {
+            if (strcmp(m.keys[i], "hardware") == 0)
+            {
+                hw = &m.items[i];
+            }
+        }
+        for (i = 0; hw && i < hw->n; i++)
+        {
+            if (strcmp(hw->keys[i], "network") == 0)
+            {
+                rs_jval_free(&hw->items[i]);
+                rs_jval_set_array(&hw->items[i]);
+            }
+        }
+        vo.keep_macs = true;
+        CHECK(!rs_vm_spec(&m, &vo, &vm, &err));
+        CHECK_CONTAINS(err.data, "--mac keep: the machine description names no wired");
+        rs_buf_reset(&err);
+        s = NULL;
+        {
+            struct rs_sheet_opts so;
+            struct rs_buf        out;
+
+            memset(&so, 0, sizeof(so));
+            so.target = RS_TARGET_VM;
+            so.version = "9.9";
+            so.vm = &vo;
+            rs_buf_init(&out);
+            CHECK(rs_buildsheet(&m, &so, &out, &err));
+            s = rs_buf_detach(&out);
+        }
+        CHECK_CONTAINS(s, "--mac keep: the machine description names no wired");
+        free(s);
+    }
+    rs_jval_free(&m);
+
+    TEST_CASE("buildsheet: the virtual machine as the options say");
+    server(&m);
+    {
+        struct rs_sheet_opts so;
+        struct rs_buf        out;
+
+        memset(&vo, 0, sizeof(vo));
+        vo.memory_mib = 40000;
+        vo.cpus = 16;
+        vo.networks = two;
+        vo.nnetworks = 2;
+        memset(&so, 0, sizeof(so));
+        so.target = RS_TARGET_VM;
+        so.version = "9.9";
+        so.vm = &vo;
+        rs_buf_init(&out);
+        CHECK(rs_buildsheet(&m, &so, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "with the memory and CPUs given");
+        CHECK_CONTAINS(s, "--memory 40000 --vcpus 16 --cpu host-passthrough \\");
+        CHECK_CONTAINS(s, "--network network=default,model=virtio \\");
+        CHECK_CONTAINS(s, "--network bridge=br0,model=virtio \\");
+        CHECK_CONTAINS(s, "--osinfo detect=on,require=off \\");
+        CHECK_CONTAINS(s, "--cdrom ");
+        CHECK(strstr(s, "The original had") == NULL);
+        free(s);
+        vo.keep_macs = true;
+        rs_buf_init(&out);
+        CHECK(rs_buildsheet(&m, &so, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "--network network=default,model=virtio,mac=52:54:00:00:00:01 \\");
+        CHECK_CONTAINS(s, "keeps the original's MAC address");
+        free(s);
+    }
+
+    TEST_CASE("autoinstall: --mac keep matches the VM's interfaces by MAC");
+    {
+        struct rs_auto_opts ao;
+        struct rs_buf       out;
+
+        memset(&ao, 0, sizeof(ao));
+        ao.target = RS_TARGET_VM;
+        ao.version = "9.9";
+        rs_buf_init(&out);
+        CHECK(rs_autoinstall(&m, &ao, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "name: \"en*\"");
+        free(s);
+        ao.keep_macs = true;
+        rs_buf_init(&out);
+        CHECK(rs_autoinstall(&m, &ao, &out, &err));
+        s = rs_buf_detach(&out);
+        CHECK_CONTAINS(s, "      eno1:\n        match:\n"
+                          "          macaddress: \"52:54:00:00:00:01\"");
+        free(s);
+    }
+    rs_jval_free(&m);
+    rs_buf_free(&err);
+}
+
 static void sheet_cases(void)
 {
     struct rs_jval m;
@@ -699,7 +1003,7 @@ static void sheet_cases(void)
     TEST_CASE("buildsheet: what it cannot do");
     {
         struct rs_sheet_opts o = { RS_TARGET_SAME, NULL, NULL, NULL, false,
-                                   NULL, NULL, NULL, NULL, false };
+                                   NULL, NULL, NULL, NULL, false, NULL };
         struct rs_buf        out;
         struct rs_buf        err;
 
@@ -1285,7 +1589,7 @@ static void autoinstall_cases(void)
     TEST_CASE("autoinstall: what it refuses");
     {
         struct rs_auto_opts o = { RS_TARGET_SAME, "x.tgz", NULL, NULL, NULL, false,
-                                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL };
+                                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, false };
         struct rs_buf       out;
         struct rs_buf       err;
 
@@ -2267,6 +2571,7 @@ void test_rebuild(void)
     autoinstall_package_cases();
     layout_cases();
     sheet_cases();
+    vm_spec_cases();
     autoinstall_cases();
     zfs_cases();
 #ifndef _WIN32

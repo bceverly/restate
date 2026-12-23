@@ -417,7 +417,34 @@ static void other_jobs(void)
     refused("command = buildsheet\ntarget = cloud\n", "target: not vm or metal");
     refused("command = buildsheet\nfirmware = coreboot\n", "firmware: not uefi or bios");
     refused("command = buildsheet\narch = vax\n", "arch: not a processor");
-    refused("command = machine\ntarget = vm\n", "target means nothing to a machine job");
+    refused("command = machine\nimage_at = /x\n", "image_at means nothing to a machine job");
+    /* --target vm's machine (6.0): machine, buildsheet and autoinstall. */
+    {
+        struct rs_job vmjob;
+        char         *vmwhy;
+
+        rs_job_init(&vmjob);
+        CHECK(parse(&vmjob,
+                    "command = machine\nimage = /i.tar\ntarget = vm\nname = web01-vm\n"
+                    "memory = 6G\ncpus = 3\nnetwork = default\nnetwork = bridge=br0\n"
+                    "mac = keep\n",
+                    &vmwhy));
+        CHECK_STR(vmjob.opts.target, "vm");
+        CHECK_STR(vmjob.opts.vm_name, "web01-vm");
+        CHECK(vmjob.opts.vm_memory_mib == 6144);
+        CHECK(vmjob.opts.vm_cpus == 3);
+        CHECK(vmjob.opts.nvm_networks == 2);
+        CHECK_STR(vmjob.opts.vm_networks[1], "bridge=br0");
+        CHECK_STR(vmjob.opts.vm_mac, "keep");
+        free(vmwhy);
+        rs_job_free(&vmjob);
+    }
+    refused("command = buildsheet\nname = -x\n", "name: not a virtual machine's name");
+    refused("command = buildsheet\nmemory = 100\n", "memory: not MiB");
+    refused("command = buildsheet\ncpus = 0\n", "cpus: not a number from 1 to 512");
+    refused("command = buildsheet\nnetwork = a b\n", "network: not a libvirt network");
+    refused("command = autoinstall\nmac = old\n", "mac: not keep or new");
+    refused("command = restore\nrepository = /r\nmemory = 1G\n", "memory means nothing");
     refused("command = capture\nrepository = /r\nas = x\n", "as means nothing");
 }
 
@@ -506,7 +533,7 @@ static void bad_jobs(void)
 
         CHECK(n > 30);
         CHECK_STR(keys[0], "command");
-        CHECK_STR(keys[n - 1], "drop_signatures");
+        CHECK_STR(keys[n - 1], "mac");
     }
 }
 

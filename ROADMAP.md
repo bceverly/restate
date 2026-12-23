@@ -452,6 +452,26 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
    post-quantum keys writes it at once. `features` and `restate-proxy
    --features` say `post_quantum_marker`.
 
+9. **6.0: the virtual machine a machine is rebuilt as, as data** (built, at
+   SysManage's request, for its clone-to-VM path, which read the build
+   sheet's `virt-install` line with regular expressions).
+   - `machine --target vm` adds a `"vm"` object: name, processor, QEMU
+     machine, memory and CPUs, the original's (uncapped) and whether
+     restate's share capped them, firmware, Secure Boot, `os_variant`
+     (libosinfo), disks, network interfaces and MACs, the installer's ISO,
+     and `virt_install` as a list of words, without boot media or install
+     flags.
+   - `--name`, `--memory`, `--cpus`, `--network` (repeatable, one for each
+     interface, the last for any more) and `--mac keep|new`, with
+     `--target vm`, on `machine`, `buildsheet` and `autoinstall` alike, and
+     as job keys; `target`, `arch`, `firmware` and `clones` are `machine`
+     job keys too. `--mac keep` gives the VM the original's wired
+     interfaces and MACs, and the autoinstall file matches them by MAC; it
+     is refused with `--clones`, whose copies have MACs of their own (one
+     copy's shows in the JSON).
+   - The build sheet's `virt-install` step is written from the same object.
+   - `features` says `vm_spec`.
+
 ## Done — 0.1
 
 - [x] The classification rules: ephemeral, expendable, baseline, state; built-in

@@ -340,11 +340,12 @@ static void network(struct gen *g)
         rs_buf_addstr(g->out, "    renderer: NetworkManager\n");
     }
     rs_buf_addstr(g->out, "    ethernets:\n");
-    if (g->o->target == RS_TARGET_SAME)
+    if (g->o->target == RS_TARGET_SAME || (g->o->target == RS_TARGET_VM && g->o->keep_macs))
     {
         size_t i;
 
-        /* The same interfaces, by MAC, with their old names. Wireless needs a
+        /* The same interfaces, by MAC, with their old names -- a VM's too,
+         * given the original's MACs (--mac keep). Wireless needs a
          * passphrase this file does not have; it comes back with the restore. */
         for (i = 0; net && net->type == RS_JARRAY && i < net->n; i++)
         {

@@ -28,6 +28,7 @@
 #include "json.h"
 #include "layout.h"
 #include "util.h"
+#include "vmspec.h"
 
 struct rs_sheet_opts {
     enum rs_target        target;
@@ -45,6 +46,9 @@ struct rs_sheet_opts {
      * rebuild -- the sheet says how -- or NULL: `image` is a file already. */
     const char           *export_from;
     bool                  export_sealed;  /* that repository is encrypted */
+    /* --target vm: --name, --memory, --cpus, --network, --mac (vmspec.h),
+     * or NULL for restate's choices. */
+    const struct rs_vm_opts *vm;
 };
 
 /* The sheet's "What you need" line for the image to restore -- and, for a

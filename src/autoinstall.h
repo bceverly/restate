@@ -102,6 +102,9 @@ struct rs_auto_opts {
     /* With --image-from, the snapshot as the installer reads it, in place
      * of image_at; NULL otherwise. */
     const struct rs_auto_from  *from;
+    /* --target vm --mac keep: the VM has the original's NICs and MACs, so
+     * its network matches them by MAC, with their old names. */
+    bool                        keep_macs;
 };
 
 /*

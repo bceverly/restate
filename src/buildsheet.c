@@ -2408,94 +2408,93 @@ static void restore(struct sheet *s)
     say(s, "%s", "    update-initramfs -u -k all && update-grub && reboot");
 }
 
-/* QEMU's machine for a guest of `arch`, as virt-install's --machine names it. */
-static const char *vm_machine(const char *arch)
+/* The words of a virt-install argument as the sheet prints it. */
+static const char *argv_at(const struct rs_jval *argv, size_t i)
 {
-    if (strcmp(arch, "aarch64") == 0 || strcmp(arch, "riscv64") == 0 ||
-        strcmp(arch, "armv7l") == 0)
-    {
-        return "virt";
-    }
-    if (strncmp(arch, "ppc64", 5) == 0)
-    {
-        return "pseries";
-    }
-    if (strcmp(arch, "s390x") == 0)
-    {
-        return "s390-ccw-virtio";
-    }
-    return "q35";
+    return argv && i < argv->n && argv->items[i].type == RS_JSTRING ? argv->items[i].s : "";
 }
 
 static void vm(struct sheet *s)
 {
-    const struct rs_jval *hw = rs_jobject_get(s->machine, "hardware");
-    const struct rs_jval *mem = rs_jobject_get(hw, "memory");
-    const struct rs_jval *cpus = rs_jobject_get(hw, "cpus");
-    const char           *host = rs_jobject_str(s->sys, "hostname");
-    bool                  uefi = s->l.firmware && strcmp(s->l.firmware, "uefi") == 0;
-    const char           *arch = arch_now(s) ? arch_now(s) : "x86_64";
-    /* Written by a restate of another processor than the guest's, the host is
-     * likely that one's too: QEMU emulates the guest, and passes no CPU. */
-    bool                  emulated = rs_arch_built() && strcmp(rs_arch_built()->name, arch) != 0;
-    size_t                d;
+    struct rs_vm_opts        none;
+    const struct rs_vm_opts *vo = s->o->vm;
+    struct rs_jval           spec;
+    struct rs_buf            err;
+    const struct rs_jval    *argv;
+    const struct rs_jval    *orig;
+    uint64_t                 orig_mib;
+    uint64_t                 orig_cpus;
+    uint64_t                 vm_mib;
+    uint64_t                 vm_cpus;
+    bool                     emulated;
+    bool                     given;
+    const char              *arch;
+    char                     buf[32];
+    size_t                   i;
 
-    uint64_t              orig_mib = mem ? mem->u / MIB : 0;
-    uint64_t              orig_cpus = cpus ? cpus->u : 0;
-    /* A VM is a guest on someone's host, often the very machine it was taken
-     * from: a modest share of it, never more than the original had. */
-    uint64_t              vm_mib = orig_mib == 0 ? 4096 : (orig_mib < 8192 ? orig_mib : 8192);
-    uint64_t              vm_cpus = orig_cpus == 0 ? 2 : (orig_cpus < 4 ? orig_cpus : 4);
-    char                  buf[32];
+    memset(&none, 0, sizeof(none));
+    if (!vo)
+    {
+        none.firmware = s->o->firmware;
+        vo = &none;
+    }
+    memset(&spec, 0, sizeof(spec));
+    rs_buf_init(&err);
+    if (!rs_vm_spec(s->machine, vo, &spec, &err))
+    {
+        /* The layout was built already, so only --mac keep's want of a NIC. */
+        heading(s, "Create the virtual machine");
+        say(s, "%s", err.data ? err.data : "");
+        rs_buf_free(&err);
+        return;
+    }
+    rs_buf_free(&err);
+    argv = rs_jobject_get(&spec, "virt_install");
+    orig = rs_jobject_get(&spec, "original");
+    orig_mib = rs_jobject_get(orig, "memory_mib") ? rs_jobject_get(orig, "memory_mib")->u : 0;
+    orig_cpus = rs_jobject_get(orig, "cpus") ? rs_jobject_get(orig, "cpus")->u : 0;
+    vm_mib = rs_jobject_get(&spec, "memory_mib")->u;
+    vm_cpus = rs_jobject_get(&spec, "cpus")->u;
+    emulated = rs_jobject_get(&spec, "emulated")->b;
+    arch = rs_jobject_str(&spec, "arch");
+    given = vo->memory_mib || vo->cpus;
 
     heading(s, "Create the virtual machine");
     say(s, "%s", "With libvirt, on the host. Its disks are sized from what the Linux volumes");
-    say(s, "%s", "will hold, and it gets a modest share of a host -- at most 8 GiB and 4 CPUs:");
-    say(s, "%s", "");
-    say(s, "    virt-install --name %s \\", host ? host : "restored");
-    if (emulated)
+    if (given)
     {
-        say(s, "        --arch %s \\", arch);
-    }
-    /* q35: its CD drives are SATA. On the older "pc" machine they are IDE,
-     * which current installers' initrds cannot see, and the live system
-     * then cannot find itself. The others' are what QEMU calls their
-     * general-purpose machines. */
-    say(s, "        --machine %s \\", vm_machine(arch));
-    say(s, "        --memory %" PRIu64 " --vcpus %" PRIu64 "%s \\", vm_mib, vm_cpus,
-        emulated ? "" : " --cpu host-passthrough");
-    for (d = 0; d < s->l.ndisks; d++)
-    {
-        uint64_t need = 0;
-        size_t   i;
-
-        for (i = 0; i < s->l.nvols; i++)
-        {
-            if (s->l.vols[i].disk == d &&
-                (s->l.vols[i].kind == RS_VOL_PART || s->l.vols[i].kind == RS_VOL_DISK))
-            {
-                need += rs_layout_fit(&s->l, i, RS_TARGET_VM);
-            }
-        }
-        if (need > 0)
-        {
-            say(s, "        --disk size=%" PRIu64 ",bus=virtio,format=qcow2 \\",
-                (need + 2 * MIB + GIB - 1) / GIB);
-        }
-    }
-    say(s, "%s", "        --network network=default,model=virtio \\");
-    if (uefi)
-    {
-        say(s, "%s", "        --boot uefi \\");
-    }
-    if (s->have_installer && eq(s->in.flavor, "desktop") && !emulated)
-    {
-        say(s, "%s", "        --graphics spice --video virtio \\");
+        say(s, "%s", "will hold, with the memory and CPUs given:");
     } else
     {
-        say(s, "%s", "        --graphics none --console pty,target_type=serial \\");
+        say(s, "%s", "will hold, and it gets a modest share of a host -- at most 8 GiB and 4 "
+                     "CPUs:");
     }
-    say(s, "%s", "        --osinfo detect=on,require=off \\");
+    say(s, "%s", "");
+    /* The command, an option and its value to a line, as virt-install's own
+     * examples are; the installer to boot from last. */
+    say(s, "    virt-install --name %s \\", argv_at(argv, 2));
+    for (i = 3; argv && i + 1 < argv->n; i += 2)
+    {
+        const char *opt = argv_at(argv, i);
+
+        if (strcmp(opt, "--memory") == 0)
+        {
+            say(s, "        --memory %s --vcpus %s%s \\", argv_at(argv, i + 1),
+                argv_at(argv, i + 3), emulated ? "" : " --cpu host-passthrough");
+            i += emulated ? 2 : 4;
+        } else if (strcmp(opt, "--graphics") == 0 && strcmp(argv_at(argv, i + 1), "spice") == 0)
+        {
+            say(s, "%s", "        --graphics spice --video virtio \\");
+            i += 2;
+        } else if (strcmp(opt, "--graphics") == 0)
+        {
+            say(s, "%s", "        --graphics none --console pty,target_type=serial \\");
+            i += 2;
+        } else
+        {
+            say(s, "        %s %s \\", opt, argv_at(argv, i + 1));
+        }
+    }
     if (s->have_installer)
     {
         if (s->in.point)
@@ -2518,6 +2517,14 @@ static void vm(struct sheet *s)
             size_text(orig_mib * MIB, buf, sizeof(buf)), orig_cpus);
         say(s, "%s", "if the VM is to do the original's work, and the host can spare them.");
     }
+    if (vo->keep_macs)
+    {
+        say(s, "%s", "Each network interface keeps the original's MAC address, so DHCP "
+                     "reservations");
+        say(s, "%s", "and anything else that knows the machine by it still do: do not run "
+                     "the");
+        say(s, "%s", "original on the same network at the same time.");
+    }
     say(s, "%s", "The VM's disks appear as /dev/vda, /dev/vdb...; Ubuntu's generic kernel has");
     say(s, "%s", "the virtio drivers, so the initramfs needs nothing added.");
     if (emulated)
@@ -2532,6 +2539,7 @@ static void vm(struct sheet *s)
         say(s, "%s", "--boot uefi,firmware.feature0.name=secure-boot,"
                      "firmware.feature0.enabled=yes");
     }
+    rs_jval_free(&spec);
 }
 
 /*

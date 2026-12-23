@@ -17,6 +17,7 @@
 #include "repo.h"
 #include "restate.h"
 #include "result.h"
+#include "vmspec.h"
 
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
@@ -85,7 +86,12 @@ enum kind {
     K_TARGET,     /* vm or metal */
     K_ARCH,       /* a processor restate knows */
     K_FIRMWARE,   /* uefi or bios */
-    K_URL         /* a repository behind restate-proxy alone */
+    K_URL,        /* a repository behind restate-proxy alone */
+    K_VM_NAME,    /* a virtual machine's name, as --name takes it */
+    K_MEMORY,     /* MiB, or GiB ending in G */
+    K_CPUS,       /* 1 to 512 */
+    K_NETWORK,    /* a libvirt network, or bridge=NAME */
+    K_MAC         /* keep or new */
 };
 
 enum key_id {
@@ -160,6 +166,11 @@ enum key_id {
     KEY_REPOSITORY_PIN_SHA256,
     KEY_DROP_UNDO,
     KEY_DROP_SIGNATURES,
+    KEY_NAME,
+    KEY_MEMORY,
+    KEY_CPUS,
+    KEY_NETWORK,
+    KEY_MAC,
     KEY_COUNT
 };
 
@@ -231,12 +242,13 @@ static const struct key {
                                  J_CAPTURE | J_ESTIMATE | J_STATUS },
     [KEY_IMAGE] = { "image", K_PATH, false, J_MACHINE | J_REBUILD },
     [KEY_AS] = { "as", K_HOST, false, J_RESTORE },
-    [KEY_TARGET] = { "target", K_TARGET, false, J_REBUILD },
-    [KEY_ARCH] = { "arch", K_ARCH, false, J_REBUILD | J_RESTORE },
-    [KEY_FIRMWARE] = { "firmware", K_FIRMWARE, false, J_REBUILD },
+    /* machine's too from 6.0: --target vm adds the virtual machine. */
+    [KEY_TARGET] = { "target", K_TARGET, false, J_REBUILD | J_MACHINE },
+    [KEY_ARCH] = { "arch", K_ARCH, false, J_REBUILD | J_RESTORE | J_MACHINE },
+    [KEY_FIRMWARE] = { "firmware", K_FIRMWARE, false, J_REBUILD | J_MACHINE },
     [KEY_EXACT_VERSIONS] = { "exact_versions", K_BOOL, false, J_REBUILD | J_RESTORE },
     [KEY_IMAGE_AT] = { "image_at", K_PATH, false, J_AUTO },
-    [KEY_CLONES] = { "clones", K_PATH, false, J_AUTO },
+    [KEY_CLONES] = { "clones", K_PATH, false, J_AUTO | J_MACHINE },
     [KEY_FIRST_BOOT] = { "first_boot", K_PATH, true, J_AUTO },
     [KEY_IMAGE_FROM] = { "image_from", K_URL, false, J_AUTO },
     [KEY_IMAGE_TOKEN_FILE] = { "image_token_file", K_PATH, false, J_AUTO },
@@ -250,6 +262,11 @@ static const struct key {
     [KEY_REPOSITORY_PIN_SHA256] = { "repository_pin_sha256", K_PIN, true, J_ANY & ~J_ESTIMATE },
     [KEY_DROP_UNDO] = { "drop_undo", K_PATH, false, J_REKEY },
     [KEY_DROP_SIGNATURES] = { "drop_signatures", K_BOOL, false, J_REKEY },
+    [KEY_NAME] = { "name", K_VM_NAME, false, J_REBUILD | J_MACHINE },
+    [KEY_MEMORY] = { "memory", K_MEMORY, false, J_REBUILD | J_MACHINE },
+    [KEY_CPUS] = { "cpus", K_CPUS, false, J_REBUILD | J_MACHINE },
+    [KEY_NETWORK] = { "network", K_NETWORK, true, J_REBUILD | J_MACHINE },
+    [KEY_MAC] = { "mac", K_MAC, false, J_REBUILD | J_MACHINE },
 };
 
 const char *const *rs_job_keys(size_t *n)
@@ -534,6 +551,20 @@ static bool value_ok(enum kind kind, const char *v)
         return rs_arch_find(v) != NULL;
     case K_FIRMWARE:
         return strcmp(v, "uefi") == 0 || strcmp(v, "bios") == 0;
+    case K_VM_NAME:
+        return rs_vm_name_ok(v);
+    case K_MEMORY:
+    {
+        uint64_t mib;
+
+        return rs_vm_memory_parse(v, &mib);
+    }
+    case K_CPUS:
+        return rs_vm_cpus_parse(v, &u);
+    case K_NETWORK:
+        return rs_vm_network_ok(v);
+    case K_MAC:
+        return strcmp(v, "keep") == 0 || strcmp(v, "new") == 0;
     case K_URL:
     {
         struct rs_buf why;
@@ -588,6 +619,17 @@ static const char *kind_words(enum kind kind)
         return "uefi or bios";
     case K_URL:
         return "a repository behind restate-proxy, https://HOST[:PORT]/v1/CLIENT";
+    case K_VM_NAME:
+        return "a virtual machine's name: 1 to 64 letters, digits, '.', '-' and '_', not "
+               "starting with '.' or '-'";
+    case K_MEMORY:
+        return "MiB, or GiB ending in G, from 512 MiB to 16 TiB";
+    case K_CPUS:
+        return "a number from 1 to 512";
+    case K_NETWORK:
+        return "a libvirt network's name, or bridge=NAME";
+    case K_MAC:
+        return "keep or new";
     case K_COMMAND:
     default:
         return "a command";
@@ -718,6 +760,21 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_FIRMWARE:
         o->firmware = v;
+        break;
+    case KEY_NAME:
+        o->vm_name = v;
+        break;
+    case KEY_MEMORY:
+        (void)rs_vm_memory_parse(v, &o->vm_memory_mib);
+        break;
+    case KEY_CPUS:
+        (void)rs_vm_cpus_parse(v, &o->vm_cpus);
+        break;
+    case KEY_NETWORK:
+        add(&o->vm_networks, &o->nvm_networks, v);
+        break;
+    case KEY_MAC:
+        o->vm_mac = v;
         break;
     case KEY_EXACT_VERSIONS:
         o->exact_versions = b;
@@ -1277,7 +1334,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
                 o->signing || o->drop_signatures || o->confirm || o->even_protected ||
-                o->grants;
+                o->grants || o->vm_name || o->vm_memory_mib || o->vm_cpus ||
+                o->nvm_networks || o->vm_mac;
 
     return !said;
 }

@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
 #include "util.h"
@@ -90,7 +91,12 @@ enum {
     OPT_DROP_SIGNATURES,
     OPT_CONFIRM,
     OPT_EVEN_PROTECTED,
-    OPT_GRANTS
+    OPT_GRANTS,
+    OPT_NAME,
+    OPT_MEMORY,
+    OPT_CPUS,
+    OPT_NETWORK,
+    OPT_MAC
 };
 
 enum rs_command {
@@ -116,6 +122,14 @@ struct rs_options {
     const char     *target;       /* "vm" or "metal", or NULL: the same machine */
     const char     *firmware;     /* "uefi" or "bios", or NULL: the machine's own */
     const char     *arch;         /* --arch: rebuilt for this processor, or NULL */
+    /* --target vm's machine (vmspec.h), 6.0: --name, --memory (MiB, or 0),
+     * --cpus (or 0), --network, each, and --mac ("keep" or "new", or NULL). */
+    const char     *vm_name;
+    uint64_t        vm_memory_mib;
+    unsigned        vm_cpus;
+    const char    **vm_networks;
+    size_t          nvm_networks;
+    const char     *vm_mac;
     const char    **recipients;   /* --encrypt-to: public key files */
     size_t          nrecipients;
     const char     *sign_with;    /* --sign-with: a secret key file */

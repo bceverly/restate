@@ -1673,6 +1673,10 @@ static bool upgrade(struct rs_repo *r, struct rs_buf *err)
  * them. A repository behind restate-proxy is marked by the proxy, when it
  * takes the first such file in (rs_repo_ingest).
  */
+/* The marker's last line once anything in it is sealed with restate's own
+ * keys; pq_torn bytes of it may be there already. */
+static const char PQ_LINE[] = "post-quantum\n";
+
 static bool mark_post_quantum(struct rs_repo *r, struct rs_buf *err)
 {
     const char   *line;
@@ -1694,7 +1698,7 @@ static bool mark_post_quantum(struct rs_repo *r, struct rs_buf *err)
      * deny-delete ACL) refuses a rename even to root, and the line is always
      * the marker's last. What a cut-short line left is finished. */
     rs_buf_init(&why);
-    line = "post-quantum\n" + r->pq_torn;
+    line = &PQ_LINE[r->pq_torn];
     ok = rs_store_append(r->st, RS_REPO_MARKER, line, strlen(line), &why);
     if (!ok)
     {

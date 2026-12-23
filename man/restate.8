@@ -259,6 +259,21 @@ installer, baseline fetch, and buildsheet and autoinstall with \-\-target: rebui
 \fB\-\-firmware\fR=\fIMODE\fR
 buildsheet, autoinstall, with \-\-target: boot the rebuilt machine by UEFI (uefi) or BIOS (bios) rather than as the old one did, with the partition that needs
 .TP
+\fB\-\-name\fR=\fINAME\fR
+machine, buildsheet, autoinstall, with \-\-target vm: the virtual machine's name in libvirt, rather than \-\-as or the original's host name
+.TP
+\fB\-\-memory\fR=\fIMIB\fR
+machine, buildsheet, autoinstall, with \-\-target vm: the virtual machine's memory, in MiB or ending in G, rather than a share of the host (at most 8 GiB, never more than the original)
+.TP
+\fB\-\-cpus\fR=\fIN\fR
+machine, buildsheet, autoinstall, with \-\-target vm: the virtual machine's CPUs, rather than a share of the host (at most 4, never more than the original)
+.TP
+\fB\-\-network\fR=\fINET\fR
+machine, buildsheet, autoinstall, with \-\-target vm: the libvirt network, or bridge=NAME, of the virtual machine's network interfaces rather than "default"; repeatable, one for each interface in turn, the last for any more
+.TP
+\-\-mac=keep|new
+machine, buildsheet, autoinstall, with \-\-target vm: give the virtual machine the original's wired network interfaces with their MAC addresses (keep), or one with a new address (new, the default)
+.TP
 \-\-exact\-versions
 buildsheet, autoinstall, restore \-\-packages: each package at the version recorded, from the archive's snapshot (snapshot.ubuntu.com, snapshot.debian.org) where the archive has moved on, rather than the newer one
 .TP

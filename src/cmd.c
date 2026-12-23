@@ -61,6 +61,7 @@
 #include "tar.h"
 #include "token.h"
 #include "util.h"
+#include "vmspec.h"
 
 /* The paths a restore's result names, of all it puts back. */
 #define RESTORE_PLAN_MAX 1000
@@ -5120,6 +5121,10 @@ int rs_cmd_features(const struct rs_options *o)
      * ACL) takes them too: what a program asks before giving one a
      * post-quantum key, of restate here and of restate-proxy. */
     rs_jobj_bool(&doc, "post_quantum_marker", true);
+    /* From 6.0, `machine --target vm` describes the virtual machine a
+     * machine is rebuilt as ("vm": vmspec.h), and --name, --memory, --cpus,
+     * --network and --mac say what it is to be. */
+    rs_jobj_bool(&doc, "vm_spec", true);
     /* The system it runs on, as --os names it, or null where it has no
      * rules of its own. */
     {
@@ -7110,6 +7115,48 @@ int rs_cmd_restore(const struct rs_options *o)
 OUTPUT_HELD_BEGIN
 static bool load_machine(const char *path, struct rs_jval *machine, struct rs_jval *packages,
                          bool *old_image, bool *knows_trust, char **created);
+static bool firmware_ok(const struct rs_options *o);
+static bool retarget(const struct rs_options *o, struct rs_jval *machine, const char **firmware);
+static void vm_opts_of(const struct rs_options *o, const char *firmware,
+                       const struct rs_clones *clones, struct rs_vm_opts *vo);
+
+/* machine --target vm: the description, retargeted as --arch says, given
+ * the virtual machine it is rebuilt as, "vm" (vmspec.h). */
+static bool add_vm(const struct rs_options *o, struct rs_jval *machine)
+{
+    struct rs_clones  clones;
+    struct rs_vm_opts vo;
+    struct rs_jval    vm;
+    struct rs_buf     err;
+    const char       *firmware = NULL;
+    bool              ok;
+
+    rs_clones_init(&clones);
+    rs_buf_init(&err);
+    memset(&vm, 0, sizeof(vm));
+    ok = retarget(o, machine, &firmware);
+    if (ok && o->clones && !rs_clones_load_file(&clones, o->clones, &err))
+    {
+        rs_error("--clones: %s", err.data);
+        ok = false;
+    }
+    if (ok)
+    {
+        vm_opts_of(o, firmware, o->clones ? &clones : NULL, &vo);
+        rs_buf_reset(&err);
+        ok = rs_vm_spec(machine, &vo, &vm, &err);
+        if (!ok)
+        {
+            rs_error("%s", err.data);
+        } else
+        {
+            *rs_jobj_add(machine, "vm") = vm;
+        }
+    }
+    rs_clones_free(&clones);
+    rs_buf_free(&err);
+    return ok;
+}
 
 int rs_cmd_machine(const struct rs_options *o)
 {
@@ -7119,6 +7166,15 @@ int rs_cmd_machine(const struct rs_options *o)
     bool           ok;
 
     memset(&machine, 0, sizeof(machine));
+    if (o->target && strcmp(o->target, "vm") != 0)
+    {
+        rs_error("machine --target: only vm, which adds the virtual machine it is rebuilt as");
+        return RESTATE_EXIT_TROUBLE;
+    }
+    if (!firmware_ok(o))
+    {
+        return RESTATE_EXIT_TROUBLE;
+    }
     /* The machine an image or snapshot was taken from, as it recorded it,
      * with what the capture kept on each mount: read where it is, nothing
      * restored. */
@@ -7132,6 +7188,11 @@ int rs_cmd_machine(const struct rs_options *o)
     } else
     {
         rs_machine_describe("/", o->root ? o->root : "/", &machine);
+    }
+    if (o->target && !add_vm(o, &machine))
+    {
+        rs_jval_free(&machine);
+        return RESTATE_EXIT_TROUBLE;
     }
     rs_buf_init(&text);
     rs_json_write(&text, &machine, 2, 0);
@@ -7952,7 +8013,43 @@ static bool firmware_ok(const struct rs_options *o)
                  "processor is other hardware");
         return false;
     }
+    /* What the virtual machine is to be (6.0): only for one. */
+    if ((o->vm_name || o->vm_memory_mib || o->vm_cpus || o->nvm_networks || o->vm_mac) &&
+        !(o->target && strcmp(o->target, "vm") == 0))
+    {
+        rs_error("--%s needs --target vm: it says what the virtual machine is to be",
+                 o->vm_name ? "name" : o->vm_memory_mib ? "memory" : o->vm_cpus ? "cpus"
+                 : o->nvm_networks ? "network" : "mac");
+        return false;
+    }
+    if (o->nvm_networks > RS_VM_MAX_NETWORKS)
+    {
+        rs_error("--network: at most %d", RS_VM_MAX_NETWORKS);
+        return false;
+    }
+    if (o->vm_mac && strcmp(o->vm_mac, "keep") == 0 && o->clones)
+    {
+        rs_error("--mac keep with --clones: each copy needs a MAC of its own, which the "
+                 "original's is not; give the copies theirs in the CSV");
+        return false;
+    }
     return true;
+}
+
+/* --target vm's machine, as the options say: borrowing from `o`. */
+static void vm_opts_of(const struct rs_options *o, const char *firmware,
+                       const struct rs_clones *clones, struct rs_vm_opts *vo)
+{
+    memset(vo, 0, sizeof(*vo));
+    vo->name = o->vm_name;
+    vo->memory_mib = o->vm_memory_mib;
+    vo->cpus = o->vm_cpus;
+    vo->networks = o->vm_networks;
+    vo->nnetworks = o->nvm_networks;
+    vo->keep_macs = o->vm_mac && strcmp(o->vm_mac, "keep") == 0;
+    vo->as = o->as;
+    vo->clones = clones;
+    vo->firmware = firmware;
 }
 
 int rs_cmd_buildsheet(const struct rs_options *o)
@@ -7962,6 +8059,7 @@ int rs_cmd_buildsheet(const struct rs_options *o)
     struct rs_buf        text;
     struct rs_buf        err;
     struct rs_sheet_opts so;
+    struct rs_vm_opts    vo;
     struct rs_jval       packages;
     const char          *firmware = NULL;
     bool                 old_image;
@@ -8004,6 +8102,8 @@ int rs_cmd_buildsheet(const struct rs_options *o)
     so.export_sealed = sealed;
     so.version = RESTATE_VERSION;
     so.packages = packages.type == RS_JOBJECT ? &packages : NULL;
+    vm_opts_of(o, firmware, NULL, &vo);
+    so.vm = &vo;
     rs_buf_init(&text);
     rs_buf_init(&err);
     ok = rs_buildsheet(&machine, &so, &text, &err);
@@ -8562,6 +8662,7 @@ int rs_cmd_autoinstall(const struct rs_options *o)
     ao.old_image = old_image;
     ao.target = target_of(o);
     ao.firmware = firmware;
+    ao.keep_macs = o->vm_mac && strcmp(o->vm_mac, "keep") == 0;
     ao.image = image;
     ao.version = RESTATE_VERSION;
     ao.packages = packages.type == RS_JOBJECT ? &packages : NULL;

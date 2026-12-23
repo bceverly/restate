@@ -540,6 +540,25 @@ Options:
                           rebuilt machine by UEFI (uefi) or BIOS (bios) rather
                           than as the old one did, with the partition that
                           needs
+      --name=NAME         machine, buildsheet, autoinstall, with --target vm:
+                          the virtual machine's name in libvirt, rather than
+                          --as or the original's host name
+      --memory=MIB        machine, buildsheet, autoinstall, with --target vm:
+                          the virtual machine's memory, in MiB or ending in G,
+                          rather than a share of the host (at most 8 GiB, never
+                          more than the original)
+      --cpus=N            machine, buildsheet, autoinstall, with --target vm:
+                          the virtual machine's CPUs, rather than a share of
+                          the host (at most 4, never more than the original)
+      --network=NET       machine, buildsheet, autoinstall, with --target vm:
+                          the libvirt network, or bridge=NAME, of the virtual
+                          machine's network interfaces rather than "default";
+                          repeatable, one for each interface in turn, the last
+                          for any more
+      --mac=keep|new      machine, buildsheet, autoinstall, with --target vm:
+                          give the virtual machine the original's wired network
+                          interfaces with their MAC addresses (keep), or one
+                          with a new address (new, the default)
       --exact-versions    buildsheet, autoinstall, restore --packages: each
                           package at the version recorded, from the archive's
                           snapshot (snapshot.ubuntu.com, snapshot.debian.org)
@@ -1222,7 +1241,23 @@ does without -- and the installer puts in the boot loader for that mode.
 sized to what the image holds plus room to grow, a ready `virt-install`
 command with a modest share of a host (at most 8 GiB and 4 CPUs, never more
 than the original), and
-the hardware-only packages swapped for `qemu-guest-agent`. `--target metal`
+the hardware-only packages swapped for `qemu-guest-agent`. What the VM is to
+be can be given instead: `--name` (its name in libvirt; by default `--as`, or
+the original's host name), `--memory` (MiB, or GiB ending in `G`) and `--cpus`
+in place of that share, `--network` (a libvirt network, or `bridge=NAME`;
+repeatable, one for each interface in turn), and `--mac keep`, which gives it
+the original's wired interfaces with their MAC addresses -- so DHCP
+reservations and licenses tied to them still hold, and the autoinstall file
+matches them by MAC with their old names -- where by default it has one with
+a new address. `restate machine --target vm` gives the same as data, a `"vm"`
+object beside the description: the name, processor and QEMU machine, memory
+and CPUs (and the original's, with `capped` saying whether restate's own
+share lowered them), firmware, the libosinfo id of the system
+(`os_variant`), the disks, the interfaces and their MACs (with `--clones` and
+one copy, that copy's), the installer's ISO, and the `virt-install` command
+as a list of words -- the machine's shape alone, with no installer to boot and
+no `--noreboot` or `--wait`, which whoever makes the VM chooses. The build
+sheet's command is written from that same object. `--target metal`
 goes the other way, onto other hardware. Both cover what cannot move:
 interface names and MACs, TPM-held LUKS keys, Secure Boot keys, the
 hibernation resume device.
@@ -1268,6 +1303,7 @@ $ restate buildsheet /var/backups/web01 -o web01-rebuild.txt
 $ restate autoinstall --target vm web01.tar -o user-data
 $ restate buildsheet --target metal --firmware uefi old-bios-box.tar -o new-box.txt
 $ restate buildsheet --target vm --arch arm64 web01.tar -o web01-on-arm.txt
+$ restate machine --target vm --memory 6G --cpus 2 --network bridge=br0 web01.tar
 ```
 
 Given `--image-at PATH` -- where the installer will find the image -- the

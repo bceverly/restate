@@ -502,6 +502,43 @@ JSON
 expect 0 "buildsheet --target=vm from an index" -- "$BIN" buildsheet --target=vm captured.json
 contains "$OUT" "vda1 : size=7168MiB" "a VM volume is sized from what the index records"
 contains "$OUT" "--disk size=8," "and so is the VM's disk"
+# The virtual machine as data (6.0): machine --target vm gives it as "vm",
+# with the overrides --name, --memory, --cpus, --network and --mac; the
+# build sheet's virt-install line is written from the same object.
+expect 0 "machine --target vm" -- "$BIN" machine --target vm captured.json
+contains "$OUT" '"vm": {' "adds the virtual machine"
+contains "$OUT" '"memory_mib": 4096' "a share of a host"
+contains "$OUT" '"os_variant": "ubuntu26.04"' "with the system's libosinfo id"
+contains "$OUT" '"size_gib": 8' "its disk sized as the sheet sizes it"
+lacks "$OUT" '"--cdrom"' "and no installer to boot: that is the caller's"
+expect 0 "machine --target vm with what it is to be" -- \
+  "$BIN" machine --target vm --name db01-vm --memory 6G --cpus 3 --network default \
+  --network bridge=br0 captured.json
+contains "$OUT" '"name": "db01-vm"' "named as given"
+contains "$OUT" '"memory_mib": 6144' "the memory given"
+contains "$OUT" '"cpus": 3' "the CPUs given"
+contains "$OUT" '"bridge": "br0"' "a NIC on each network given"
+expect 0 "buildsheet --target vm with what it is to be" -- \
+  "$BIN" buildsheet --target vm --memory 6G --cpus 3 --network bridge=br0 captured.json
+contains "$OUT" "--memory 6144 --vcpus 3" "the sheet makes the VM given"
+contains "$OUT" "--network bridge=br0,model=virtio" "on the bridge given"
+expect 2 "--memory without --target vm" -- "$BIN" buildsheet --memory 6G captured.json
+contains "$ERR" "--memory needs --target vm" "is refused, saying why"
+expect 2 "--memory too small" -- "$BIN" machine --target vm --memory 100 captured.json
+contains "$ERR" "--memory: \"100\" is not MiB" "is refused, saying why"
+expect 2 "--mac keep with no interface to keep" -- \
+  "$BIN" machine --target vm --mac keep captured.json
+contains "$ERR" "names no wired network interface" "is refused, saying why"
+expect 2 "machine --target metal" -- "$BIN" machine --target metal captured.json
+contains "$ERR" "only vm" "is refused: only a VM is described"
+printf 'name,mac,serial,address,gateway,dns\ndb02,52:54:00:12:34:56,,,,\n' > vmcopy.csv
+expect 0 "machine --target vm for one copy" -- \
+  "$BIN" machine --target vm --clones vmcopy.csv captured.json
+contains "$OUT" '"mac": "52:54:00:12:34:56"' "its NIC has the copy's MAC"
+contains "$OUT" '"name": "db02"' "and the copy's name"
+expect 2 "--mac keep with --clones" -- \
+  "$BIN" autoinstall --target vm --mac keep --clones vmcopy.csv captured.json
+contains "$ERR" "each copy needs a MAC of its own" "is refused, saying why"
 # --arch: rebuilt for another processor. The index records which processor
 # each program it keeps is for, and the build sheet names those that will
 # not run on the new one.
@@ -2578,6 +2615,7 @@ expect 0 "features --json" -- "$BIN" features --json
 contains "$OUT" '"job_schema": 1' "as JSON: the job schema"
 contains "$OUT" '"result_schema": 1' "the result schema"
 contains "$OUT" '"post_quantum_marker": true' "the marker is told of post-quantum files in place"
+contains "$OUT" '"vm_spec": true' "machine --target vm describes the virtual machine"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"
 contains "$OUT" '"job_keys": [' "the keys a job takes"
