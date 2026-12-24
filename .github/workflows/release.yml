@@ -1411,8 +1411,9 @@ jobs:
   macos-late:
     name: Add the macOS package to the release
     needs: [gate, build, sign, publish, macos]
+    # No status function: the default, that every job needed succeeded, is
+    # the one wanted -- sign succeeds whether or not it had the package.
     if: >-
-      !cancelled() &&
       needs.publish.result == 'success' &&
       needs.macos.result == 'success' &&
       needs.sign.outputs.macos != 'included' &&
