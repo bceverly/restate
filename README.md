@@ -3398,7 +3398,19 @@ the source tarball with `git archive`, builds and tests *from the tarball* on a
 clean runner, and publishes a GitHub release with SHA-256 checksums and a
 signed SLSA build-provenance attestation. `make force-release` does all of
 this but `make check`, and pushes past the pre-push hook; the workflow's wait
-for CI is what still stands between it and a published release:
+for CI is what still stands between it and a published release.
+
+GitHub's hosted macOS runners run short, and a macOS job that gets none
+waits rather than fails, so macOS does not hold a release: the wait for CI
+gives `Tests (macOS)` 30 minutes after the other jobs pass, and the release
+waits 40 minutes for the macOS package. One built later is added to the
+published release, with its own lines in `SHA256SUMS`, its own attestation
+(`restate-VERSION-macos.sigstore.json`) and its install instructions in the
+notes, which say until then that it is still to come. If restate's tests
+ran on macOS and failed, the release has no macOS package, and its notes say
+so. Every other job must pass, as before.
+
+Check a release's files with:
 
 ```bash
 sha256sum -c SHA256SUMS
