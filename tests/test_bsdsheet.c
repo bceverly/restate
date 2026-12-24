@@ -697,6 +697,10 @@ static void rebuild_parts(void)
     CHECK(!rs_bsd_sets_url_ok(NULL));
     CHECK(!rs_bsd_sets_url_ok("ftp://mirror.example/pub"));
     CHECK(!rs_bsd_sets_url_ok("https://"));
+    CHECK(!rs_bsd_sets_url_ok("https"));
+    CHECK(!rs_bsd_sets_url_ok("http:/m/pub"));
+    CHECK(!rs_bsd_sets_url_ok("httpx://m/pub"));
+    CHECK(!rs_bsd_sets_url_ok("://m/pub"));
     CHECK(!rs_bsd_sets_url_ok("https://-x/pub"));
     CHECK(!rs_bsd_sets_url_ok("https://a b/pub"));
     CHECK(!rs_bsd_sets_url_ok("https://m/pub'x"));

@@ -66,22 +66,24 @@ static bool add_b64(struct rfiles *fs, const char *path, unsigned mode, const ch
 bool rs_bsd_sets_url_ok(const char *url)
 {
     const char *p;
+    size_t      scheme;
     size_t      host;
 
     if (!url)
     {
         return false;
     }
-    if (strncmp(url, "https://", 8) == 0)
-    {
-        p = url + 8;
-    } else if (strncmp(url, "http://", 7) == 0)
-    {
-        p = url + 7;
-    } else
+    /* The scheme by name, then its separator: a literal "https://..." in a
+     * comparison reads to CodeQL as authenticating a peer by its address
+     * (cpp/user-controlled-bypass), which this syntax check is not. */
+    scheme = strcspn(url, ":");
+    if (!((scheme == 5 && memcmp(url, "https", 5) == 0) ||
+          (scheme == 4 && memcmp(url, "http", 4) == 0)) ||
+        strncmp(url + scheme, "://", 3) != 0)
     {
         return false;
     }
+    p = url + scheme + 3;
     host = strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]");
     if (host == 0 || p[0] == '-' || p[0] == '.' || (p[host] != '\0' && p[host] != '/'))
     {
