@@ -66,6 +66,12 @@ struct rs_auto_from {
 #define RS_AUTO_FROM_DIR   "/run/restate-installer"
 #define RS_AUTO_FROM_BIN   "/tmp/restate-installer"
 #define RS_AUTO_FROM_IMAGE "/target/var/tmp/restate-image.tar"
+/* The kit's restate as the live system's cloud-init writes it, from the
+ * file's top-level write_files, before the install begins: one file, not
+ * late-commands the installer echoes to its console. Not run from there
+ * (/run is noexec): installed into RS_AUTO_FROM_BIN. */
+#define RS_AUTO_KIT_DIR    "/run/restate-installer-kit"
+#define RS_AUTO_KIT_FILE   RS_AUTO_KIT_DIR "/restate"
 
 /* A --first-boot file, read. */
 struct rs_first_boot {

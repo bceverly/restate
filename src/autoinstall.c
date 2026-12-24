@@ -1525,10 +1525,9 @@ static void extras(struct gen *g)
 }
 
 /* `name`, `b64` decoded into a file of its own under DIR. */
-static void late_secret(struct gen *g, const char *dir, const char *name, const char *b64,
-                        bool gunzip)
+static void late_secret(struct gen *g, const char *dir, const char *name, const char *b64)
 {
-    char *after = rs_xasprintf("%s> %s/%s", gunzip ? "| gzip -dc " : "", dir, name);
+    char *after = rs_xasprintf("> %s/%s", dir, name);
 
     late_b64(g, "umask 077 && ", b64, after);
     free(after);
@@ -1550,20 +1549,23 @@ static void late_fetch(struct gen *g)
                     "in its own kit.");
     late(g, "umask 077 && rm -rf " RS_AUTO_FROM_DIR " " RS_AUTO_FROM_BIN " && mkdir -p "
             RS_AUTO_FROM_DIR " && mkdir -m 0700 " RS_AUTO_FROM_BIN);
-    late_secret(g, RS_AUTO_FROM_BIN, "restate", f->restate, true);
-    late(g, "chmod 0700 " RS_AUTO_FROM_BIN "/restate");
+    /* Written by the live system's cloud-init (kit_file). */
+    late(g, "install -m 0700 " RS_AUTO_KIT_FILE " " RS_AUTO_FROM_BIN "/restate && rm -rf "
+            RS_AUTO_KIT_DIR " || { echo 'restate: the restate of the kit is not at "
+            RS_AUTO_KIT_FILE ": the installer was not given this file as its cloud-init "
+            "user-data, which writes it' >&2; exit 1; }");
     /* That it runs at all, said as such: not a failed export. */
     late(g, RS_AUTO_FROM_BIN "/restate --version > /dev/null || { echo 'restate: the restate in "
          "the kit does not run from " RS_AUTO_FROM_BIN " (is /tmp mounted noexec?)' >&2; "
          "exit 1; }");
-    late_secret(g, RS_AUTO_FROM_DIR, "token", f->token, false);
+    late_secret(g, RS_AUTO_FROM_DIR, "token", f->token);
     if (f->ca)
     {
-        late_secret(g, RS_AUTO_FROM_DIR, "ca.pem", f->ca, false);
+        late_secret(g, RS_AUTO_FROM_DIR, "ca.pem", f->ca);
     }
     if (f->key)
     {
-        late_secret(g, RS_AUTO_FROM_DIR, "key.gpg", f->key, false);
+        late_secret(g, RS_AUTO_FROM_DIR, "key.gpg", f->key);
     }
     rs_buf_init(&cmd);
     if (g->o->trust_keyring)
@@ -1606,7 +1608,41 @@ static void late_fetched(struct gen *g)
 {
     late_comment(g, "The exported image, the token and the key, gone.");
     late(g, "rm -rf " RS_AUTO_FROM_IMAGE " " RS_AUTO_FROM_DIR " " RS_AUTO_FROM_BIN " "
-            RS_AUTO_TRUSTED_KEYRING);
+            RS_AUTO_KIT_DIR " " RS_AUTO_TRUSTED_KEYRING);
+}
+
+/*
+ * --image-from's restate, from the snapshot's kit, as a top-level
+ * write_files entry, which the live system's cloud-init writes before the
+ * installer starts: gzipped already, so cloud-init decodes it (gz+b64), in
+ * lines of 76, none of them a command. Outside "autoinstall:", so a
+ * --clones file has it once, not in the configuration it rewrites.
+ */
+static void kit_file(struct gen *g)
+{
+    const char *b64 = g->o->from ? g->o->from->restate : NULL;
+    size_t      len = b64 ? strlen(b64) : 0;
+    size_t      at;
+
+    if (!g->o->packages || !b64)
+    {
+        return;
+    }
+    rs_buf_addstr(g->out, "# The restate of the snapshot's kit, which reads the snapshot from the "
+                          "repository:\n# written by the live system's cloud-init, before the "
+                          "install begins.\n"
+                          "write_files:\n"
+                          "  - path: " RS_AUTO_KIT_FILE "\n"
+                          "    owner: root:root\n"
+                          "    permissions: '0600'\n"
+                          "    encoding: gz+b64\n"
+                          "    content: |\n");
+    for (at = 0; at < len; at += 76)
+    {
+        rs_buf_addstr(g->out, "      ");
+        rs_buf_add(g->out, b64 + at, len - at < 76 ? len - at : 76);
+        rs_buf_addc(g->out, '\n');
+    }
 }
 
 /* Every late-command, under one key. */
@@ -1930,6 +1966,7 @@ bool rs_autoinstall(const struct rs_jval *machine, const struct rs_auto_opts *o,
     g.made = rs_xcalloc(g.l.nvols + 1, sizeof(*g.made));
     g.vg_made = rs_xcalloc(g.l.nvgs + 1, sizeof(*g.vg_made));
     header(&g);
+    kit_file(&g);
     {
         /* The copies' configuration is written aside, to go in the
          * early-command that chooses between them. */

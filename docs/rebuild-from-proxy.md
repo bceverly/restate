@@ -124,11 +124,13 @@ restate autoinstall /srv/restate/web01::20261120T030000Z \
 What the installer does, in the late-commands, in place of reading
 `--image-at`:
 
-1. Writes restate -- the one in the snapshot's own kit, the one that made
-   the capture on the machine being rebuilt, so of its release and its
-   processor -- and the
-   token, the certificate, the key and the keyring into a directory of its
-   own under `/run`, only root's.
+1. Installs restate into `/tmp/restate-installer`: the one in the
+   snapshot's own kit, the one that made the capture on the machine being
+   rebuilt, so of its release and its processor. The live system's
+   cloud-init has already written it to `/run/restate-installer-kit`, from
+   the file's top-level `write_files`, before the install began. It writes
+   the token, the certificate, the key and the keyring into a directory of
+   its own under `/run`, only root's.
 2. `restate export URL::NAME -o /target/var/tmp/restate-image.tar`, with the
    token, the certificate, the key and `--trusted-key`: the snapshot checked
    for whom it was signed by, as a restore checks it, and every file against
@@ -153,8 +155,14 @@ compressed.
 - where the repository is encrypted and no `--image-decrypt-with` is given;
 - for a URL that is not `https://HOST[:PORT]/v1/CLIENT`.
 
-restate is carried whole, gzip-compressed, in base64: it makes the file one
-to two mebibytes. The installer needs `curl`, `gzip` and, for an encrypted
+restate is carried whole, gzip-compressed, in base64, as one `write_files`
+entry (`encoding: gz+b64`) outside `autoinstall:`. That makes the file about
+as big as the program, five to seven mebibytes, but it is one file
+cloud-init decodes, not commands the installer echoes to its console: a
+`--clones` file has it once, outside the configuration its early-commands
+rewrite. So the file has to reach the installer as its cloud-init user-data
+(NoCloud, as usual), not as an `autoinstall.yaml` on the install media, which
+skips cloud-init. The installer needs `curl`, `gzip` and, for an encrypted
 repository, `gpg`, which Ubuntu's server installer has.
 
 ## FreeBSD and OpenBSD

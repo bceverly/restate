@@ -1398,9 +1398,17 @@ static void autoinstall_package_cases(void)
          * /run, which Ubuntu 26.04's installer mounts noexec. */
         CHECK_CONTAINS(s, "rm -rf /run/restate-installer /tmp/restate-installer && mkdir -p "
                           "/run/restate-installer && mkdir -m 0700 /tmp/restate-installer");
-        CHECK_CONTAINS(s, "umask 077 && echo UkVTVEFURQ== | base64 -d | gzip -dc > "
-                          "/tmp/restate-installer/restate");
-        CHECK_CONTAINS(s, "chmod 0700 /tmp/restate-installer/restate");
+        /* The kit's restate, one file the live system's cloud-init writes,
+         * not late-commands the installer echoes. */
+        CHECK_CONTAINS(s, "\nwrite_files:\n  - path: /run/restate-installer-kit/restate\n"
+                          "    owner: root:root\n    permissions: '0600'\n"
+                          "    encoding: gz+b64\n    content: |\n      UkVTVEFURQ==\n");
+        CHECK(strstr(s, "write_files:") < strstr(s, "\nautoinstall:\n"));
+        CHECK(strstr(s, "base64 -d | gzip -dc") == NULL);
+        CHECK_CONTAINS(s, "install -m 0700 /run/restate-installer-kit/restate "
+                          "/tmp/restate-installer/restate && rm -rf /run/restate-installer-kit "
+                          "|| { echo 'restate: the restate of the kit is not at "
+                          "/run/restate-installer-kit/restate: ");
         CHECK(strstr(s, "/run/restate-installer/restate") == NULL);
         /* Said, if it does not run, before anything is asked of it. */
         CHECK_CONTAINS(s, "/tmp/restate-installer/restate --version > /dev/null || { echo "
@@ -1984,6 +1992,25 @@ static char *b64_parts(const char *s)
     return rs_buf_detach(&b);
 }
 
+/* The base64 of the file's write_files entry, its lines put together. */
+static char *kit_content(const char *s)
+{
+    struct rs_buf b;
+    const char   *p = s ? strstr(s, "    content: |\n") : NULL;
+
+    rs_buf_init(&b);
+    rs_buf_add(&b, "", 0);
+    p = p ? p + strlen("    content: |\n") : NULL;
+    while (p && strncmp(p, "      ", 6) == 0)
+    {
+        size_t len = strcspn(p + 6, "\n");
+
+        rs_buf_add(&b, p + 6, len);
+        p += 6 + len + (p[6 + len] == '\n');
+    }
+    return rs_buf_detach(&b);
+}
+
 /* Runs the early-command in `dir`, on a machine with the MAC address `mac`
  * and the disk serials lsblk prints as `serials`; its configuration, as it
  * wrote it, or NULL. */
@@ -2170,7 +2197,8 @@ static void clones_cases(void)
         script = early_scripts(s, &longest);
         CHECK(longest > 0 && longest < RS_AUTO_ARG_MAX);
         CHECK(longest_line(s) < RS_AUTO_ARG_MAX);
-        /* Several early-commands: the configuration in parts, then the pick. */
+        /* The configuration, then the pick: the restate is not in the
+         * configuration, so it is in one part, or few. */
         {
             const char *e = strstr(s, "  early-commands:\n");
             size_t      blocks = 0;
@@ -2179,19 +2207,21 @@ static void clones_cases(void)
             {
                 blocks++;
             }
-            CHECK(blocks > 2);
+            CHECK(blocks >= 2 && blocks <= 3);
         }
         conf = pick(dir, script, "52:54:00:00:00:01\n", "OTHER\n", &code);
         CHECK_INT(code, 0);
         CHECK_CONTAINS(conf, "\nidentity:\n  hostname: \"web1\"\n");
         CHECK(longest_line(conf) < RS_AUTO_ARG_MAX);
-        /* The restate, put together whole and in order, decoded once. */
-        parts = b64_parts(conf);
+        /* The restate once, whole, in the file's write_files, not in the
+         * configuration the copy is picked in. */
+        parts = kit_content(s);
         CHECK(strcmp(parts, big.data) == 0);
-        CHECK_CONTAINS(conf, "umask 077 && base64 -d < " RS_AUTO_B64_FILE " | gzip -dc > "
-                             "/tmp/restate-installer/restate");
-        CHECK_CONTAINS(conf, "rm -f " RS_AUTO_B64_FILE);
         free(parts);
+        CHECK(strstr(conf, "write_files") == NULL);
+        CHECK(strstr(conf, RS_AUTO_B64_FILE) == NULL);
+        CHECK_CONTAINS(conf, "install -m 0700 /run/restate-installer-kit/restate "
+                             "/tmp/restate-installer/restate");
         free(conf);
         free(script);
         /* And the same of the one machine's file, which has no early-commands. */
@@ -2199,8 +2229,11 @@ static void clones_cases(void)
         rs_buf_reset(&text);
         CHECK(rs_autoinstall(&m, &o, &text, &err));
         CHECK(longest_line(text.data) < RS_AUTO_ARG_MAX);
-        parts = b64_parts(text.data);
+        parts = kit_content(text.data);
         CHECK(strcmp(parts, big.data) == 0);
+        free(parts);
+        parts = b64_parts(text.data);
+        CHECK_STR(parts, "");
         free(parts);
         o.clones = &c;
         o.from = NULL;

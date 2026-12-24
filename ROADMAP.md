@@ -476,6 +476,10 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
      host keys. cloud-init's first boot deleted and remade them; it is now
      told `ssh_deletekeys: false`, and still makes any type that is
      missing.
+   - From SysManage's lab: `--image-from`'s restate goes in as one
+     top-level `write_files` entry (`gz+b64`), written by the live system's
+     cloud-init. Before, it was about 120 late-commands of 48 KiB, which
+     the installer echoed to its console for a quarter of an hour.
 10. **6.0: rekeying a protected repository through restate-proxy** (built,
     at SysManage's request: a rekey of a repository made ready for machines
     only to add to failed on the first file, and left a `.rekey.NAME.PID`
