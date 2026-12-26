@@ -725,6 +725,20 @@ and then the directory. Its `--json` has `repository`, `undo`, `files`,
 `bytes` (the size of what was kept), `pruned`, `failed`, `removed` (the
 directory itself) and `stopped`.
 
+**A pack's `.sum`.** Where a header replaces a pack's key packets -- put by
+the proxy, by `--apply` or by `--undo` -- the pack's `.sum` is written again
+with it, from what the content is then, the same way. Its `--features` says
+`"rekey_sums": true`. A proxy before that left the `.sum` as it was, which a
+keyless check (`check --metadata-only`) takes for damage; `restate rekey`
+run on the storage host writes those again.
+
+**A copy given the headers.** `restate copy` from a rekeyed repository to a
+copy of it behind a proxy opens an `append` session for what the copy lacks,
+then, for the files the copy has already with the same data and the old key
+packets, a `rekey` session, and puts the source's headers and signatures as
+a rekey does. Its grant needs `rekey` and `rekey_to` for those keys; nothing
+else is new to the protocol.
+
 ## Status codes
 
 | Code  | Meaning here                                                           |

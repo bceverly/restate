@@ -281,6 +281,10 @@ so one whose directory is only added to takes them),
 .B rekey_apply_dirs
 (after 6.0.0.1: that apply lifts the flags of a file's directory too, and
 reads the staging through no link),
+.B rekey_sums
+(after 6.0.0.9: a rekey of a pack's content writes its
+.I .sum
+again with it),
 .B post_quantum_tls
 (the groups it requires, when it does),
 .B config

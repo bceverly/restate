@@ -7630,6 +7630,73 @@ static bool replaceable(const struct rs_repo *r, const char *name)
     return ok;
 }
 
+/* The pack whose content `name` is ("packs/PACK.tar.gz"), or NULL. */
+static char *pack_of_content(const char *name)
+{
+    size_t len = strlen(name);
+
+    if (strncmp(name, "packs/", 6) != 0 || len <= 6 + 7 || strchr(name + 6, '/') ||
+        strcmp(name + len - 7, ".tar.gz") != 0)
+    {
+        return NULL;
+    }
+    return rs_xstrndup(name + 6, len - 6 - 7);
+}
+
+/*
+ * The .sum of `pack`, whose content a rekey or its undoing has just
+ * rewritten, written again from what the content is now, as rekey_place
+ * writes the content: beside it, renamed over it, its owner, mode and flags
+ * kept, and its directory's flags lifted meanwhile (as root, where they
+ * are). Without this a check that reads no index (--metadata-only) takes
+ * every rekeyed pack for a damaged one.
+ */
+static bool rekey_resum(const struct rs_repo *r, const char *pack, struct rs_buf *err)
+{
+    char                    *content = rs_xasprintf("packs/%s.tar.gz", pack);
+    char                    *sum = rs_xasprintf("packs/%s.sum", pack);
+    char                    *tmp = rekey_tmp_name(sum);
+    char                    *dpath = rs_store_path(r->st, "packs");
+    char                     hex[RS_SHA256_HEX_SIZE];
+    uint64_t                 size = 0;
+    struct kept_attrs        attrs;
+    struct rs_fsflags_thawed dir_thawed = { -1, 0 };
+    char                    *text = NULL;
+    bool                     ok = file_digest(r->st, content, hex, &size, err);
+
+    if (ok)
+    {
+        int fd;
+
+        text = rs_xasprintf(SUM_FORMAT "sha256 %s\nsize %" PRIu64 "\n", hex, size);
+        attrs_take(r, sum, &attrs);
+        (void)rs_fsflags_thaw(dpath, &dir_thawed);
+        fd = rs_store_create(r->st, tmp);
+        ok = fd >= 0 && rs_write_all(fd, text, strlen(text)) && fsync(fd) == 0;
+        if (fd >= 0 && close(fd) != 0)
+        {
+            ok = false;
+        }
+        ok = ok && rs_store_rename(r->st, tmp, sum, true) == 0;
+        if (!ok)
+        {
+            rs_buf_addf(err, "%s: %s", sum, strerror(errno));
+            (void)rs_store_remove(r->st, tmp, true);
+        } else
+        {
+            attrs_put(r, sum, &attrs);
+            rs_store_sync_dir(r->st, "packs");
+        }
+        rs_fsflags_refreeze(&dir_thawed);
+    }
+    free(text);
+    free(dpath);
+    free(tmp);
+    free(sum);
+    free(content);
+    return ok;
+}
+
 /*
  * `name`, `size` bytes, rewritten beside itself and renamed over itself:
  * `head` (`hlen` bytes), then what it holds from `from` on, byte for byte.
@@ -7741,9 +7808,27 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
     {
         char *dir = slash ? rs_xstrndup(name, (size_t)(slash - name)) : rs_xstrdup("");
 
+        char *pack = pack_of_content(name);
+
         attrs_put(r, name, &attrs);
         rs_store_sync_dir(r->st, dir);
         free(dir);
+        /* A pack's content: its .sum made to say what it is now. The
+         * content is in place either way, and a rekey run on the storage
+         * host writes a .sum that could not be written here. */
+        if (pack)
+        {
+            struct rs_buf why;
+
+            rs_buf_init(&why);
+            if (!rekey_resum(r, pack, &why))
+            {
+                rs_warn("%s: rewritten, but its .sum could not be (%s); restate rekey run on "
+                        "the storage host writes it", name, why.data ? why.data : "");
+            }
+            rs_buf_free(&why);
+        }
+        free(pack);
     }
     rs_fsflags_refreeze(&dir_thawed);
     free(tmp);
@@ -7812,6 +7897,46 @@ static void rekey_failed(struct rs_repo_rekeyed *out, const char *name, const ch
     }
 }
 
+/*
+ * A pack's content rekeyed already, here on the storage host: its .sum
+ * written again where it does not say the content's size: as an older
+ * restate's rekey left it, rewriting the content alone. Counted into
+ * out->resummed, or with a dry run, as it would be.
+ */
+static void rekey_resum_stale(const struct rs_repo *r, const char *name, bool dry_run,
+                              struct rs_repo_rekeyed *out)
+{
+    char                *pack = pack_of_content(name);
+    char                 hex[RS_SHA256_HEX_SIZE];
+    uint64_t             size = 0;
+    struct rs_store_stat sb;
+
+    if (!pack || rs_store_remote(r->st) || rs_store_stat(r->st, name, &sb) != 0 ||
+        (read_sum(r->st, pack, hex, &size) && size == sb.size))
+    {
+        free(pack);
+        return;
+    }
+    if (dry_run)
+    {
+        out->resummed++;
+    } else
+    {
+        struct rs_buf why;
+
+        rs_buf_init(&why);
+        if (rekey_resum(r, pack, &why))
+        {
+            out->resummed++;
+        } else
+        {
+            rekey_failed(out, name, why.data);
+        }
+        rs_buf_free(&why);
+    }
+    free(pack);
+}
+
 /* One file of the repository, `name`, rekeyed, or counted as it would be. */
 static bool rekey_file(struct rs_repo *r, const char *name, const char *const *pubs, size_t n,
                        bool dry_run, int64_t now, struct rs_repo_rekeyed *out, struct rs_buf *err)
@@ -7832,6 +7957,7 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
     {
         out->already++;
         free(head);
+        rekey_resum_stale(r, name, dry_run, out);
         return true;
     }
     if (!rs_pgp_detect(head, (size_t)got))
@@ -9727,10 +9853,129 @@ static bool packs_needed(struct rs_repo *r, const char *name, char ***list, size
     return ok;
 }
 
+/*
+ * A file the destination of a copy has already, against the source's of the
+ * same name: a rekey (rs_repo_rekey) replaces an OpenPGP message's key
+ * packets with a header sealing its session key to post-quantum keys and
+ * keeps its data packet byte for byte, so the two can hold the same data
+ * wrapped differently. WRAP_REWRAP where the source's is rekeyed and the
+ * destination's is not: the source's header is what the destination's
+ * wants in place of its key packets.
+ */
+enum wrap_cmp {
+    WRAP_DIFFERENT = 0,   /* not the same data, or not to be told */
+    WRAP_SAME,            /* the same data, and nothing to do */
+    WRAP_REWRAP
+};
+
+struct wrap {
+    enum wrap_cmp  cmp;
+    bool           src_rekeyed;
+    bool           dst_rekeyed;
+    size_t         dst_off;      /* where the destination's data packet begins */
+    uint64_t       dst_size;
+    struct rs_buf  header;       /* WRAP_REWRAP's: the source's header */
+};
+
+/* Of the data packet compared, at least this much, or all of a smaller one:
+ * the start of a data packet is its encryption's random prefix, so two that
+ * begin alike and are as long are the one encryption. */
+#define WRAP_ENOUGH 4096
+
+/* Where the data packet of a file whose first `got` bytes are `head`
+ * begins, and whether it is a rekeyed one; 0 for what holds none. */
+static size_t wrapped_data(const unsigned char *head, size_t got, bool *rekeyed)
+{
+    *rekeyed = false;
+    if (rs_seal_kind_of(head, got) == RS_SEAL_OPENPGP)
+    {
+        char              ids[RS_SEAL_MAX_RECIPIENTS][17];
+        enum rs_seal_kind kind = RS_SEAL_STREAM;
+        size_t            n = rs_seal_recipients(head, got, ids, RS_SEAL_MAX_RECIPIENTS, &kind);
+
+        *rekeyed = n > 0;
+        return n > 0 ? rs_seal_header_size(n) : 0;
+    }
+    if (!rs_seal_detect(head, got) && rs_pgp_detect(head, got))
+    {
+        bool to_keys = false;
+
+        return rs_pgp_data_offset(head, got, &to_keys);
+    }
+    return 0;
+}
+
+static void wrap_compare(const struct rs_store *src, const struct rs_store *dst,
+                         const char *name, struct wrap *w)
+{
+    size_t               peek = KEYS_HEAD + WRAP_ENOUGH;
+    unsigned char       *hs = rs_xmalloc(peek);
+    unsigned char       *hd = rs_xmalloc(peek);
+    struct rs_store_stat ss;
+    struct rs_store_stat ds;
+    ssize_t              gs = -1;
+    ssize_t              gd = -1;
+    size_t               so = 0;
+    size_t               doff = 0;
+
+    memset(w, 0, sizeof(*w));
+    rs_buf_init(&w->header);
+    if (rs_store_stat(src, name, &ss) == 0 && rs_store_stat(dst, name, &ds) == 0)
+    {
+        gs = rs_store_peek(src, name, hs, peek);
+        gd = rs_store_peek(dst, name, hd, peek);
+    }
+    if (gs > 0 && gd > 0)
+    {
+        so = wrapped_data(hs, (size_t)gs, &w->src_rekeyed);
+        doff = wrapped_data(hd, (size_t)gd, &w->dst_rekeyed);
+    }
+    /* As it is, to its size, from the same start: a sealed file's begins
+     * with what its sealing chose at random, so the one file. */
+    if (gs > 0 && gs == gd && ss.size == ds.size && memcmp(hs, hd, (size_t)gs) == 0)
+    {
+        w->cmp = WRAP_SAME;
+        free(hs);
+        free(hd);
+        return;
+    }
+    if (so > 0 && doff > 0 && so <= (size_t)gs && doff <= (size_t)gd && ss.size > so &&
+        ds.size > doff && ss.size - so == ds.size - doff)
+    {
+        size_t avail = (size_t)gs - so < (size_t)gd - doff ? (size_t)gs - so : (size_t)gd - doff;
+        size_t need = ss.size - so < WRAP_ENOUGH ? (size_t)(ss.size - so) : WRAP_ENOUGH;
+
+        if (avail >= need && memcmp(hs + so, hd + doff, avail) == 0)
+        {
+            w->cmp = w->src_rekeyed && !w->dst_rekeyed ? WRAP_REWRAP : WRAP_SAME;
+            w->dst_off = doff;
+            w->dst_size = ds.size;
+            if (w->cmp == WRAP_REWRAP)
+            {
+                rs_buf_add(&w->header, hs, so);
+            }
+        }
+    }
+    free(hs);
+    free(hd);
+}
+
+/* The files of a copy's destination to be given the source's headers. */
+struct rewraps {
+    char **names;
+    size_t n;
+};
+
+static void rewrap_add(struct rewraps *w, const char *name)
+{
+    w->names = rs_xreallocarray(w->names, w->n + 1, sizeof(*w->names));
+    w->names[w->n++] = rs_xstrdup(name);
+}
+
 /* Copies pack `pack` from `r` to `dest`, unless dest has it: the content, its
  * .sum, its .seek if it has one, then its .idx, which makes it count there. */
 static bool copy_pack(const struct rs_repo *r, const struct rs_repo *dest, const char *pack,
-                      struct rs_repo_copied *out, struct rs_buf *err)
+                      struct rs_repo_copied *out, struct rewraps *rw, struct rs_buf *err)
 {
     static const char *const ext[] = { "tar.gz", "sum", "seek", "idx" };
     size_t                   i;
@@ -9742,9 +9987,42 @@ static bool copy_pack(const struct rs_repo *r, const struct rs_repo *dest, const
         char     have[RS_SHA256_HEX_SIZE];
         uint64_t wsize = 0;
         uint64_t hsize = 0;
+        bool     differ = read_sum(r->st, pack, want, &wsize) &&
+                      read_sum(dest->st, pack, have, &hsize) &&
+                      (strcmp(want, have) != 0 || wsize != hsize);
 
-        if (read_sum(r->st, pack, want, &wsize) && read_sum(dest->st, pack, have, &hsize) &&
-            (strcmp(want, have) != 0 || wsize != hsize))
+        /* From a repository rekeyed to post-quantum keys: the same pack
+         * maybe wrapped differently -- told by its .idx, which a session
+         * that only adds can read -- and if so, its files' headers to be
+         * given the destination's after the copy. */
+        if (r->post_quantum)
+        {
+            char       *idx = rs_xasprintf("packs/%s.idx", pack);
+            struct wrap w;
+
+            wrap_compare(r->st, dest->st, idx, &w);
+            differ = w.cmp == WRAP_DIFFERENT ||
+                     (differ && !w.src_rekeyed && !w.dst_rekeyed);
+            if (w.cmp == WRAP_REWRAP)
+            {
+                char                *other;
+                struct rs_store_stat st;
+
+                rewrap_add(rw, idx);
+                other = rs_xasprintf("packs/%s.tar.gz", pack);
+                rewrap_add(rw, other);
+                free(other);
+                other = rs_xasprintf("packs/%s.seek", pack);
+                if (rs_store_stat(r->st, other, &st) == 0)
+                {
+                    rewrap_add(rw, other);
+                }
+                free(other);
+            }
+            rs_buf_free(&w.header);
+            free(idx);
+        }
+        if (differ)
         {
             rs_buf_addf(err, "%s/packs/%s: there already, and not the same as %s's", dest->dir,
                         pack, r->dir);
@@ -9861,6 +10139,107 @@ void rs_repo_copied_free(struct rs_repo_copied *c)
     memset(c, 0, sizeof(*c));
 }
 
+/*
+ * After a copy, the files of `dest` the source holds rekeyed (rs_repo_rekey)
+ * and it does not -- the same data, its key packets in place of the
+ * source's header -- given the source's header, as a rekey would give them:
+ * here, or through restate-proxy in a rekey session, which needs its grant's
+ * `rekey` and the keys' ids as `rekey_to`. A rekeyed index's snapshot gets
+ * the source's signatures with it, which are over the index as it is then.
+ * *dest is closed and opened again for that session.
+ */
+static bool copy_rewrap(const struct rs_repo *r, struct rs_repo **dest, const char *dest_dir,
+                        const char *snap, struct rewraps *rw, struct rs_repo_copied *out,
+                        bool *busy, struct rs_buf *err)
+{
+    struct rs_repo *d = *dest;
+    bool            ok = true;
+    bool            index_done = false;
+    size_t          i;
+
+    if (rs_store_remote(d->st))
+    {
+        rs_repo_close(d);
+        d = *dest = rs_repo_open(dest_dir, RS_REPO_REKEY, busy, err);
+        if (!d)
+        {
+            rs_buf_addstr(err, " (copying from a rekeyed repository puts its headers on the "
+                               "copy's files through restate-proxy in a rekey session: the "
+                               "grant needs operations = rekey, and rekey_to for its keys)");
+            return false;
+        }
+    }
+    for (i = 0; ok && i < rw->n && !stopping(d); i++)
+    {
+        const char *name = rw->names[i];
+        struct wrap w;
+        bool        fatal = false;
+
+        wrap_compare(r->st, d->st, name, &w);
+        if (w.cmp == WRAP_DIFFERENT)
+        {
+            rs_buf_addf(err, "%s/%s: there already, and not the same as %s's", dest_dir, name,
+                        r->dir);
+            ok = false;
+        } else if (w.cmp == WRAP_REWRAP)
+        {
+            struct rs_buf why;
+            int           rc;
+
+            rs_buf_init(&why);
+            rc = rekey_put_header(d, name, w.dst_off, w.dst_size, &w.header, &fatal, &why);
+            if (rc < 0)
+            {
+                rs_buf_addf(err, "%s/%s: its header could not be put in place: %s", dest_dir,
+                            name, why.data ? why.data : "");
+                ok = false;
+            } else
+            {
+                out->rewrapped += rc == 1;
+                out->staged += rc == 2;
+                index_done = index_done || (rc > 0 && strstr(name, "/index.json.gz") != NULL);
+            }
+            rs_buf_free(&why);
+        }
+        rs_buf_free(&w.header);
+    }
+    /* The index is the source's now, and so its signatures are what are
+     * over it: put, or where the source has none, removed. */
+    for (i = 0; ok && index_done && i < 2; i++)
+    {
+        char         *path = snapshot_file(snap, sig_files[i]);
+        struct rs_buf want;
+        struct rs_buf have;
+        bool          want_there = false;
+        bool          have_there = false;
+
+        rs_buf_init(&want);
+        rs_buf_init(&have);
+        ok = signature_read(r, path, &want, &want_there, err) &&
+             signature_read(d, path, &have, &have_there, err);
+        if (ok && (want_there != have_there ||
+                   (want_there && (want.len != have.len ||
+                                   memcmp(want.data, have.data, want.len) != 0))))
+        {
+            if (rs_store_remote(d->st) && !rs_store_takes_signatures(d->st))
+            {
+                rs_buf_addf(err, "%s: its restate-proxy cannot take a rekeyed snapshot's "
+                            "signatures (it is older than 5.5)", dest_dir);
+                ok = false;
+            } else
+            {
+                ok = (want_there || have_there) &&
+                     signature_put(d, path, want_there ? want.data : NULL,
+                                   want_there ? want.len : 0, err);
+            }
+        }
+        rs_buf_free(&want);
+        rs_buf_free(&have);
+        free(path);
+    }
+    return ok;
+}
+
 bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
                   struct rs_repo_copied *out, bool *busy, struct rs_buf *err)
 {
@@ -9870,10 +10249,12 @@ bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
     char                *snap;
     struct rs_store     *where;
     struct rs_store_stat st;
+    struct rewraps       rw;
     size_t               i;
     bool                 ok;
 
     memset(out, 0, sizeof(*out));
+    memset(&rw, 0, sizeof(rw));
     *busy = false;
     snap = rs_repo_resolve(r, name, err);
     if (!snap)
@@ -9901,8 +10282,17 @@ bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
                     r->dir, r->encrypted ? "encrypted" : "not");
         ok = false;
     }
+    /* What is copied from a repository with post-quantum sealed files may
+     * be one: the copy's marker says so first, as a capture's would, so an
+     * older restate refuses it rather than misread it. Through restate-proxy
+     * the storage host's marks it as each file is committed. */
+    if (ok && r->post_quantum && !dest->post_quantum && !rs_store_remote(dest->st))
+    {
+        ok = mark_post_quantum(dest, err);
+    }
     /* Its chunking key goes with it, as it is -- every copy, each encrypted
-     * to the keys it is -- where the copy has none of its own. */
+     * to the keys it is -- where the copy has none of its own; where it has
+     * the same one, rekeyed here and not there, given its header after. */
     if (ok && r->encrypted)
     {
         size_t ncopies;
@@ -9914,6 +10304,20 @@ bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
         {
             ok = copy_file(r->st, copies[i], dest->st, copies[i], &out->bytes, err);
         }
+        for (i = 0; ok && nthere > 0 && r->post_quantum && i < ncopies; i++)
+        {
+            struct wrap w;
+
+            if (listed_in(there, nthere, copies[i]))
+            {
+                wrap_compare(r->st, dest->st, copies[i], &w);
+                if (w.cmp == WRAP_REWRAP)
+                {
+                    rewrap_add(&rw, copies[i]);
+                }
+                rs_buf_free(&w.header);
+            }
+        }
         rs_repo_free_names(copies, ncopies);
         rs_repo_free_names(there, nthere);
     }
@@ -9923,19 +10327,47 @@ bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
 
         if (rs_store_stat(dest->st, there, &st) == 0)
         {
-            out->already = same_snapshot(r, dest, snap);
-            if (!out->already)
+            struct wrap w;
+
+            out->already = true;
+            if (!same_snapshot(r, dest, snap))
             {
-                rs_buf_addf(err, "%s" RS_REPO_SEP "%s: there already, and not the same snapshot",
-                            dest_dir, snap);
-                ok = false;
+                /* The same snapshot, rekeyed in one and not the other, is
+                 * the same snapshot: its files given the source's headers. */
+                wrap_compare(r->st, dest->st, there, &w);
+                if (w.cmp == WRAP_DIFFERENT)
+                {
+                    rs_buf_addf(err, "%s" RS_REPO_SEP "%s: there already, and not the same "
+                                "snapshot", dest_dir, snap);
+                    ok = false;
+                } else
+                {
+                    static const char *const files[] = { "index.json.gz", "info", "kit",
+                                                         "packs" };
+                    size_t                   k;
+
+                    for (k = 0; k < sizeof(files) / sizeof(files[0]); k++)
+                    {
+                        char *f = snapshot_file(snap, files[k]);
+
+                        if (rs_store_stat(r->st, f, &st) == 0 &&
+                            rs_store_stat(dest->st, f, &st) == 0)
+                        {
+                            rewrap_add(&rw, f);
+                        }
+                        free(f);
+                    }
+                }
+                rs_buf_free(&w.header);
             }
         }
         free(there);
     }
-    for (i = 0; ok && !out->already && i < nlist; i++)
+    /* A snapshot there already needs no pack copied; from a rekeyed
+     * repository its packs are looked at all the same, for their headers. */
+    for (i = 0; ok && (!out->already || r->post_quantum) && i < nlist; i++)
     {
-        ok = copy_pack(r, dest, list[i], out, err);
+        ok = copy_pack(r, dest, list[i], out, &rw, err);
     }
     if (ok && !out->already)
     {
@@ -9946,6 +10378,11 @@ bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest_dir,
     {
         rs_store_sync_dir(dest->st, "snapshots");
     }
+    if (ok && rw.n > 0)
+    {
+        ok = copy_rewrap(r, &dest, dest_dir, snap, &rw, out, busy, err);
+    }
+    rs_repo_free_names(rw.names, rw.n);
     rs_repo_free_names(list, nlist);
     rs_repo_close(dest);
     return ok;

@@ -485,6 +485,10 @@ struct rs_repo_rekeyed {
      * (6.0): staged for the storage host's root to apply (rekey --apply);
      * and --undo's, staged and not applied, discarded. */
     size_t   staged;
+    /* On the storage host: packs rekeyed already whose .sum an older
+     * restate's rekey left saying what they were, written again (with a dry
+     * run, to be). */
+    size_t   resummed;
 };
 
 /* Beside each other in a client's staging (STAGING/CLIENT): what rekeys
@@ -627,6 +631,12 @@ struct rs_repo_copied {
     size_t   packs_copied;
     size_t   packs_there;     /* the destination had them already */
     uint64_t bytes;           /* copied */
+    /* From a repository rekeyed to post-quantum keys: files the destination
+     * had, the same data with its OpenPGP key packets, given the source's
+     * header -- or, through restate-proxy where its account cannot replace
+     * them, staged for the storage host's root (rekey --apply). */
+    size_t   rewrapped;
+    size_t   staged;
 };
 
 /*
@@ -637,6 +647,14 @@ struct rs_repo_copied {
  * as a capture locks it. The packs are those the snapshot's pack list
  * names, or, for a snapshot without one, those its index needs, which then
  * has to be readable here.
+ *
+ * From a repository rekeyed to post-quantum keys (rs_repo_rekey), what
+ * `dest` has already of the snapshot, its packs and its chunking key -- the
+ * same data, with OpenPGP key packets where the source has a rekey's
+ * header -- is given the source's header, as a rekey would, and a rekeyed
+ * index the source's signatures: through restate-proxy in a rekey session
+ * after the copy's, which its grant has to allow (operations = rekey, and
+ * rekey_to for the keys).
  */
 bool rs_repo_copy(struct rs_repo *r, const char *name, const char *dest,
                   struct rs_repo_copied *out, bool *busy, struct rs_buf *err);

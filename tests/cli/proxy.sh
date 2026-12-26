@@ -88,6 +88,7 @@ contains "$OUT" '"restore_grant": true' "--features has --restore-grant"
 contains "$OUT" '"post_quantum_marker": true' "--features has post_quantum_marker"
 contains "$OUT" '"rekey_protected": true' "--features has rekey_protected"
 contains "$OUT" '"rekey_apply_dirs": true' "--features has rekey_apply_dirs"
+contains "$OUT" '"rekey_sums": true' "--features has rekey_sums"
 contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
@@ -854,6 +855,10 @@ EOF
         fail "the signature it replaced is kept too"
       fi
       left "a rekey run again"
+      expect 0 "the rekeyed repository is whole to a check that reads no index" -- \
+        "$RESTATE" check --metadata-only edst
+      contains "$ERR" "the repository is whole" "the proxy writes each pack's .sum with it"
+      rm -rf esrc && cp -a edst esrc
       # Undone, on the storage host, from what the proxy kept.
       expect 0 "rekey --undo on the storage host" -- \
         "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
@@ -866,6 +871,28 @@ EOF
       fi
       expect 0 "the repository is whole again, with the old key" -- \
         env GNUPGHOME="$WORK/gnupg" "$RESTATE" check edst
+      # A copy that was made before the rekey (edst, undone), copied to from
+      # the rekeyed repository through its proxy: each file it has already
+      # given the rekey's header, in a rekey session, as a rekey would.
+      for s in $(ls esrc/snapshots); do
+        expect 0 "copy $s from the rekeyed repository to the copy through the proxy" -- \
+          "${RUN[@]}" copy "esrc::$s" "${EON[@]}" "$EURL"
+      done
+      contains "$ERR" "is in $EURL already" "the snapshot there already"
+      expect 0 "du of the copy" -- "$RESTATE" du --json edst
+      contains "$OUT" '"wrapping": "post-quantum"' "is all post-quantum now"
+      expect 0 "and whole to a check that reads no index" -- "$RESTATE" check --metadata-only edst
+      expect 0 "its signature holds, made again with its index" -- \
+        "${RUN[@]}" snapshots --json --trusted-key signer.pub "${EON[@]}" "$EURL"
+      contains "$OUT" '"trusted": true' "by the key that signed it"
+      expect 0 "read with the post-quantum key alone" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqk.sec edst
+      left "a copy that gave a copy the rekey's headers"
+      expect 0 "and undone again" -- "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
+      if diff -r -q -x restate-repository edst edst.before > /dev/null; then ok; else
+        fail "as it was"
+      fi
+      rm -rf esrc
       rm -rf edst.before
       # A repository the proxy's account cannot replace files in -- made
       # ready for machines only to add to, or protected (6.0): the rekey is

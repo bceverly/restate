@@ -2073,6 +2073,32 @@ DIR REPO` (or a `rekey` job's `drop_undo`): it still holds the session keys
 wrapped to the old ones. It refuses while any file is still wrapped to
 OpenPGP.
 
+**Packs' checksums.** Each pack has a `.sum` beside it, its digest and size
+as written, which `check --metadata-only` reads it against with no key. A
+rekey rewrites a pack's content, and from the release after 6.0.0.9 its
+`.sum` with it, wherever the content is replaced: here, by the proxy, by
+`--apply` and by `--undo`. An older rekey left the `.sum` saying what the
+pack was, so a keyless check took every rekeyed pack for a damaged one. A
+rekey run on the storage host writes those again: `sudo restate rekey
+--encrypt-to NEW.pub REPO` needs only the public key once every file is
+rekeyed, its dry run counts them, and its `--json` says `sums_rewritten`.
+`features` (both programs) say `rekey_sums`.
+
+**Copies made before the rekey.** A rekey changes only each file's head, so a
+copy made with `copy` before it holds the same data wrapped to the old keys.
+`copy` from the rekeyed repository brings it over: of the snapshot, its packs
+and the chunking key, each file the copy has already whose data is the
+source's gets the source's header in place of its key packets, as a rekey
+would put it, and a rekeyed index gets the source's signatures with it. It
+needs no secret key, and sends kilobytes. Through restate-proxy it opens a
+rekey session after the copy's, so the copy's grant needs `operations =
+rekey` and `rekey_to` for the new keys, and where its account cannot replace
+the files they are staged for `--apply`, as a rekey's are. Copy each of the
+source's snapshots to bring the whole copy over. Its `--json` says
+`rewrapped` and `staged`, and `features` says `copy_rewrap`. Before this a
+copy of a snapshot the copy had already was refused as "not the same
+snapshot".
+
 A key given with `--decrypt-with` is imported into a GnuPG home of restate's
 own, and libgcrypt 1.12.0 (Ubuntu 26.04's) cannot use an imported cv25519
 key -- the default kind -- reliably ([GnuPG T8094](https://dev.gnupg.org/T8094),
@@ -2233,7 +2259,8 @@ restate du /srv/restate/web01
   packs that are only partly needed.
 - **Copied without the keys.** `copy SNAPSHOT DEST` copies a snapshot and the
   packs it needs that `DEST` lacks, exactly as they are, so an encrypted
-  repository's copy is encrypted.
+  repository's copy is encrypted; from a rekeyed repository it gives what
+  `DEST` has already the rekey's headers (see "Encrypted repositories").
 - **Interrupted runs.** A capture cut off leaves only files that do not count
   yet -- a pack with no index, a snapshot directory under a temporary name.
   `check` reports them as left over, not as damage, and the next `prune`

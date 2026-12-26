@@ -507,6 +507,13 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
       that is a link or not a regular file, says so, and leaves it in place.
       `--apply` and `--undo` say "a link is not followed" of a directory of
       the staging they will not enter.
+    - From SysManage's question about copies: a rekey writes a pack's `.sum`
+      again with its content (an older one left it stale, which a keyless
+      check took for damage; `restate rekey` on the storage host repairs
+      it, `sums_rewritten`), and `copy` from a rekeyed repository gives what
+      the copy has already the source's headers and signatures, through the
+      proxy in a rekey session (`rewrapped`, `staged`). `features` says
+      `rekey_sums` and `copy_rewrap`.
 11. **FreeBSD's and OpenBSD's unattended restore** (built, at SysManage's
     request: its rebuild of a BSD machine stopped where the installer did).
     - `autoinstall` for FreeBSD and OpenBSD takes `--image-from`,

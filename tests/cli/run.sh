@@ -2039,6 +2039,7 @@ if usable gpg && usable gpgconf; then
   expect 0 "an OpenPGP repository to rekey" -- "$BIN" init -q --encrypt-to rkold.pub rkrepo
   expect 0 "captured into" -- \
     env XDG_CACHE_HOME="$WORK/rkcache" "$BIN" capture -q -r rtree --os=linux --encrypt-to rkold.pub -o rkrepo
+  expect 0 "copied before its rekey" -- env GNUPGHOME="$WORK/kgnupg-none" "$BIN" copy -q rkrepo rkreplica
   expect 0 "rekey --dry-run, with no key" -- \
     env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --dry-run --encrypt-to pq1.pub rkrepo
   contains "$OUT" "would rekey" "says how many files it would rekey"
@@ -2055,6 +2056,32 @@ if usable gpg && usable gpgconf; then
     env GNUPGHOME="$WORK/kgnupg-none" "$BIN" rekey --encrypt-to pq1.pub --decrypt-with rkold.sec rkrepo
   contains "$ERR" "rekeyed" "says what it rekeyed"
   check "the marker says it holds post-quantum sealed files" grep -qx post-quantum rkrepo/restate-repository
+  expect 0 "a check that reads no index finds the rekeyed packs whole" -- \
+    "$BIN" check --metadata-only rkrepo
+  contains "$ERR" "the repository is whole" "each pack's .sum written again with it"
+  expect 0 "copied again to the copy made before the rekey" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" "$BIN" copy --result rkcopy.json rkrepo rkreplica
+  contains "$ERR" "the headers rkrepo rekeyed them to" "gives the copy's files the rekey's headers"
+  # shellcheck disable=SC2016  # expanded by the sh it runs in
+  check "and says how many" sh -c 'grep -q "\"rewrapped\": [1-9]" rkcopy.json'
+  check "its marker says post-quantum too" grep -qx post-quantum rkreplica/restate-repository
+  expect 0 "the copy read whole with the post-quantum key alone" -- \
+    env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache8" \
+    "$BIN" check --read-all --decrypt-with pq1.sec rkreplica
+  contains "$ERR" "the repository is whole" "finds it whole"
+  expect 0 "and checked without a key" -- "$BIN" check --metadata-only rkreplica
+  expect 0 "copied once more" -- env GNUPGHOME="$WORK/kgnupg-none" "$BIN" copy rkrepo rkreplica
+  if printf '%s\n' "$ERR" | grep -q "the headers"; then fail "has nothing more to give"; else ok; fi
+  # What an older rekey left: a pack's .sum saying what its content was. A
+  # rekey on the storage host writes it again.
+  RKSUM="$(ls rkrepo/packs/*.sum | head -n 1)"
+  printf 'restate-sum 1\nsha256 %064d\nsize 1\n' 0 > "$RKSUM"
+  expect 3 "a .sum an older rekey left is taken for damage" -- "$BIN" check --metadata-only rkrepo
+  expect 0 "rekey --dry-run counts it" -- "$BIN" rekey --dry-run --encrypt-to pq1.pub rkrepo
+  contains "$OUT" ".sum would be written again" "as a .sum to write again"
+  expect 0 "rekey writes it again" -- "$BIN" rekey --json --encrypt-to pq1.pub rkrepo
+  contains "$OUT" '"sums_rewritten": 1' "and says so"
+  expect 0 "and the check finds it whole" -- "$BIN" check --metadata-only rkrepo
   # shellcheck disable=SC2016  # expanded by the sh it runs in
   check "every pack's index is sealed" sh -c 'for f in rkrepo/packs/*.idx; do dd if="$f" bs=7 count=1 2>/dev/null | grep -q rs-seal || exit 1; done'
   expect 0 "check --read-all with the post-quantum key alone" -- \
@@ -2120,6 +2147,17 @@ if usable gpg && usable gpgconf; then
     expect 0 "and it restores, trusting either key" -- \
       env GNUPGHOME="$WORK/kgnupg-none" XDG_CACHE_HOME="$WORK/rkcache6" \
       "$BIN" restore -q --decrypt-with pq1.sec --trusted-key signer.pub --root rksout rksig
+    # A copy made before the rekey, copied to again: its index given the
+    # rekey's header, and the signatures made again over it with it.
+    rm -rf rksigcopy && cp -a rksig.before rksigcopy
+    expect 0 "a signed copy made before the rekey, copied to again" -- \
+      env GNUPGHOME="$WORK/kgnupg-none" "$BIN" copy rksig rksigcopy
+    contains "$ERR" "the headers rksig rekeyed them to" "gives it the rekey's headers"
+    check "and the signatures made again" cmp "rksig/snapshots/$RKS/index.sig" \
+      "rksigcopy/snapshots/$RKS/index.sig"
+    expect 0 "which hold over its index" -- \
+      "$BIN" snapshots --json --trusted-key signer.pub --trusted-key dskey.pub rksigcopy
+    if printf '%s\n' "$OUT" | grep -q '"trusted": false'; then fail "every one trusted"; else ok; fi
     # What a rekey before 5.5 left: the signatures over the index as it was.
     # restate sign replaces a signature of its own key's that no longer holds.
     cp rksig.sig "rksig/snapshots/$RKS/index.sig"
@@ -2693,6 +2731,8 @@ contains "$OUT" '"post_quantum_marker": true' "the marker is told of post-quantu
 contains "$OUT" '"vm_spec": true' "machine --target vm describes the virtual machine"
 contains "$OUT" '"rekey_protected": true' "a rekey through the proxy of a protected repository"
 contains "$OUT" '"rekey_apply_dirs": true' "rekey --apply lifts a directory's flags too"
+contains "$OUT" '"rekey_sums": true' "a rekey writes a pack's .sum with it"
+contains "$OUT" '"copy_rewrap": true' "copy gives a copy the headers of a rekey"
 contains "$OUT" '"bsd_unattended": true' "FreeBSD's and OpenBSD's restore at the first boot"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"

@@ -1884,6 +1884,157 @@ static void count_kinds(const char *repo, size_t *pgp, size_t *rekeyed)
  * second run finds nothing left, and a run without the old key rekeys nothing
  * and leaves the marker as it was.
  */
+static int sums_match(const char *repo);
+static void storage_check(const char *repo, bool meta, const char *record,
+                          struct rs_repo_checked *c, char **errs);
+
+static void copy_rekeyed(const char *dir, const char *repo, const char *orig, size_t before)
+{
+    char                  *replica = rs_xasprintf("%s/replica", dir);
+    char                  *other = rs_xasprintf("%s/other", dir);
+    char                  *cmd;
+    char                  *errs = NULL;
+    char                  *packs;
+    DIR                   *d;
+    const struct dirent   *de;
+    struct rs_buf          err;
+    struct rs_repo        *r;
+    struct rs_repo_copied  copied;
+    struct rs_repo_checked c;
+    bool                   busy;
+
+    rs_buf_init(&err);
+    TEST_CASE("repo: a rekey writes each pack's .sum with it, so a keyless check holds");
+    CHECK(sums_match(repo) > 0);
+    storage_check(repo, true, NULL, &c, &errs);
+    CHECK_INT((int)c.packs_bad, 0);
+    rs_repo_checked_free(&c);
+    free(errs);
+    errs = NULL;
+
+    TEST_CASE("repo: copy to a copy made before the rekey gives its files the rekey's headers");
+    cmd = rs_xasprintf("rm -rf '%s' && cp -a '%s' '%s'", replica, orig, replica);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
+    CHECK(r != NULL);
+    CHECK(r && rs_repo_copy(r, NULL, replica, &copied, &busy, &err));
+    CHECK(copied.already);
+    CHECK_INT((int)copied.rewrapped, (int)before);
+    CHECK_INT((int)copied.staged, 0);
+    rs_repo_copied_free(&copied);
+    CHECK(marked_post_quantum(replica));
+    CHECK(sums_match(replica) > 0);
+    cmd = rs_xasprintf("diff -r -q '%s/packs' '%s/packs' > /dev/null && "
+                       "diff -r -q '%s/snapshots' '%s/snapshots' > /dev/null",
+                       repo, replica, repo, replica);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+
+    TEST_CASE("repo: copy again has nothing more to give");
+    CHECK(r && rs_repo_copy(r, NULL, replica, &copied, &busy, &err));
+    CHECK_INT((int)copied.rewrapped, 0);
+    rs_repo_copied_free(&copied);
+
+    TEST_CASE("repo: copy to one whose files are not the same data is refused");
+    cmd = rs_xasprintf("rm -rf '%s' && cp -a '%s' '%s'", other, orig, other);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    packs = rs_xasprintf("%s/packs", other);
+    d = opendir(packs);
+    while (d && (de = readdir(d)) != NULL)
+    {
+        size_t len = strlen(de->d_name);
+
+        if (len > 4 && strcmp(de->d_name + len - 4, ".idx") == 0)
+        {
+            /* Its last byte changed: the same length, other data. */
+            char *path = rs_xasprintf("%s/%s", packs, de->d_name);
+            FILE *f = fopen(path, "r+b");
+
+            if (f && fseek(f, -1, SEEK_END) == 0)
+            {
+                int ch = fgetc(f);
+
+                (void)fseek(f, -1, SEEK_END);
+                (void)fputc(ch ^ 0xff, f);
+            }
+            if (f)
+            {
+                (void)fclose(f);
+            }
+            free(path);
+        }
+    }
+    if (d)
+    {
+        (void)closedir(d);
+    }
+    free(packs);
+    rs_buf_reset(&err);
+    CHECK(r && !rs_repo_copy(r, NULL, other, &copied, &busy, &err));
+    CHECK_CONTAINS(err.data ? err.data : "", "there already, and not the same");
+    CHECK_INT((int)copied.rewrapped, 0);
+    rs_repo_copied_free(&copied);
+    if (r)
+    {
+        rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: a .sum an older rekey left stale is written again by a rekey here");
+    {
+        char                  *sum = NULL;
+        struct rs_repo_rekeyed k;
+        const char            *pqs[1];
+        char                  *pqpub = rs_xasprintf("%s/pq.pub", dir);
+
+        packs = rs_xasprintf("%s/packs", repo);
+        d = opendir(packs);
+        while (d && (de = readdir(d)) != NULL && !sum)
+        {
+            size_t len = strlen(de->d_name);
+
+            if (len > 4 && strcmp(de->d_name + len - 4, ".sum") == 0)
+            {
+                sum = rs_xstrdup(de->d_name);
+            }
+        }
+        if (d)
+        {
+            (void)closedir(d);
+        }
+        CHECK(sum != NULL);
+        if (sum)
+        {
+            put(packs, sum, "restate-sum 1\nsha256 "
+                            "0000000000000000000000000000000000000000000000000000000000000000\n"
+                            "size 1\n", 0644);
+        }
+        CHECK(sums_match(repo) < 0);
+        pqs[0] = pqpub;
+        r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+        CHECK(r && rs_repo_rekey(r, pqs, 1, true, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.resummed, 1);
+        rs_repo_rekeyed_free(&k);
+        CHECK(sums_match(repo) < 0);
+        CHECK(r && rs_repo_rekey(r, pqs, 1, false, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.resummed, 1);
+        CHECK_INT((int)k.files, 0);
+        rs_repo_rekeyed_free(&k);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+        CHECK(sums_match(repo) > 0);
+        free(sum);
+        free(packs);
+        free(pqpub);
+    }
+    rs_buf_free(&err);
+    free(other);
+    free(replica);
+}
+
 static void test_rekey(const char *top)
 {
     char                  *dir = rs_xasprintf("%s/rekey", top);
@@ -2043,6 +2194,7 @@ static void test_rekey(const char *top)
     {
         rs_repo_close(r);
     }
+    copy_rekeyed(dir, repo, orig, before);
 
     TEST_CASE("repo: restate-proxy puts a rekeyed snapshot's signature, keeping what it "
               "replaces");

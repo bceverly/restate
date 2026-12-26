@@ -3445,6 +3445,8 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     rs_jobj_u64(j, "signed_snapshots", k->signed_);
     rs_jobj_u64(j, "resigned", k->resigned);
     rs_jobj_u64(j, "signatures_dropped", k->dropped);
+    /* Packs' .sum files an older rekey left stale, written again. */
+    rs_jobj_u64(j, "sums_rewritten", k->resummed);
     if (o->dry_run)
     {
         rs_jobj_u64(j, "unkeyed_openpgp", k->unkeyed_openpgp);
@@ -3817,6 +3819,11 @@ int rs_cmd_rekey(const struct rs_options *o)
 
             (void)printf("would rekey %zu files, %s; %zu sealed to post-quantum keys already\n",
                          k.files, size.data, k.already);
+            if (k.resummed > 0)
+            {
+                (void)printf("  %zu packs' .sum would be written again: an older rekey left "
+                             "them saying what the packs were\n", k.resummed);
+            }
             if (k.signed_ > 0)
             {
                 (void)printf("  %zu signed snapshot%s would be %s\n", k.signed_,
@@ -3856,6 +3863,11 @@ int rs_cmd_rekey(const struct rs_options *o)
                               "ind%s it rewrote (--drop-signatures)\n", k.dropped,
                               k.dropped == 1 ? "" : "s", k.dropped == 1 ? "ex" : "exes");
             }
+        }
+        if (k.resummed > 0 && !o->dry_run)
+        {
+            (void)fprintf(stderr, "restate: wrote again the .sum of %zu packs, which an older "
+                          "rekey left saying what they were\n", k.resummed);
         }
         if (k.left > 0)
         {
@@ -4435,6 +4447,18 @@ int rs_cmd_copy(const struct rs_options *o)
                           copied.made ? ", made for it" : "", copied.packs_copied, size.data,
                           copied.packs_there);
         }
+        if (copied.rewrapped > 0)
+        {
+            (void)fprintf(stderr, "restate: and gave %zu files %s had already the headers %s "
+                          "rekeyed them to\n", copied.rewrapped, o->args[1], dir);
+        }
+        if (copied.staged > 0)
+        {
+            (void)fprintf(stderr, "restate: and %zu more staged by %s's restate-proxy, whose "
+                          "account cannot replace them: on its storage host, as root, restate "
+                          "rekey --apply STAGING/CLIENT/" RS_REKEY_APPLY_DIR " REPO puts them "
+                          "in place\n", copied.staged, o->args[1]);
+        }
         rs_buf_free(&size);
     }
     res = rs_jobj_add(rs_result(), "copy");
@@ -4447,9 +4471,12 @@ int rs_cmd_copy(const struct rs_options *o)
     rs_jobj_u64(res, "packs_copied", copied.packs_copied);
     rs_jobj_u64(res, "packs_there", copied.packs_there);
     rs_jobj_u64(res, "bytes", copied.bytes);
-    log_outcome(o, status, began, "from=%s to=%s snapshot=%s packs_copied=%zu bytes=%" PRIu64,
+    rs_jobj_u64(res, "rewrapped", copied.rewrapped);
+    rs_jobj_u64(res, "staged", copied.staged);
+    log_outcome(o, status, began,
+                "from=%s to=%s snapshot=%s packs_copied=%zu bytes=%" PRIu64 " rewrapped=%zu",
                 dir, o->args[1], copied.name ? copied.name : "-", copied.packs_copied,
-                copied.bytes);
+                copied.bytes, copied.rewrapped);
     rs_repo_copied_free(&copied);
     rs_repo_close(r);
     rs_buf_free(&err);
@@ -5183,6 +5210,12 @@ int rs_cmd_features(const struct rs_options *o)
      * directory a file is in (protect's on a snapshot's) as well as its
      * own, and read what the proxy staged never through a link or a FIFO. */
     rs_jobj_bool(&doc, "rekey_apply_dirs", true);
+    /* After 6.0.0.9, a rekey writes a pack's .sum again with its content
+     * (one an older rekey left stale, a rekey on the storage host writes
+     * again: sums_rewritten), and copy from a rekeyed repository gives the
+     * copy's files it had already the source's headers (rewrapped). */
+    rs_jobj_bool(&doc, "rekey_sums", true);
+    rs_jobj_bool(&doc, "copy_rewrap", true);
     /* After 6.0.0.2, autoinstall for FreeBSD and OpenBSD takes --image-from,
      * --image-at and --first-boot: the restore runs at the new system's first
      * boot (bsdrebuild.h); --site-set writes OpenBSD's site set for it, and
