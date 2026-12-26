@@ -99,6 +99,9 @@ void test_bsd(void)
         parts = rs_jobject_get(&disks->items[3], "partitions");
         CHECK_STR(rs_jobject_str(&parts->items[1], "label"), "netbsd-root");
         CHECK(rs_jobject_get(&disks->items[4], "table") == NULL);
+        rs_bsd_set_outer(&m, "gpt");
+        CHECK(rs_jobject_get(&disks->items[4], "table") == NULL);
+        rs_bsd_set_outer(&m, NULL);
 
         rs_bsd_add_mount(&m, "/", "/dev/sd0a", "ffs", 1000, 400);
         rs_bsd_add_mount(&m, "/mnt/nas", "nas:/export", "nfs", 1000, 400);
@@ -108,6 +111,41 @@ void test_bsd(void)
         CHECK(rs_jobject_get(&m, "mounts")->n == 2);
         CHECK(rs_jobject_get(&rs_jobject_get(&m, "mounts")->items[0], "used")->u == 400);
         CHECK(rs_jobject_get(&rs_jobject_get(&m, "mounts")->items[1], "size") == NULL);
+    }
+
+    TEST_CASE("bsd: OpenBSD's disklabel, in a GPT or an MBR");
+    {
+        static const unsigned char efi[8] = { 'E', 'F', 'I', ' ', 'P', 'A', 'R', 'T' };
+        unsigned char              head[8192];
+        struct rs_jval             one;
+        static const struct rs_bsd_part a[] = { { "sd0a", 1, 0, 1, "4.2BSD", NULL } };
+
+        memset(head, 0, sizeof(head));
+        CHECK(rs_bsd_outer_table(NULL, 0, 512) == NULL);
+        CHECK(rs_bsd_outer_table(head, 511, 512) == NULL);
+        CHECK(rs_bsd_outer_table(head, 1024, 512) == NULL);     /* no signature */
+        head[510] = 0x55;
+        head[511] = 0xaa;
+        head[446 + 4] = 0xa6;                                    /* OpenBSD's MBR partition */
+        CHECK_STR(rs_bsd_outer_table(head, 1024, 512), "mbr");
+        head[446 + 16 * 3 + 4] = 0xee;                           /* protective, no header */
+        CHECK(rs_bsd_outer_table(head, 1024, 512) == NULL);
+        memcpy(head + 512, efi, sizeof(efi));
+        CHECK_STR(rs_bsd_outer_table(head, 1024, 512), "gpt");
+        CHECK(rs_bsd_outer_table(head, 515, 512) == NULL);      /* the header cut short */
+        CHECK(rs_bsd_outer_table(head, 8192, 4096) == NULL);    /* 4K sectors: not at 512 */
+        memcpy(head + 4096, efi, sizeof(efi));
+        CHECK_STR(rs_bsd_outer_table(head, 8192, 4096), "gpt");
+        CHECK(rs_bsd_outer_table(head, 1024, 256) == NULL);
+
+        memset(&one, 0, sizeof(one));
+        rs_jval_set_object(&one);
+        rs_bsd_set_outer(&one, "gpt");                           /* no disks yet */
+        rs_bsd_add_disk(&one, "sd0", 1024, 512, "disklabel", a, 1);
+        rs_bsd_set_outer(&one, "mbr");
+        CHECK_STR(rs_jobject_str(rs_jobject_get(&rs_jobject_get(&one, "disks")->items[0],
+                                                "table"), "outer"), "mbr");
+        rs_jval_free(&one);
     }
 
     TEST_CASE("bsd: a BSD layout is a layout, and a build sheet says what it is for");

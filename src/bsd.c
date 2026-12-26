@@ -402,6 +402,50 @@ void rs_bsd_add_disk(struct rs_jval *machine, const char *name, uint64_t size, u
     }
 }
 
+const char *rs_bsd_outer_table(const unsigned char *head, size_t n, uint64_t sector)
+{
+    bool   protective = false;
+    size_t i;
+
+    if (!head || n < 512 || head[510] != 0x55 || head[511] != 0xaa)
+    {
+        return NULL;
+    }
+    for (i = 0; i < 4; i++)
+    {
+        protective = protective || head[446 + 16 * i + 4] == 0xee;
+    }
+    if (!protective)
+    {
+        return "mbr";
+    }
+    if (sector >= 512 && sector <= n - 8 && memcmp(head + sector, "EFI PART", 8) == 0)
+    {
+        return "gpt";
+    }
+    return NULL;
+}
+
+void rs_bsd_set_outer(struct rs_jval *machine, const char *outer)
+{
+    struct rs_jval *disks = array_member(machine, "disks");
+    struct rs_jval *d;
+    size_t          i;
+
+    if (!outer || disks->n == 0)
+    {
+        return;
+    }
+    d = &disks->items[disks->n - 1];
+    for (i = 0; i < d->n; i++)
+    {
+        if (strcmp(d->keys[i], "table") == 0 && d->items[i].type == RS_JOBJECT)
+        {
+            rs_jobj_str(&d->items[i], "outer", outer);
+        }
+    }
+}
+
 void rs_bsd_add_mount(struct rs_jval *machine, const char *on, const char *from,
                       const char *type, uint64_t size, uint64_t used)
 {
@@ -714,6 +758,9 @@ static void disklabel_disk(struct rs_jval *machine, const char *name)
     int                fd = open(path, O_RDONLY | O_CLOEXEC);
     uint64_t           sector;
     uint64_t           size;
+#if defined(__OpenBSD__)
+    const char        *outer;
+#endif
 
     free(path);
     if (fd < 0 || ioctl(fd, DIOCGDINFO, &dl) != 0)
@@ -729,8 +776,23 @@ static void disklabel_disk(struct rs_jval *machine, const char *name)
         }
         return;
     }
-    (void)close(fd);
     sector = dl.d_secsize;
+#if defined(__OpenBSD__)
+    /* Whether the label is in a GPT or an MBR partition, from the disk's
+     * own first sectors: an EFI system partition, or none, says nothing of
+     * it for certain. */
+    {
+        unsigned char head[8192];
+        ssize_t       got = -1;
+
+        if (sector >= 512 && sector <= sizeof(head) / 2)
+        {
+            got = pread(fd, head, (size_t)sector * 2, 0);
+        }
+        outer = got > 0 ? rs_bsd_outer_table(head, (size_t)got, sector) : NULL;
+    }
+#endif
+    (void)close(fd);
 #if defined(__OpenBSD__)
     size = (uint64_t)DL_GETDSIZE(&dl) * sector;
 #else
@@ -762,6 +824,7 @@ static void disklabel_disk(struct rs_jval *machine, const char *name)
     }
     rs_bsd_add_disk(machine, name, size, sector, "disklabel", parts, n);
 #if defined(__OpenBSD__)
+    rs_bsd_set_outer(machine, outer);
     /* What OpenBSD's /etc/fstab names the disk by: 3eb7f9d8cd4f05ee.a. */
     {
         struct rs_jval *disks = array_member(machine, "disks");
@@ -775,6 +838,7 @@ static void disklabel_disk(struct rs_jval *machine, const char *name)
         {
             rs_jobj_str(&disks->items[disks->n - 1], "duid", duid);
         }
+
     }
 #endif
 }

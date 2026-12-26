@@ -49,6 +49,19 @@ struct rs_bsd_part {
 void rs_bsd_add_disk(struct rs_jval *machine, const char *name, uint64_t size, uint64_t sector,
                      const char *table, const struct rs_bsd_part *parts, size_t n);
 
+/*
+ * What an OpenBSD disklabel sits in, from the disk's first two sectors as
+ * read (`n` bytes from the start, sectors of `sector` bytes): "gpt" for a
+ * protective MBR (type 0xEE) with a GPT header ("EFI PART") after it, "mbr"
+ * for an MBR without one, or NULL where neither can be told -- too little
+ * read, no MBR signature, or a protective MBR with no GPT header.
+ */
+const char *rs_bsd_outer_table(const unsigned char *head, size_t n, uint64_t sector);
+
+/* The last disk added: its table says it sits in `outer` ("gpt", "mbr");
+ * nothing where `outer` is NULL. */
+void rs_bsd_set_outer(struct rs_jval *machine, const char *outer);
+
 /* One mounted filesystem, added to the description's mounts if it is one
  * that holds data (not devfs, procfs, a tmpfs ...). */
 void rs_bsd_add_mount(struct rs_jval *machine, const char *on, const char *from,

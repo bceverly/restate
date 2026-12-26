@@ -6,15 +6,20 @@
 # Install restate's macOS package as a user would, check it, and remove it
 # with its own uninstall, as the release does on a clean runner:
 #
-#   sudo scripts/verify-macos-pkg.sh restate-VERSION-macos-universal.pkg [ARCHS]
+#   sudo scripts/verify-macos-pkg.sh restate-VERSION-macos-universal.pkg [ARCHS [signed]]
 #
 # ARCHS, "arm64 x86_64" for the release's, is what each program must hold.
+# "signed": the package must be signed with a Developer ID Installer
+# identity and carry Apple's notarization ticket, and each program be signed
+# with a Developer ID Application identity and the hardened runtime
+# (scripts/macos-sign.sh); its designated requirement is printed.
 # It refuses a Mac with restate in /usr/local/sbin already, since removing
 # the package would take that one too.
 set -eu
 
 PKG="${1:?usage: verify-macos-pkg.sh PACKAGE [ARCHS]}"
 WANT_ARCHS="${2:-}"
+SIGNED="${3:-}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION")"
 PREFIX=/usr/local
@@ -26,6 +31,15 @@ die() { printf '  \033[91m✗\033[0m %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run it as root (sudo)"
 [ -f "$PKG" ] || die "no such package: $PKG"
 [ ! -e "$PREFIX/sbin/restate" ] || die "$PREFIX/sbin/restate is there already"
+
+if [ "$SIGNED" = signed ]; then
+  pkgutil --check-signature "$PKG" | grep -q 'Developer ID Installer: ' ||
+    die "$PKG is not signed with a Developer ID Installer identity"
+  xcrun stapler validate "$PKG" > /dev/null || die "$PKG has no valid notarization ticket"
+  spctl --assess --type install "$PKG" 2> /dev/null ||
+    die "Gatekeeper refuses $PKG: $(spctl --assess -vv --type install "$PKG" 2>&1)"
+  ok "signed with a Developer ID, notarized, and Gatekeeper accepts it"
+fi
 
 # What is there already is left as it was: /usr/local's owner and mode (a
 # Homebrew's, on an Intel Mac) among them.
@@ -74,6 +88,19 @@ for p in restate restate-proxy; do
       die "$p ($a) is not signed: Full Disk Access could never be given to it"
   done
 done
+if [ "$SIGNED" = signed ]; then
+  for p in restate restate-proxy; do
+    info="$(codesign -d -vv "$PREFIX/sbin/$p" 2>&1)"
+    printf '%s\n' "$info" | grep -q '^Authority=Developer ID Application: ' ||
+      die "$p is not signed with a Developer ID Application identity"
+    printf '%s\n' "$info" | grep -q 'flags=.*runtime' ||
+      die "$p is not signed with the hardened runtime"
+    printf '%s\n' "$info" | grep -q '^Timestamp=' || die "$p's signature has no timestamp"
+    # What a Full Disk Access or other privacy grant is checked against.
+    printf '  %s: ' "$p"
+    codesign -d -r- "$PREFIX/sbin/$p" 2>&1 | sed -n 's/^designated => //p'
+  done
+fi
 held="${WANT_ARCHS:-$(uname -m)}"
 ok "each holds $held, signed, and loads only macOS's libraries"
 

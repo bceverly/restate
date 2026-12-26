@@ -17,6 +17,9 @@
 #   no-runner     not in the release yet: GitHub had no macOS runner for it
 #   build-failed  not in the release yet: its build failed
 #   tests-failed  not in this release: restate's tests failed on macOS
+#
+# MACOS_SIGNED=yes (the repository variable the release passes) says the
+# package is signed with restate's Developer ID and notarized by Apple.
 
 set -eu
 
@@ -30,10 +33,15 @@ usage() {
 }
 
 install_text() {
+  if [ "${MACOS_SIGNED:-}" = yes ]; then
+    how="signed with restate's Developer ID and notarized by Apple"
+  else
+    how="unsigned: the checksums and the attestation vouch for it"
+  fi
   cat <<EOF
 Install on macOS 15 or later, Apple silicon or Intel, from the
-package here (unsigned: the checksums and the attestation vouch for
-it), which puts restate and restate-proxy in /usr/local/sbin, root's:
+package here ($how), which puts restate and restate-proxy in
+/usr/local/sbin, root's:
 
     sudo installer -pkg restate-$1-macos-universal.pkg -target /
 
@@ -93,8 +101,10 @@ if [ "$1" = replace ]; then
     exit 1
   }
   NEW=$(note added "$3")
-  awk -v b="$BEGIN" -v e="$END" -v new="$NEW" '
-    $0 == b { print new; skip = 1; next }
+  # Through the environment, not -v: -v would take its backslashes as
+  # escapes.
+  NEW="$NEW" awk -v b="$BEGIN" -v e="$END" '
+    $0 == b { print ENVIRON["NEW"]; skip = 1; next }
     skip && $0 == e { skip = 0; next }
     !skip { print }
   ' "$FILE" > "$FILE.new"

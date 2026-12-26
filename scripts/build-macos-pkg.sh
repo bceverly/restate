@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Bryan C. Everly
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# restate's macOS installer package, unsigned, in two steps:
+# restate's macOS installer package, in two steps:
 #
 #   scripts/build-macos-pkg.sh stage DIR
 #       build restate and restate-proxy for this Mac's processor and install
@@ -26,15 +26,24 @@
 # from its source (scripts/openssl.sh) -- so the package needs nothing of
 # Homebrew's to build or to run, and nothing beyond the system's C library.
 #
-# The package is not signed: an Apple Developer ID would be one more secret
-# for the release to keep. The programs in it are, ad hoc, each half of each
-# universal binary: lipo keeps only the arm64 half's linker signature and
-# the x86_64 half has none, and a program not signed whole can never be
-# given Full Disk Access -- macOS records a cdhash for it that matches
-# neither half. An ad-hoc signature is new with every build, so an upgrade
-# needs its Full Disk Access entry removed and added again. `sudo installer -pkg FILE -target /` installs it
-# all the same; the release's checksums and its signed build-provenance
-# attestation vouch for it. Everything in it is root's, which is what lets
+# Signed with restate's Apple Developer ID where RESTATE_SIGN_APP and
+# RESTATE_SIGN_INSTALLER name the identities (and RESTATE_KEYCHAIN the
+# keychain holding them: scripts/macos-sign.sh setup, on the release's
+# runner): each program with the hardened runtime and a timestamp, as
+# notarization requires, and the package with productsign. A Developer ID
+# signature's designated requirement is the same in every release, so Full
+# Disk Access given to restate stays given across upgrades.
+#
+# Without them -- `make macos-pkg`, or a release with no signing secrets --
+# the package is unsigned, and the programs in it are signed ad hoc, each
+# half of each universal binary: lipo keeps only the arm64 half's linker
+# signature and the x86_64 half has none, and a program not signed whole can
+# never be given Full Disk Access -- macOS records a cdhash for it that
+# matches neither half. An ad-hoc signature is new with every build, so an
+# upgrade needs its Full Disk Access entry removed and added again.
+# `sudo installer -pkg FILE -target /` installs it all the same; the
+# release's checksums and its signed build-provenance attestation vouch for
+# it. Everything in it is root's, which is what lets
 # restate, run as root, run its own hooks. /usr/local/libexec/restate/uninstall
 # removes it: macOS's installer has no way to.
 set -eu
@@ -77,6 +86,22 @@ stage() {
   ok "staged in $dir"
 }
 
+# A program signed with the Developer ID, or ad hoc without one.
+sign_program() {
+  if [ -n "${RESTATE_SIGN_APP:-}" ]; then
+    if [ -n "${RESTATE_KEYCHAIN:-}" ]; then
+      set -- "$1" "$2" --keychain "$RESTATE_KEYCHAIN"
+    fi
+    file="$1"
+    ident="$2"
+    shift 2
+    codesign --force --sign "$RESTATE_SIGN_APP" "$@" --options runtime --timestamp \
+      --identifier "$ident" "$file" || die "codesign failed on $file"
+  else
+    codesign --force --sign - --identifier "$2" "$1" || die "codesign failed on $1"
+  fi
+}
+
 package() {
   out="$(absolute "$1")"
   shift
@@ -101,9 +126,8 @@ package() {
     # shellcheck disable=SC2086  # the paths have no spaces: mktemp's and ours
     lipo -create $slices -output "$root$PREFIX/sbin/$prog"
     chmod 0755 "$root$PREFIX/sbin/$prog"
-    # Each half signed, ad hoc, so Full Disk Access can be given to it.
-    codesign --force --sign - --identifier "$ID.$prog" "$root$PREFIX/sbin/$prog" ||
-      die "codesign failed on $prog"
+    # Signed whole, so Full Disk Access can be given to it.
+    sign_program "$root$PREFIX/sbin/$prog" "$ID.$prog"
     archs="$(lipo -archs "$root$PREFIX/sbin/$prog")"
   done
   case "$archs" in
@@ -129,7 +153,19 @@ package() {
     die "pkgbuild's PackageInfo has no overwrite-permissions to turn off"
   mv "$work/PackageInfo" "$work/expanded/PackageInfo"
   rm -f "$out/$name.pkg"
-  pkgutil --flatten "$work/expanded" "$out/$name.pkg"
+  pkgutil --flatten "$work/expanded" "$work/flat.pkg"
+  if [ -n "${RESTATE_SIGN_INSTALLER:-}" ]; then
+    if [ -n "${RESTATE_KEYCHAIN:-}" ]; then
+      set -- --keychain "$RESTATE_KEYCHAIN"
+    else
+      set --
+    fi
+    productsign --sign "$RESTATE_SIGN_INSTALLER" "$@" --timestamp "$work/flat.pkg" \
+      "$out/$name.pkg" > /dev/null || die "productsign failed"
+    ok "the package signed as $RESTATE_SIGN_INSTALLER"
+  else
+    mv "$work/flat.pkg" "$out/$name.pkg"
+  fi
   # The same files, for those who would rather not run an installer: tar
   # them out as root with -p, from /.
   ( cd "$root" && tar --uid 0 --gid 0 -czf "$out/$name.tar.gz" usr private )

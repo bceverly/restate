@@ -291,7 +291,7 @@ static void openbsd_cases(void)
     CHECK_CONTAINS(s, "    DISK2=sd2 ");
     CHECK_CONTAINS(s, "# sd1: nothing of the system's on it -- left alone");
     CHECK_CONTAINS(s, "fdisk -gy -b 532544 \"$DISK1\"");
-    CHECK_CONTAINS(s, "fdisk -iy \"$DISK2\"");
+    CHECK_CONTAINS(s, "fdisk -iy \"$DISK2\"    # MBR, as it was, with no EFI system partition");
     CHECK_CONTAINS(s, "    /                        1024M\n    swap                     512M\n"
                       "    /tmp                     2048M\n    /var                     4096M\n");
     CHECK_CONTAINS(s, "disklabel -w -A -T \"/tmp/$DISK1.layout\" \"$DISK1\"");
@@ -508,6 +508,35 @@ static void autoinstall_cases(void)
     free(s);
     free(why);
     free(fx);
+
+    TEST_CASE("bsdsheet: OpenBSD's GPT or MBR, as recorded, not as an ESP suggests");
+    {
+        char *mbr = with(openbsd, "\"disklabel\"}, \"duid\"",
+                         "\"disklabel\", \"outer\": \"mbr\"}, \"duid\"");
+        char *both = with(mbr, "8589934592, \"table\": {\"type\": \"disklabel\"}",
+                          "8589934592, \"table\": {\"type\": \"disklabel\", \"outer\": \"gpt\"}");
+
+        s = sheet(both, RS_TARGET_SAME, NULL, NULL);
+        CHECK_CONTAINS(s, "fdisk -iy -b 532544 \"$DISK1\"    # MBR, and an EFI system partition");
+        CHECK_CONTAINS(s, "fdisk -gy \"$DISK2\"    # GPT, as it was, with no EFI system partition");
+        free(s);
+        CHECK(autoinst(mbr, RS_TARGET_SAME, NULL, &s, &why));
+        CHECK_CONTAINS(s, "(O)penBSD area or (E)dit = W\n");
+        free(s);
+        free(why);
+        fx = with(openbsd, "\"disklabel\"}, \"duid\"",
+                  "\"disklabel\", \"outer\": \"gpt\"}, \"duid\"");
+        free(mbr);
+        mbr = with(fx, "\"type\": \"MSDOS\", \"content\": {\"type\": \"vfat\"}",
+                   "\"type\": \"unused\"");
+        CHECK(autoinst(mbr, RS_TARGET_SAME, NULL, &s, &why));
+        CHECK_CONTAINS(s, "(O)penBSD area or (E)dit = G\n");
+        free(s);
+        free(why);
+        free(fx);
+        free(mbr);
+        free(both);
+    }
 
     TEST_CASE("bsdsheet: what autoinstall will not write for a BSD");
     CHECK(!autoinst(netbsd, RS_TARGET_SAME, NULL, &s, &why));

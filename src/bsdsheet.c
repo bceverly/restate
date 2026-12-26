@@ -50,6 +50,7 @@ struct bdisk {
     uint64_t    sector;
     const char *table;       /* "gpt", "dos", "disklabel" */
     const char *duid;        /* OpenBSD's */
+    const char *outer;       /* OpenBSD's: the "gpt" or "mbr" its disklabel is in */
     bool        used;        /* something of the system's is on it */
     bool        supported;   /* a partition table this writes commands for */
     unsigned    var;         /* $DISKn, numbered among the used */
@@ -208,6 +209,33 @@ static bool is_swap(const struct bpart *p)
     return eq(p->fs, "swap");
 }
 
+/* The EFI system partition on disk `d`, the first if more, or NULL. */
+static const struct bpart *esp_on(const struct bs *b, size_t d)
+{
+    size_t i;
+
+    for (i = 0; i < b->nparts; i++)
+    {
+        if (b->parts[i].disk == d && is_esp(&b->parts[i]))
+        {
+            return &b->parts[i];
+        }
+    }
+    return NULL;
+}
+
+/* Whether OpenBSD disk `d` was GPT: as recorded at capture, from the disk's
+ * own first sectors; in a description made before that was recorded, as an
+ * EFI system partition on it suggests. */
+static bool openbsd_gpt(const struct bs *b, size_t d)
+{
+    if (eq(b->disks[d].outer, "gpt") || eq(b->disks[d].outer, "mbr"))
+    {
+        return eq(b->disks[d].outer, "gpt");
+    }
+    return esp_on(b, d) != NULL;
+}
+
 /* Whether the /etc/fstab or mount table's `spec` names partition `p`. */
 static bool names_part(const struct bs *b, const char *spec, const struct bpart *p)
 {
@@ -308,6 +336,7 @@ static void collect(struct bs *b)
         disk->sector = v && v->type == RS_JINT && v->u ? v->u : 512;
         disk->table = rs_jobject_str(rs_jobject_get(d, "table"), "type");
         disk->duid = rs_jobject_str(d, "duid");
+        disk->outer = rs_jobject_str(rs_jobject_get(d, "table"), "outer");
         for (j = 0; j < parts->n; j++)
         {
             const struct rs_jval *pj = &parts->items[j];
@@ -981,24 +1010,20 @@ static void gpart(struct bs *b, size_t d)
 static void openbsd_label(struct bs *b, size_t d)
 {
     const struct bdisk *disk = &b->disks[d];
-    const struct bpart *esp = NULL;
+    const struct bpart *esp = esp_on(b, d);
+    bool                gpt = openbsd_gpt(b, d);
     size_t              i;
     char                next = 'a';
 
-    for (i = 0; i < b->nparts; i++)
-    {
-        if (b->parts[i].disk == d && is_esp(&b->parts[i]) && !esp)
-        {
-            esp = &b->parts[i];
-        }
-    }
     if (esp)
     {
-        say(b, "    fdisk -gy -b %" PRIu64 " \"$DISK%u\"    # GPT, and an EFI system partition "
-            "as it had (%s)", esp->size / 512, disk->var, esp->name);
+        say(b, "    fdisk -%cy -b %" PRIu64 " \"$DISK%u\"    # %s, and an EFI system partition "
+            "as it had (%s)", gpt ? 'g' : 'i', esp->size / 512, disk->var, gpt ? "GPT" : "MBR",
+            esp->name);
     } else
     {
-        say(b, "    fdisk -iy \"$DISK%u\"    # MBR: it had no EFI system partition", disk->var);
+        say(b, "    fdisk -%cy \"$DISK%u\"    # %s, as it was, with no EFI system partition",
+            gpt ? 'g' : 'i', disk->var, gpt ? "GPT" : "MBR");
     }
     say(b, "    cat > \"/tmp/$DISK%u.layout\" <<'RESTATE_END'", disk->var);
     for (i = 0; i < b->nparts; i++)
@@ -2192,7 +2217,6 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     const char         *host = rs_jobject_str(b->sys, "hostname");
     const char         *zone = rs_jobject_str(b->sys, "timezone");
     const struct bdisk *root = NULL;
-    const struct bpart *esp = NULL;
     const struct bpart *grow = NULL;
     char               *def;
     size_t              i;
@@ -2210,13 +2234,6 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
         rs_buf_addstr(err, "no disk holds / in this description, and autoinstall(8) has to be "
                            "told the root disk");
         return false;
-    }
-    for (i = 0; i < b->nparts; i++)
-    {
-        if (&b->disks[b->parts[i].disk] == root && is_esp(&b->parts[i]))
-        {
-            esp = &b->parts[i];
-        }
     }
     for (i = 0; i < b->ndisks; i++)
     {
@@ -2283,7 +2300,7 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     rs_buf_addf(b->out, "Which disk is the root disk = %s\n", def);
     free(def);
     rs_buf_addf(b->out, "Use (W)hole disk MBR, whole disk (G)PT, (O)penBSD area or (E)dit = %s\n",
-                esp ? "G" : "W");
+                openbsd_gpt(b, (size_t)(root - b->disks)) ? "G" : "W");
     line(b->out, "Use (A)uto layout, (E)dit auto layout, or create (C)ustom layout = a");
     rs_buf_addf(b->out, "URL to autopartitioning template for disklabel = "
                 "http://CHANGE-ME/%s.disklabel\n", host ? host : "the");

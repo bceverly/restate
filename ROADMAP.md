@@ -531,6 +531,11 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
       note) and the target processor's.
     - `features` says `bsd_unattended`. NetBSD (sysinst reads no answers)
       and macOS stay on the build sheet for now.
+    - From SysManage's lab: an OpenBSD disk's description records whether
+      its disklabel is in a GPT or an MBR (`table.outer`, `gpt` or `mbr`),
+      read from the disk's first sectors at capture, so the build sheet's
+      `fdisk` and install.conf's whole-disk answer no longer guess from an
+      EFI system partition (an older capture still does).
 
 ## Done — 0.1
 

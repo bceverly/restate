@@ -1215,7 +1215,9 @@ own terms, from its installer's shell. FreeBSD's: `gpart` with the GPT labels
 kept, `geli` under what was encrypted, `newfs` for UFS or the ZFS pool and the
 datasets that were mounted (the one at `/` its bootfs), then the memstick's
 distribution sets unpacked into `/mnt`, the boot code or EFI loader, and
-enough of `/etc` to boot. OpenBSD's: `fdisk`, and the disklabel from an
+enough of `/etc` to boot. OpenBSD's: `fdisk`, GPT or MBR as the disk was
+(read from its first sectors at capture; from an older capture, GPT where it
+had an EFI system partition), and the disklabel from an
 autoallocation template of the sizes it had (`disklabel -A -T`); then the
 installer, keeping that label and given each partition's mount point, does
 the rest. NetBSD's: `gpt` with the wedges' names kept, `newfs`, and the sets
@@ -3026,9 +3028,13 @@ sudo installer -pkg restate-VERSION-macos-universal.pkg -target /
 It puts `restate` and `restate-proxy` in `/usr/local/sbin`, their manuals in
 section 8 and the hooks in `/usr/local/libexec/restate/hooks`, all of them
 root's, as restate, run as root, requires of what it runs; nothing of
-Homebrew's is needed. It is not signed by an Apple Developer ID -- the
-release's checksums and attestation vouch for it -- which `installer` takes
-as it is; only opening a downloaded one in the Finder asks first.
+Homebrew's is needed. Once the release has restate's Apple Developer ID
+(see "Releasing"), the package and the programs in it are signed with it and
+notarized by Apple, so Gatekeeper accepts them, and Full Disk Access given to
+restate stays given across upgrades; until then the package is unsigned --
+the release's checksums and attestation vouch for it -- which `installer`
+takes as it is, only opening a downloaded one in the Finder asks first, and
+an upgrade needs restate's Full Disk Access entry removed and added again.
 `sudo /usr/local/libexec/restate/uninstall` removes it, leaving what is
 yours in `/etc/restate`. The same files are attached as
 `restate-VERSION-macos-universal.tar.gz`, to unpack as root from `/`, and
@@ -3410,6 +3416,19 @@ published release, with its own lines in `SHA256SUMS`, its own attestation
 notes, which say until then that it is still to come. If restate's tests
 ran on macOS and failed, the release has no macOS package, and its notes say
 so. Every other job must pass, as before.
+
+The macOS package is signed and notarized when the repository variable
+`MACOS_SIGNED` is `yes`, with these secrets: `APPLE_DEVID_APP_P12` and
+`APPLE_DEVID_INSTALLER_P12` (the Developer ID Application and Developer ID
+Installer certificates, each exported with its private key as a `.p12`,
+base64), `APPLE_P12_PASSWORD` (the password both were exported with), and an
+App Store Connect API key for the notary service: `APPLE_NOTARY_KEY_P8` (the
+`AuthKey_ID.p8` file as Apple gave it, or base64), `APPLE_NOTARY_KEY_ID` and
+`APPLE_NOTARY_ISSUER_ID`; `APPLE_TEAM_ID`, if given, is the team the
+certificates must be issued to. These are the names SysManage's releases use,
+so the same values serve both. With the variable set, a missing secret or a
+notarization Apple refuses fails the macOS package, rather than publish it
+unsigned; with it unset, the package is unsigned.
 
 Check a release's files with:
 

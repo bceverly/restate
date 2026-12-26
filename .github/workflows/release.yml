@@ -28,9 +28,11 @@
 #            (packaging/arch/PKGBUILD.in, scripts/build-arch.sh,
 #            scripts/verify-arch.sh)
 #   macos    restate and restate-proxy built on arm64 and on x86_64 macOS,
-#            made one universal binary each, in an unsigned installer
-#            package and a tarball, installed, checked and removed
-#            (scripts/build-macos-pkg.sh, scripts/verify-macos-pkg.sh);
+#            made one universal binary each, in an installer package
+#            (signed and notarized where vars.MACOS_SIGNED is yes) and a
+#            tarball, installed, checked and removed
+#            (scripts/build-macos-pkg.sh, scripts/macos-sign.sh,
+#            scripts/verify-macos-pkg.sh);
 #            waited for 40 minutes at most, as GitHub's macOS runners run
 #            short, and none at all if restate's tests failed on macOS
 #   windows  restate.exe for x86_64 and aarch64, cross-compiled from the
@@ -766,8 +768,8 @@ jobs:
   # macOS: restate and restate-proxy built from the tarball on each processor
   # macOS runs on -- restate-proxy with Homebrew's OpenSSL linked statically,
   # so nothing of Homebrew's is needed to run it -- then, on one runner, each
-  # made one universal binary of the two, in an unsigned installer package
-  # and a tarball, installed, checked and removed (scripts/build-macos-pkg.sh,
+  # made one universal binary of the two, in an installer package and a
+  # tarball, installed, checked and removed (scripts/build-macos-pkg.sh,
   # scripts/verify-macos-pkg.sh). macos-15, not macos-latest (2026-11-10):
   # the macos-latest pool has gone short of capacity.
   macos-stage:
@@ -814,13 +816,26 @@ jobs:
           retention-days: 5
           if-no-files-found: error
 
+  #
+  # Signed and notarized where the repository variable MACOS_SIGNED is yes
+  # (scripts/macos-sign.sh): the Developer ID certificates in a keychain of
+  # the job's own, each program signed with the hardened runtime, the
+  # package with productsign, sent to Apple's notary service and its ticket
+  # stapled, then checked as signed. The secrets: APPLE_DEVID_APP_P12,
+  # APPLE_DEVID_INSTALLER_P12, APPLE_P12_PASSWORD, APPLE_NOTARY_KEY_P8,
+  # APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER_ID, and APPLE_TEAM_ID if the
+  # certificates are to be checked as that team's. With the variable unset the
+  # package is unsigned, as before; set, a missing secret or a refused
+  # notarization fails the job, rather than publish it unsigned.
   macos:
     name: Build the macOS package
     needs: [build, macos-stage]
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      MACOS_SIGNED: ${{ vars.MACOS_SIGNED }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -833,7 +848,7 @@ jobs:
           path: stages
           merge-multiple: true
 
-      - name: Package it, install it, check it and remove it
+      - name: Unpack the source and the stages
         env:
           V: ${{ needs.build.outputs.version }}
         run: |
@@ -843,11 +858,46 @@ jobs:
             mkdir "stage-$a"
             tar -C "stage-$a" -xf "stages/stage-$a.tar"
           done
+
+      - name: Set up signing with the Developer ID
+        if: env.MACOS_SIGNED == 'yes'
+        env:
+          V: ${{ needs.build.outputs.version }}
+          APPLE_DEVID_APP_P12: ${{ secrets.APPLE_DEVID_APP_P12 }}
+          APPLE_DEVID_INSTALLER_P12: ${{ secrets.APPLE_DEVID_INSTALLER_P12 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: '"restate-$V/scripts/macos-sign.sh" setup'
+
+      - name: Package it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
           cd "restate-$V"
           scripts/build-macos-pkg.sh package "$GITHUB_WORKSPACE/packages" \
             "$GITHUB_WORKSPACE/stage-arm64" "$GITHUB_WORKSPACE/stage-x86_64"
+
+      - name: Have Apple notarize it
+        if: env.MACOS_SIGNED == 'yes'
+        env:
+          V: ${{ needs.build.outputs.version }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          "restate-$V/scripts/macos-sign.sh" notarize \
+            "$GITHUB_WORKSPACE/packages/restate-$V-macos-universal.pkg"
+
+      - name: Install it, check it and remove it
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          cd "restate-$V"
+          if [ "$MACOS_SIGNED" = yes ]; then signed=signed; else signed=; fi
           sudo scripts/verify-macos-pkg.sh \
-            "$GITHUB_WORKSPACE/packages/restate-$V-macos-universal.pkg" "arm64 x86_64"
+            "$GITHUB_WORKSPACE/packages/restate-$V-macos-universal.pkg" "arm64 x86_64" $signed
           # The other processor's half run too, as Rosetta runs it here.
           if arch -x86_64 /usr/bin/true 2> /dev/null; then
             mkdir "$GITHUB_WORKSPACE/x86"
@@ -855,6 +905,12 @@ jobs:
             arch -x86_64 "$GITHUB_WORKSPACE/x86/usr/local/sbin/restate" --version
             arch -x86_64 "$GITHUB_WORKSPACE/x86/usr/local/sbin/restate-proxy" --version
           fi
+
+      - name: Remove the signing keychain
+        if: always() && env.MACOS_SIGNED == 'yes'
+        env:
+          V: ${{ needs.build.outputs.version }}
+        run: '"restate-$V/scripts/macos-sign.sh" cleanup'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1219,6 +1275,7 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           V: ${{ needs.build.outputs.version }}
           MACOS: ${{ needs.sign.outputs.macos }}
+          MACOS_SIGNED: ${{ vars.MACOS_SIGNED }}
           COPR: ${{ vars.COPR_PROJECT || 'bceverly/restate' }}
           # Written out, not home:$OBS_USERNAME as the obs job has it: a
           # secret in the release notes would be published as ***.
@@ -1468,6 +1525,7 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           V: ${{ needs.build.outputs.version }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          MACOS_SIGNED: ${{ vars.MACOS_SIGNED }}
         run: |
           set -euo pipefail
           cp "$BUNDLE" "mac/restate-$V-macos.sigstore.json"

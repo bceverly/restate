@@ -1233,6 +1233,8 @@ the boot code or the EFI loader, and enough of
 .I /etc
 to boot and reach the network. OpenBSD's:
 .BR fdisk (8),
+GPT or MBR as the disk was (read from its first sectors at capture; from an
+older capture, GPT where it had an EFI system partition),
 and the disklabel from an autoallocation template of the sizes it had
 .RB ( "disklabel \-A \-T" );
 then the installer, keeping that label and given each partition's mount
