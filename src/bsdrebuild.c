@@ -355,15 +355,18 @@ void rs_bsd_rebuild_script(enum rs_bsd_os os, const struct rs_jval *machine,
     {
         line(out, "tidy() { rm -f " RS_BSD_REBUILD_RCD "; }");
         line(out, "ready=");
+        /* The packages with the system's own umask, not this script's:
+         * with 077, /usr/local/sbin and what the packages install come out
+         * root's alone. */
         line(out, "inst() {");
         line(out, "  [ -n \"$ready\" ] ||");
-        line(out, "    { env ASSUME_ALWAYS_YES=yes pkg bootstrap -f && ready=1; }");
-        line(out, "  env ASSUME_ALWAYS_YES=yes pkg install -y \"$1\"");
+        line(out, "    { (umask 022; env ASSUME_ALWAYS_YES=yes pkg bootstrap -f) && ready=1; }");
+        line(out, "  (umask 022; env ASSUME_ALWAYS_YES=yes pkg install -y \"$1\")");
         line(out, "}");
     } else
     {
         line(out, "tidy() { :; }");
-        line(out, "inst() { pkg_add -I \"$1\"; }");
+        line(out, "inst() { (umask 022; pkg_add -I \"$1\"); }");
     }
     line(out, "fail() {");
     line(out, "  say \"failed: $*\"");
@@ -662,8 +665,12 @@ bool rs_bsd_rebuild_freebsd(const struct rs_jval *machine, const struct rs_auto_
     line(out, "# restate: the restore, at the first boot, where the network is up: what it");
     line(out, "# reads, root's alone, under " RS_BSD_REBUILD_DIR ", and the rc.d script that");
     line(out, "# runs it. What it did is in " RS_BSD_REBUILD_STATUS ".");
+    /* rc.d and the directories above it as the system has them; what
+     * restate's are, root's alone. */
+    line(out, "umask 022");
+    line(out, "mkdir -p /usr/local/etc/rc.d");
     line(out, "umask 077");
-    line(out, "mkdir -p -m 0700 " RS_BSD_REBUILD_DIR " /usr/local/etc/rc.d");
+    line(out, "mkdir -p -m 0700 " RS_BSD_REBUILD_DIR);
     for (i = 0; i < fs.n; i++)
     {
         parents(fs.f[i].path, &dirs, &ndirs);

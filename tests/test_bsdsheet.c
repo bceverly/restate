@@ -469,7 +469,7 @@ static void autoinstall_cases(void)
               "\"Europe/London\"}");
     CHECK(autoinst(fx, RS_TARGET_VM, NULL, &s, &why));
     CHECK_CONTAINS(s, "(no host name) -- a bsdinstall script, rebuilt as a virtual machine");
-    CHECK_CONTAINS(s, "PARTITIONS=\"vtbd0 gpt { 512K freebsd-boot, 9216M freebsd-ufs /, 4096M "
+    CHECK_CONTAINS(s, "PARTITIONS=\"vtbd0 GPT { 512K freebsd-boot, 9216M freebsd-ufs /, 4096M "
                       "freebsd-swap, 1M freebsd-ufs /data }\"\n");
     CHECK_CONTAINS(s, "DISTRIBUTIONS=\"kernel.txz base.txz\"\n");
     CHECK(strstr(s, "sysrc hostname") == NULL);
@@ -488,7 +488,7 @@ static void autoinstall_cases(void)
                       "# /                        1024M\n"
                       "# swap                     512M\n"
                       "# /tmp                     2048M\n"
-                      "# /var                     4096M\n"
+                      "# /var                     4096M-*\n"
                       "# ----\n");
     CHECK_CONTAINS(s, "System hostname = puffy\n");
     CHECK_CONTAINS(s, "What timezone are you in = Europe/Oslo\n");
@@ -780,7 +780,8 @@ static void rebuild_freebsd(void)
     CHECK(strstr(s, "follow `restate buildsheet`") == NULL);
     CHECK_CONTAINS(s, "export BSDINSTALL_DISTSITE=https://mirror.example/pub/FreeBSD/releases/"
                       "amd64/14.2-RELEASE\nDISTRIBUTIONS=");
-    CHECK_CONTAINS(s, "mkdir -p -m 0700 /var/db/restate-rebuild /usr/local/etc/rc.d\n");
+    CHECK_CONTAINS(s, "umask 022\nmkdir -p /usr/local/etc/rc.d\numask 077\n"
+                      "mkdir -p -m 0700 /var/db/restate-rebuild\n");
     CHECK_CONTAINS(s, "mkdir -p -m 0700 /var/db/restate-rebuild/first-boot\n");
     CHECK_CONTAINS(s, "b64decode -r <<'RESTATE-END' > /var/db/restate-rebuild/rebuild.sh\n");
     CHECK_CONTAINS(s, "chmod 700 /var/db/restate-rebuild/rebuild.sh\n");
@@ -810,7 +811,9 @@ static void rebuild_freebsd(void)
                                 "/usr/local/etc/pkg \"$IMAGE\"\n");
         CHECK_CONTAINS(sc.data, "PACKAGES=\"nginx py311-certbot\"\n# 2 more, whose names");
         CHECK_CONTAINS(sc.data, "pkg bootstrap -f");
-        CHECK_CONTAINS(sc.data, "pkg install -y \"$1\"");
+        CHECK_CONTAINS(sc.data, "(umask 022; env ASSUME_ALWAYS_YES=yes pkg install -y \"$1\")");
+        CHECK_CONTAINS(sc.data,
+                       "(umask 022; env ASSUME_ALWAYS_YES=yes pkg bootstrap -f) && ready=1");
         CHECK_CONTAINS(sc.data, "restore --root / --exclude /etc/fstab --exclude "
                                 "/boot/loader.conf --exclude /boot/zfs");
         CHECK_CONTAINS(sc.data, "pwd_mkdb -p /etc/master.passwd");
@@ -951,7 +954,7 @@ static void rebuild_openbsd(void)
     CHECK_CONTAINS(s, "Location of sets = http\n"
                       "HTTP Server = https://mirror.example:8443\n"
                       "Server directory = pub/OpenBSD/7.6/amd64\n"
-                      "Set name(s) = +site76.tgz done\n"
+                      "Set name(s) = -x* -game* +site76.tgz done\n"
                       "Checksum test for site76.tgz failed. Continue anyway = yes\n"
                       "Unverified sets: site76.tgz. Continue without verification = yes\n");
     CHECK_CONTAINS(s, "# The site set (--site-set) goes beside the release's sets, as "
@@ -969,7 +972,7 @@ static void rebuild_openbsd(void)
     rs_buf_reset(&data);
     CHECK(tar_has(&site, "var/db/restate-rebuild/rebuild.sh", '0', 0700, &data));
     rs_buf_add(&data, "", 1);
-    CHECK_CONTAINS(data.data, "inst() { pkg_add -I \"$1\"; }");
+    CHECK_CONTAINS(data.data, "inst() { (umask 022; pkg_add -I \"$1\"); }");
     CHECK_CONTAINS(data.data, "--include /etc/installurl");
     CHECK_CONTAINS(data.data, "PACKAGES=\"rsync--iconv\"\n");
     CHECK_CONTAINS(data.data, "  echo \"/bin/sh $D/rebuild.sh\" >> /etc/rc.firsttime\n");

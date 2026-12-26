@@ -16,6 +16,7 @@
 #include "meta.h"
 #include "opts.h"
 #include "progress.h"
+#include "self.h"
 #include "util.h"
 
 int main(int argc, char **argv)
@@ -28,6 +29,7 @@ int main(int argc, char **argv)
      * describe the whole machine. mkstemp already creates 0600, and this
      * covers anything opened any other way. */
     (void)umask(077);
+    rs_self_set_argv0(argc > 0 ? argv[0] : NULL);
 #ifdef _WIN32
     /* Its arguments as UTF-8 paths in restate's form, and the privileges an
      * administrator has to read and set every file whatever its ACL. */

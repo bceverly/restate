@@ -26,6 +26,73 @@
 #define PATH_MAX 4096
 #endif
 
+static const char *start_name;
+
+void rs_self_set_argv0(const char *argv0)
+{
+    start_name = argv0;
+}
+
+#ifndef _WIN32
+/* `dir`/`name`, resolved, if an executable regular file. */
+static char *found_in(const char *dir, size_t dlen, const char *name)
+{
+    char        resolved[PATH_MAX];
+    char       *cand;
+    struct stat st;
+
+    cand = dlen == 0 ? rs_xstrdup(name) : rs_xasprintf("%.*s/%s", (int)dlen, dir, name);
+    if (stat(cand, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0 ||
+        !realpath(cand, resolved)) /* Flawfinder: ignore */
+    {
+        free(cand);
+        return NULL;
+    }
+    free(cand);
+    return rs_xstrdup(resolved);
+}
+
+char *rs_self_from_argv0(const char *argv0, const char *path)
+{
+    const char *p;
+
+    if (!argv0 || !*argv0)
+    {
+        return NULL;
+    }
+    if (strchr(argv0, '/'))
+    {
+        return found_in(NULL, 0, argv0);
+    }
+    if (!path)
+    {
+        return NULL;
+    }
+    for (p = path; ; )
+    {
+        size_t len = strcspn(p, ":");
+        char  *hit = found_in(p, len, argv0);
+
+        if (hit)
+        {
+            return hit;
+        }
+        if (p[len] == '\0')
+        {
+            return NULL;
+        }
+        p += len + 1;
+    }
+}
+#else
+char *rs_self_from_argv0(const char *argv0, const char *path)
+{
+    (void)argv0;
+    (void)path;
+    return NULL;
+}
+#endif
+
 /* What the system says, into buf; false where it says nothing. */
 static bool said(char *buf, size_t size)
 {
@@ -64,9 +131,22 @@ static bool said(char *buf, size_t size)
         return false;
     }
     return true;
+#elif !defined(_WIN32)
+    /* OpenBSD: the name it was started by, as the shell found it. */
+    char *found = rs_self_from_argv0(start_name, getenv("PATH")); /* Flawfinder: ignore */
+
+    if (!found || strlen(found) >= size)
+    {
+        free(found);
+        return false;
+    }
+    memcpy(buf, found, strlen(found) + 1);
+    free(found);
+    return true;
 #else
     (void)buf;
     (void)size;
+    (void)start_name;
     return false;
 #endif
 }

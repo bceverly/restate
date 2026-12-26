@@ -7076,8 +7076,9 @@ static int restore_cmd(const struct rs_options *o)
         }
         if (st.owners > 0)
         {
-            (void)fprintf(stderr, "restate: %" PRIu64 " owners could not be set: restoring "
-                          "owners needs root\n", st.owners);
+            (void)fprintf(stderr, "restate: %" PRIu64 " owners could not be set: %s\n",
+                          st.owners, geteuid() == 0 ? "the system refused them"
+                                                   : "restoring owners needs root");
         }
         if (st.xattrs > 0)
         {

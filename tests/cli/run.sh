@@ -664,7 +664,7 @@ expect 0 "autoinstall --site-set for OpenBSD" -- "$BIN" autoinstall --first-boot
   --site-set site78.tgz --sets-url https://mirror.example/pub/OpenBSD/7.8/amd64 \
   -o obsd.conf --json obsd.json
 contains "$OUT" '"name": "site78.tgz"' "says the site set's name"
-contains "$(cat obsd.conf)" "Set name(s) = +site78.tgz done" "install.conf takes the site set"
+contains "$(cat obsd.conf)" "Set name(s) = -x* -game* +site78.tgz done" "install.conf takes the site set"
 contains "$(cat obsd.conf)" "HTTP Server = https://mirror.example" "from the server given"
 contains "$(cat obsd.conf)" "Server directory = pub/OpenBSD/7.8/amd64" "and its directory"
 if command -v sha256sum > /dev/null 2>&1; then
@@ -811,7 +811,7 @@ printf 'command = autoinstall\nimage = %s\nfirst_boot = %s\nsite_set = %s\nsets_
   "https://mirror.example/pub/OpenBSD/7.8/amd64" "$WORK/rjobs/install.conf" > rjobs/obsd.conf
 chmod 644 rjobs/obsd.conf
 expect 0 "run an OpenBSD autoinstall job" -- "$BIN" run -q "$WORK/rjobs/obsd.conf"
-contains "$(cat rjobs/install.conf 2> /dev/null)" "Set name(s) = +site78.tgz done" \
+contains "$(cat rjobs/install.conf 2> /dev/null)" "Set name(s) = -x* -game* +site78.tgz done" \
   "writes install.conf"
 check "and the site set" test -s rjobs/site78.tgz
 printf 'command = buildsheet\nimage = %s\ntarget = metal\noutput = %s\n' \

@@ -215,6 +215,14 @@ them only to the machine they rebuild (HTTPS, with access for that host).
 OpenBSD's release `SHA256.sig` stays as it is. The install.conf answers
 name the site set alone, so the installer goes on without verifying that
 one set, while a base set that fails its checksum still stops the install.
+They leave out the X and games sets (`-x* -game*`): the restore puts back
+what the source had of them from the snapshot, so the mirror needs only the
+base sets and the site set. In the disklabel template the largest
+filesystem is given what its files need, at least, and the rest of the disk
+(`SIZE-*`), so a disk a little smaller or larger than the source's still
+takes it. On OpenBSD, which does not tell a program where it runs from,
+the restate a capture keeps in its kit is the one its name was found as:
+the path it was started by, or the first `restate` in `PATH`.
 
 ## Jobs and features
 

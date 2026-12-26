@@ -1236,7 +1236,8 @@ the partitions at their sizes, or bsdinstall's zfsboot settings and the
 datasets that were mounted for a pool whose root is a boot environment
 (`POOL/ROOT/NAME`), the sets, then the host name, network, SSH server, time
 zone and keymap. On OpenBSD it writes an `install.conf` for `autoinstall(8)`,
-with the disklabel template it fetches in its comments. Given no image, either
+with the disklabel template it fetches in its comments; the largest
+filesystem there takes the rest of the disk. Given no image, either
 installs the system and stops; the restore follows the build sheet from "Put
 restate on the new system". NetBSD's installer reads no answers, so NetBSD has
 the build sheet alone.

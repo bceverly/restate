@@ -321,6 +321,8 @@ static void owner_of(const struct ctx *c, const struct rs_entry *e, uint64_t *ui
     }
 }
 
+static bool thaw_one(int dir, const char *name);
+
 /* Owner, extended attributes, mode, ACL and times on `name` in `dir` (a
  * temporary, not yet renamed); the attributes and ACL through `xfd`, open
  * on it, or none if it is -1. Owner first: chown clears set-id bits and
@@ -336,13 +338,23 @@ static bool set_meta(struct ctx *c, int dir, const char *name, const struct rs_e
     uint64_t        gid;
 
     owner_of(c, e, &uid, &gid);
+    /* EPERM, as root, is an immutable flag (FreeBSD's base has some), which
+     * set_flags puts back at the end if the index has it. */
     if (fchownat(dir, name, (uid_t)uid, (gid_t)gid, AT_SYMLINK_NOFOLLOW) != 0)
     {
-        if (errno != EPERM)
+        int err = errno;
+
+        if (err == EPERM && thaw_one(dir, name))
         {
+            err = fchownat(dir, name, (uid_t)uid, (gid_t)gid, AT_SYMLINK_NOFOLLOW) == 0 ? 0
+                                                                                      : errno;
+        }
+        if (err != 0 && err != EPERM)
+        {
+            errno = err;
             return false;
         }
-        c->st->owners++;
+        c->st->owners += err != 0;
     }
     if (xfd >= 0)
     {
@@ -381,11 +393,19 @@ static bool set_meta_fd(struct ctx *c, int fd, const struct rs_entry *e)
     owner_of(c, e, &uid, &gid);
     if (fchown(fd, (uid_t)uid, (gid_t)gid) != 0)
     {
-        if (errno != EPERM)
+        int err = errno;
+
+        /* As set_meta's: an immutable flag, put back by set_flags. */
+        if (err == EPERM && rs_chflags_thaw(fd))
         {
+            err = fchown(fd, (uid_t)uid, (gid_t)gid) == 0 ? 0 : errno;
+        }
+        if (err != 0 && err != EPERM)
+        {
+            errno = err;
             return false;
         }
-        c->st->owners++;
+        c->st->owners += err != 0;
     }
     set_xattrs(c, fd, e);
     if (fchmod(fd, (mode_t)e->mode) != 0)
@@ -593,14 +613,15 @@ static int in_place(const struct ctx *c, int dir, const char *name, const struct
 
 /*
  * Clears the file flags that refuse a change (chflags.h) from `name` in
- * `dir` -- a file, a directory or a FIFO, never followed -- and from `dir`
- * itself: true if any were cleared, so that what they refused is worth
- * trying again. The last pass (set_flags) puts back the ones the index has.
+ * `dir` -- a file, a directory or a FIFO, never followed -- (thaw_one) and,
+ * thaw_at, from `dir` itself: true if any were cleared, so that what they
+ * refused is worth trying again. The last pass (set_flags) puts back the
+ * ones the index has.
  */
-static bool thaw_at(int dir, const char *name)
+static bool thaw_one(int dir, const char *name)
 {
     struct stat st;
-    bool        any = rs_chflags_thaw(dir);
+    bool        any = false;
 
     if (name && fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
         (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode) || S_ISFIFO(st.st_mode)))
@@ -609,11 +630,18 @@ static bool thaw_at(int dir, const char *name)
 
         if (fd >= 0)
         {
-            any = rs_chflags_thaw(fd) || any;
+            any = rs_chflags_thaw(fd);
             (void)close(fd);
         }
     }
     return any;
+}
+
+static bool thaw_at(int dir, const char *name)
+{
+    bool any = rs_chflags_thaw(dir);
+
+    return thaw_one(dir, name) || any;
 }
 
 /* Renames `tmp` over `name`; a directory in the way is not replaced. */

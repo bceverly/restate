@@ -496,6 +496,19 @@ static uint64_t fit(const struct bs *b, const struct bpart *p)
     return want < GIB && p->size >= GIB ? GIB : want;
 }
 
+/* The least `p` may be given when it takes the rest of the disk: what its
+ * files need, as a virtual machine's (fit), where that is known. */
+static uint64_t grow_min(const struct bs *b, const struct bpart *p)
+{
+    uint64_t h;
+    uint64_t want;
+    bool     known;
+
+    h = holds(b, p, &known);
+    want = known ? round_up(h + h / 4 + 2 * GIB, GIB) : fit(b, p);
+    return want < fit(b, p) ? want : fit(b, p);
+}
+
 /* $DISKn's partition, as a device path for the shell: "/dev/${DISK1}p2". */
 static char *dev(const struct bs *b, const struct bpart *p)
 {
@@ -2036,7 +2049,10 @@ static bool freebsd_ufs_auto(struct bs *b, struct rs_buf *err)
             continue;
         }
         def = disk_default(b, &b->disks[d]);
-        rs_buf_addf(&parts, "%s%s gpt {", parts.len ? " " : "", def);
+        /* GPT in capitals: bsdinstall writes the protective MBR's boot code
+         * (/boot/pmbr) for that spelling alone, and a BIOS machine given
+         * "gpt" never boots. */
+        rs_buf_addf(&parts, "%s%s GPT {", parts.len ? " " : "", def);
         free(def);
         for (i = 0; i < b->nparts; i++)
         {
@@ -2177,6 +2193,7 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     const char         *zone = rs_jobject_str(b->sys, "timezone");
     const struct bdisk *root = NULL;
     const struct bpart *esp = NULL;
+    const struct bpart *grow = NULL;
     char               *def;
     size_t              i;
     size_t              others = 0;
@@ -2227,6 +2244,19 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
     }
     line(b->out, "#");
     rs_buf_addf(b->out, "# ---- %s.disklabel ----\n", host ? host : "the");
+    /* Exact sizes add up to the source's disk, which a disk a little
+     * smaller fails: the largest filesystem is given what its files need,
+     * at least, and the rest of the disk ("min-*"). */
+    for (i = 0; i < b->nparts; i++)
+    {
+        const struct bpart *p = &b->parts[i];
+
+        if (&b->disks[p->disk] == root && p->mountpoint && !is_esp(p) && !is_swap(p) &&
+            rebuilt(b, p) && (!grow || fit(b, p) > fit(b, grow)))
+        {
+            grow = p;
+        }
+    }
     for (i = 0; i < b->nparts; i++)
     {
         const struct bpart *p = &b->parts[i];
@@ -2235,8 +2265,9 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
         {
             continue;
         }
-        rs_buf_addf(b->out, "# %-24s %" PRIu64 "M\n", is_swap(p) ? "swap" : p->mountpoint,
-                    (fit(b, p) + MIB - 1) / MIB);
+        rs_buf_addf(b->out, "# %-24s %" PRIu64 "M%s\n", is_swap(p) ? "swap" : p->mountpoint,
+                    ((p == grow ? grow_min(b, p) : fit(b, p)) + MIB - 1) / MIB,
+                    p == grow ? "-*" : "");
     }
     line(b->out, "# ----");
     line(b->out, "");
@@ -2301,7 +2332,9 @@ static bool openbsd_auto(struct bs *b, struct rs_buf *err)
          * base set that fails its checksum, or a tree with no good
          * SHA256.sig, is asked otherwise, and with no answer the install
          * stops. */
-        rs_buf_addf(b->out, "Set name(s) = +%s done\n", site);
+        /* Without X and the games: the restore puts back what the source
+         * had of them from the snapshot, so a mirror need not carry them. */
+        rs_buf_addf(b->out, "Set name(s) = -x* -game* +%s done\n", site);
         rs_buf_addf(b->out, "Checksum test for %s failed. Continue anyway = yes\n", site);
         rs_buf_addf(b->out, "Unverified sets: %s. Continue without verification = yes\n", site);
         rs_buf_reset(b->ao->site_set);

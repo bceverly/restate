@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "gzip.h"
+#include "self.h"
 #include "sha256.h"
 #include "test.h"
 #include "util.h"
@@ -185,6 +186,69 @@ static void pipe_full_says_so(void)
     (void)close(p[1]);
 }
 
+/* OpenBSD's way to its own path: argv[0] as the shell found it. */
+static void self_from_argv0(void)
+{
+    char *d = rs_test_tmpdir();
+    char *bin = rs_xasprintf("%s/bin", d);
+    char *other = rs_xasprintf("%s/other", d);
+    char *want;
+    char *path;
+    char *s;
+    char *cwd = getcwd(NULL, 0);
+
+    CHECK(mkdir(bin, 0700) == 0);
+    CHECK(mkdir(other, 0700) == 0);
+    rs_test_write(bin, "prog", "#!/bin/sh\n", 0700);
+    rs_test_write(other, "prog", "not executable\n", 0600);
+    want = rs_xasprintf("%s/dir", other);
+    CHECK(mkdir(want, 0700) == 0);
+    free(want);
+    want = rs_xasprintf("%s/prog", bin);
+
+    /* Through PATH: a non-executable file and a missing directory passed by. */
+    path = rs_xasprintf("%s/none:%s:%s", d, other, bin);
+    s = rs_self_from_argv0("prog", path);
+    CHECK_STR(s, want);
+    free(s);
+    free(path);
+    /* An empty entry is the current directory. */
+    CHECK(chdir(bin) == 0);
+    s = rs_self_from_argv0("prog", "/nonexistent:");
+    CHECK_STR(s, want);
+    free(s);
+    /* With a slash: itself, resolved. */
+    s = rs_self_from_argv0("../bin/prog", NULL);
+    CHECK_STR(s, want);
+    free(s);
+    CHECK(cwd && chdir(cwd) == 0);
+    free(cwd);
+    CHECK(rs_self_from_argv0("prog", "/nonexistent") == NULL);
+    CHECK(rs_self_from_argv0("prog", NULL) == NULL);
+    CHECK(rs_self_from_argv0("", "/bin") == NULL);
+    CHECK(rs_self_from_argv0(NULL, "/bin") == NULL);
+    path = rs_xasprintf("%s/dir", other);
+    CHECK(rs_self_from_argv0(path, NULL) == NULL);
+    free(path);
+    path = rs_xasprintf("%s/prog", other);
+    CHECK(rs_self_from_argv0(path, NULL) == NULL);
+    free(path);
+    /* Kept for rs_self_path, which uses it only where the system says
+     * nowhere; here it says, and is believed. */
+    rs_self_set_argv0("prog");
+    s = rs_self_path();
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
+    CHECK(s != NULL && s[0] == '/');
+#endif
+    free(s);
+    rs_self_set_argv0(NULL);
+    free(want);
+    free(other);
+    free(bin);
+    rs_test_rmtree(d);
+    free(d);
+}
+
 static int warn_then_error(const void *arg)
 {
     (void)arg;
@@ -203,6 +267,9 @@ void test_util(void)
     char         *out;
     char         *err;
     void         *p;
+
+    TEST_CASE("self: OpenBSD's own path, from argv[0] and PATH");
+    self_from_argv0();
 
     TEST_CASE("util: buffers grow and stay terminated");
     rs_buf_init(&b);
