@@ -6150,7 +6150,10 @@ static bool live_content(struct rs_repo *r, char *const *names, size_t n, struct
                 continue;
             }
             (void)map_add(chunks, d, 0, 0);
-            l = map_find(&r->listed, d);
+            /* Stored whole too -- as one chunk under one chunking key, and
+             * as a list under another -- it is read whole (resolve), so its
+             * list and that list's chunks are not needed. */
+            l = map_find(&r->objects, d) ? NULL : map_find(&r->listed, d);
             if (l && !map_find(lists, d))
             {
                 const struct list *li = &r->lists[l->member];
