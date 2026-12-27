@@ -874,7 +874,8 @@ EOF
       # A copy that was made before the rekey (edst, undone), copied to from
       # the rekeyed repository through its proxy: each file it has already
       # given the rekey's header, in a rekey session, as a rekey would.
-      for s in $(ls esrc/snapshots); do
+      for s in esrc/snapshots/*; do
+        s="${s##*/}"
         expect 0 "copy $s from the rekeyed repository to the copy through the proxy" -- \
           "${RUN[@]}" copy "esrc::$s" "${EON[@]}" "$EURL"
       done

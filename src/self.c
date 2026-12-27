@@ -111,14 +111,18 @@ static bool said(char *buf, size_t size)
 #else
     int    mib[4] = { CTL_KERN, KERN_PROC_ARGS, -1, KERN_PROC_PATHNAME };
 #endif
-    size_t len = size;
+    char   raw[PATH_MAX];
+    size_t len = sizeof(raw);
 
-    if (sysctl(mib, 4, buf, &len, NULL, 0) != 0 || len == 0 || len > size)
+    /* NetBSD's is the path it was started by made absolute, "./" and ".."
+     * kept (./bin/restate is /cwd/./bin/restate): resolved, as Linux's is. */
+    if (sysctl(mib, 4, raw, &len, NULL, 0) != 0 || len == 0 || len > sizeof(raw) ||
+        size < PATH_MAX)
     {
         return false;
     }
-    buf[size - 1] = '\0';
-    return true;
+    raw[sizeof(raw) - 1] = '\0';
+    return realpath(raw, buf) != NULL; /* Flawfinder: ignore */
 #elif defined(__APPLE__)
     char     raw[PATH_MAX];
     uint32_t len = sizeof(raw);

@@ -2074,7 +2074,7 @@ if usable gpg && usable gpgconf; then
   if printf '%s\n' "$ERR" | grep -q "the headers"; then fail "has nothing more to give"; else ok; fi
   # What an older rekey left: a pack's .sum saying what its content was. A
   # rekey on the storage host writes it again.
-  RKSUM="$(ls rkrepo/packs/*.sum | head -n 1)"
+  for RKSUM in rkrepo/packs/*.sum; do break; done
   printf 'restate-sum 1\nsha256 %064d\nsize 1\n' 0 > "$RKSUM"
   expect 3 "a .sum an older rekey left is taken for damage" -- "$BIN" check --metadata-only rkrepo
   expect 0 "rekey --dry-run counts it" -- "$BIN" rekey --dry-run --encrypt-to pq1.pub rkrepo

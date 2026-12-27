@@ -189,7 +189,11 @@ static void pipe_full_says_so(void)
 /* OpenBSD's way to its own path: argv[0] as the shell found it. */
 static void self_from_argv0(void)
 {
-    char *d = rs_test_tmpdir();
+#ifndef _WIN32
+    char *t = rs_test_tmpdir();
+    /* realpath's, as what is found is: macOS's $TMPDIR is under /var, a
+     * link to /private/var. */
+    char *d = realpath(t, NULL); /* Flawfinder: ignore */
     char *bin = rs_xasprintf("%s/bin", d);
     char *other = rs_xasprintf("%s/other", d);
     char *want;
@@ -245,8 +249,13 @@ static void self_from_argv0(void)
     free(want);
     free(other);
     free(bin);
-    rs_test_rmtree(d);
+    rs_test_rmtree(t);
     free(d);
+    free(t);
+#else
+    /* Windows finds itself another way: nothing is taken from argv[0]. */
+    CHECK(rs_self_from_argv0("prog", "C:\\bin") == NULL);
+#endif
 }
 
 static int warn_then_error(const void *arg)
