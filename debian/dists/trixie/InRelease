@@ -1,0 +1,47 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 arm64
+Codename: trixie
+Components: main
+Date: Mon, 28 Dec 2026 19:05:50 +0000
+Description: restate for Debian trixie
+Label: restate
+Origin: restate
+Suite: trixie
+MD5Sum:
+ b7e70cd546b6a735cfbc935f9334a3e9            17267 main/binary-amd64/Packages
+ ecec760ffdd87e3d204af5bcc623086e             3368 main/binary-amd64/Packages.gz
+ f461e6edca6d58f3431702c2e0ea8377            17267 main/binary-arm64/Packages
+ 1429c913a52d6b7b4667386b6edf69d2             3339 main/binary-arm64/Packages.gz
+SHA1:
+ d6e748bd8a9623ae28002bbd0f852988652e06b9            17267 main/binary-amd64/Packages
+ 5e02227e4989ddeb92c405bee7a07c25554022f1             3368 main/binary-amd64/Packages.gz
+ 076fe559267c1674959688d7bb3dcfe1653b3e1b            17267 main/binary-arm64/Packages
+ dfb1aebe17f3ea2891583207cb4dfbcc53f2b49e             3339 main/binary-arm64/Packages.gz
+SHA256:
+ 567147087c3ac3ab94693b19e2ce98a78bd17e8bf4879cd7ea98633d486b8e20            17267 main/binary-amd64/Packages
+ 80152e9d3399ff4b36ce3f752ac8f5a69cb7d06e48e66cbd019fc62215f47a6d             3368 main/binary-amd64/Packages.gz
+ d260405f3a3b72b4af5adb44e024af634dc22d6b04158fa488119b22206929ca            17267 main/binary-arm64/Packages
+ bba8400ab710d721d54141a03e05d0a9f96a405ad6296e078af07a75a5fdce37             3339 main/binary-arm64/Packages.gz
+SHA512:
+ 374941618a8df9fc30078a29128694f94adf066da5f325e1c4d250b665715ac4f14f7811146c8056245416726f81ce90c66effe4d6e8f7b07676c6980a14ca9f            17267 main/binary-amd64/Packages
+ 4043ac3bced86a03ef18fb054b3b16b5f7d857a498553485b5248911e77505176946d5209bfdcb81b8396c8bb8d46ec2e400e0588403d2948ff1c220dcb73e48             3368 main/binary-amd64/Packages.gz
+ bb11c2073650bb78ff131718d1fd0fafc9aa69888841fbea693a000b76e4833610b64d8e15fb72fcb6bbd3456e519aab4f8c6382ff1a54d720b2b14c7ccf5ef2            17267 main/binary-arm64/Packages
+ a6e02276177fb665293d9a3a8a811ddcffa6f4de7a31c8dbc733b1f1882f9b4edceee384dcdb5969f6493bb32c93c8ddc83e89ddfacd19744ebb39c226e49b3f             3339 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEwxfip8SCDAWS0lcMBTn5K1/1O04FAmsysw4ACgkQBTn5K1/1
+O07AfQ/6Agknx0MNlw09FQYyDYUtdYaNNjc0EhNt61OCegQ269Rco31LBVmCg0Ce
+KPJZVtlFMGvZclBSBYO6RR/8fufV6O2MZPdmHow9OJoY++zqoZJ94nciBAaUlI/i
+yfFMc3pzlQQucDw1N6ZPZOT/IfaPuqUoGkDqy5dRNjaJmmAlmjFbcWBrKTxDen7j
+I+U/9fMBEEGww3WboAMZhAgTamox2g1w1mYMoiz5xtmVQFE5NTJqKntzh0WZONuv
+1ORZnXHsQvimPe6a1gkrM0Vs+XIp+Og8by4Iw0ROtwqBqzQUdVcV0u/k8HW3Pz8f
+xBdYynUf4BF+2ZinKy2VbMAsouYxD9JL/sY+LcoYL7+uy5pTZYdkSWH6PC7gKvco
+Ah4uBRorgfeeFCN1i8H33W8Q9KDQPkwQSXErHtv6ct1jfCWZXyeK+66KRRtoiT1D
+9UlzjD0pP9aUlQuEjjIPAM+ngjr7/Q6WTJbsqpBVezitauKlzP7qKJh7/Xtiw+GG
+VPZDDrRRh2OEp5AqTMuvZSigjuircZImFL0TJDb4A7O06wq927pp+/3oOGEKXqVG
+0ZZ+LpqNQYqNdVycSCrWzRqaLYDtpAPtOXF5fkZL/eSwmI6iVCNPaft0N0ie67Ea
+pihn8LxuebLxeW3FB58NTkqp2mW8yhcD9FVGBPQmRkH8lL/YnfQ=
+=prY2
+-----END PGP SIGNATURE-----
