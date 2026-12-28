@@ -739,6 +739,36 @@ packets, a `rekey` session, and puts the source's headers and signatures as
 a rekey does. Its grant needs `rekey` and `rekey_to` for those keys; nothing
 else is new to the protocol.
 
+**A header made again for other keys.** After 6.0.0.12, `restate rekey
+--rewrap` moves a repository from one set of post-quantum keys to another.
+The client opens each sealed file's header with the secret key it holds and
+sends a header made again for the new keys -- the same kind, the same file
+key and salt -- as it sends any rekey's header. The proxy takes it in place
+of the file's current header when:
+
+- the header is whole and sealed only to keys the grant's `rekey_to` names
+  (`403` if not), as any rekey's is;
+- the file is sealed now, to other keys (`200` where it is sealed to just
+  those, as for a header put already);
+- the header is of the file's kind, and for a file sealed as a stream, has
+  its salt, which the data's key is made from (`422` if not: it is not a
+  header made again for this file).
+
+What it replaces is kept in the undo journal, as key packets are, and
+`rekey --undo` puts it back; where it was kept already, by an earlier rekey
+undone and not yet let go of, what was kept first stays, so `--undo` puts
+back what the file had before the first rekey the journal holds. Where the
+account cannot replace the file it is staged for `--apply`, which checks it
+the same way. A rewrapped index's signatures are put as after any rekey. The
+proxy cannot open the header, as it holds no key: a client that could send a
+header could already make the file unreadable, which the journal undoes. A
+proxy that takes these says so when it opens the rekey session, with
+`Restate-Takes: signatures rewrap` in its `201`, and its `--features` says
+`"rekey_rewrap": true`. A client with files to rewrap that is not told so
+refuses before it changes anything. `restate copy` from a repository moved
+this way gives a copy of it sealed to the old keys the source's headers the
+same way.
+
 ## Status codes
 
 | Code  | Meaning here                                                           |

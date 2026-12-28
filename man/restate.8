@@ -3,7 +3,7 @@
 .\"
 .\" Copyright (c) 2026 Bryan C. Everly
 .\" SPDX-License-Identifier: BSD-2-Clause
-.TH RESTATE 8 "December 27, 2026" "restate 6.0.0.12" "System Manager's Manual"
+.TH RESTATE 8 "December 28, 2026" "restate 6.0.0.12" "System Manager's Manual"
 .nh
 .SH NAME
 restate \- back up what a fresh OS install would not put back, to rebuild the machine
@@ -88,7 +88,7 @@ drop the snapshots \-\-keep\-last, \-\-keep\-daily, \-\-keep\-weekly, \-\-keep\-
 write again each pack an older restate wrote, which can be read only from its start, so that a restore of a few files reads only the parts of each pack that hold them; every snapshot is kept, and what none of them needs is dropped on the way
 .TP
 \fBrekey\fR \fIREPO\fR
-seal each file of an encrypted repository that is encrypted to OpenPGP keys to the post\-quantum keys \-\-encrypt\-to gives instead, with the OpenPGP secret keys \-\-decrypt\-with gives: only each file's session key is decrypted, and its data is kept as it is; run again, it goes on where it stopped
+seal each file of an encrypted repository that is encrypted to OpenPGP keys to the post\-quantum keys \-\-encrypt\-to gives instead, with the OpenPGP secret keys \-\-decrypt\-with gives: only each file's session key is decrypted, and its data is kept as it is; with \-\-rewrap, each file sealed to other post\-quantum keys too; run again, it goes on where it stopped
 .TP
 \fBprotect\fR \fIREPO\fR
 run as root on the storage a repository is on, after each capture: make every finished pack and snapshot root's and read\-only \-\- on Linux, immutable too, and the repository append\-only; elsewhere its directories sticky, or with NFSv4 ACLs given an ACL that says the same \-\- so the machines that capture into it can add snapshots but change or remove none that are there
@@ -399,6 +399,9 @@ autoinstall, for FreeBSD and OpenBSD: where the installer gets the system's sets
 .TP
 \-\-drop\-signatures
 rekey: remove the signatures of each snapshot whose index it rewrites, rather than sign them again, where the signing keys are not to hand
+.TP
+\fB\-\-rewrap\fR
+rekey: seal again to the keys \-\-encrypt\-to gives each file sealed already to other post\-quantum keys \-\- the move from one post\-quantum key to another \-\- opened with the secret key it is sealed to now, which \-\-decrypt\-with gives; its data is kept as it is
 .TP
 \fB\-\-confirm\fR=\fIID\fR
 destroy: the identity of the repository to remove, as restate repos says it: nothing is removed unless it is that repository's

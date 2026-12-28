@@ -467,6 +467,110 @@ void test_seal(void)
         CHECK_INT(rs_seal_kind_of((const unsigned char *)"rs-seal", 7), 0);
     }
 
+    TEST_CASE("seal: a sealed file's header made again for other keys opens its data, and "
+              "the old key no longer does");
+    {
+        struct rs_buf hdr;
+        struct rs_buf moved;
+        unsigned char session[33];
+        unsigned char back_key[48];
+        size_t        hlen1 = rs_seal_header_size(1);
+        size_t        hlen2 = rs_seal_header_size(2);
+        size_t        len = 0;
+        off_t         offset = 0;
+        int           fd;
+
+        rs_buf_init(&hdr);
+        rs_buf_init(&moved);
+        /* A stream sealed to `a`, made again for `a` and `b`, then `b`. */
+        CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+        CHECK(write_file(plain, big, 150000));
+        rs_buf_reset(&err);
+        CHECK(seal_file(only_a, 1, plain, sealed, &err));
+        CHECK(read_file(sealed, &data));
+        CHECK(rs_seal_rewrap((const unsigned char *)data.data, data.len, both, 2, &hdr, &err));
+        CHECK_INT((int)hdr.len, (int)hlen2);
+        CHECK(rs_seal_same_salt((const unsigned char *)data.data, data.len,
+                                (const unsigned char *)hdr.data, hdr.len));
+        CHECK_INT((int)rs_seal_recipients((const unsigned char *)hdr.data, hdr.len, ids,
+                                          RS_SEAL_MAX_RECIPIENTS, &kind), 2);
+        CHECK_INT(kind, RS_SEAL_STREAM);
+        rs_buf_add(&moved, hdr.data, hdr.len);
+        rs_buf_add(&moved, data.data + hlen1, data.len - hlen1);
+        CHECK(write_file(bad, (const unsigned char *)moved.data, moved.len));
+        CHECK(rs_seal_use_secret_keys(sec_b, 1, &err));
+        CHECK(open_file(bad, back, &err));
+        CHECK(same_file(plain, back));
+        /* And again, from `a` and `b` to `b` alone, opened with `b`. */
+        rs_buf_reset(&hdr);
+        CHECK(rs_seal_rewrap((const unsigned char *)moved.data, moved.len, &both[1], 1, &hdr,
+                             &err));
+        rs_buf_reset(&data);
+        rs_buf_add(&data, hdr.data, hdr.len);
+        rs_buf_add(&data, moved.data + hlen2, moved.len - hlen2);
+        CHECK(write_file(bad, (const unsigned char *)data.data, data.len));
+        CHECK(open_file(bad, back, &err));
+        CHECK(same_file(plain, back));
+        CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+        rs_buf_reset(&err);
+        CHECK(!open_file(bad, back, &err));
+        CHECK_CONTAINS(err.data, idb);
+        /* Without a key it is sealed to, nothing is made. */
+        rs_buf_reset(&hdr);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_rewrap((const unsigned char *)data.data, data.len, only_a, 1, &hdr,
+                              &err));
+        CHECK_CONTAINS(err.data, "no secret key for it was given");
+        CHECK_INT((int)hdr.len, 0);
+        /* A rekeyed OpenPGP file's: the same session key, to `b`. */
+        session[0] = 9;
+        for (i = 1; i < sizeof(session); i++)
+        {
+            session[i] = (unsigned char)(i * 5);
+        }
+        fd = open(sealed, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(rs_seal_write_openpgp(only_a, 1, session, sizeof(session), fd, &err));
+        CHECK(rs_write_all(fd, "PGPDATA", 7));
+        (void)close(fd);
+        rs_buf_free(&data);
+        CHECK(read_file(sealed, &data));
+        rs_buf_reset(&hdr);
+        CHECK(rs_seal_rewrap((const unsigned char *)data.data, data.len, &both[1], 1, &hdr,
+                             &err));
+        CHECK_INT(rs_seal_kind_of((const unsigned char *)hdr.data, hdr.len), RS_SEAL_OPENPGP);
+        rs_buf_add(&hdr, data.data + hlen1, data.len - hlen1);
+        CHECK(write_file(bad, (const unsigned char *)hdr.data, hdr.len));
+        CHECK(rs_seal_use_secret_keys(sec_b, 1, &err));
+        fd = open(bad, O_RDONLY);
+        CHECK(rs_seal_open_openpgp(fd, back_key, &len, &offset, &err));
+        CHECK(len == sizeof(session) && memcmp(back_key, session, len) == 0);
+        (void)close(fd);
+        /* What is not a sealed file's whole header is refused. */
+        rs_buf_reset(&hdr);
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_rewrap((const unsigned char *)"not sealed at all, no", 21, only_a, 1,
+                              &hdr, &err));
+        CHECK_CONTAINS(err.data, "not a sealed file");
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_rewrap((const unsigned char *)data.data, 100, only_a, 1, &hdr, &err));
+        CHECK_CONTAINS(err.data, "cut short in its header");
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_rewrap((const unsigned char *)data.data, data.len, only_a, 0, &hdr,
+                              &err));
+        CHECK_CONTAINS(err.data, "1 to 16 keys");
+        memcpy(back_key, data.data, 40);
+        back_key[9] = 9;    /* a kind this restate does not read */
+        rs_buf_reset(&err);
+        CHECK(!rs_seal_rewrap(back_key, 40, only_a, 1, &hdr, &err));
+        CHECK_CONTAINS(err.data, "of a kind this restate does not read");
+        CHECK(!rs_seal_same_salt((const unsigned char *)data.data, 10,
+                                 (const unsigned char *)data.data, data.len));
+        CHECK(rs_seal_use_secret_keys(sec_a, 1, &err));
+        rs_buf_free(&hdr);
+        rs_buf_free(&moved);
+        rs_buf_free(&data);
+    }
+
     TEST_CASE("seal: through a pipe, as the repository's pipelines run it");
     rs_buf_init(&data);
     rs_buf_add(&data, big, 200000);

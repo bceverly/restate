@@ -581,8 +581,19 @@ static void remote_answers(void)
 
         CHECK(rs_remote_parse_headers(takes, strlen(takes), &a));
         CHECK(a.takes_signatures);
+        CHECK(!a.takes_rewrap);
         CHECK(rs_remote_parse_headers(not_quite, strlen(not_quite), &a));
         CHECK(!a.takes_signatures);
+    }
+    {
+        const char *both = "HTTP/1.1 201 Created\r\nRestate-Takes: signatures rewrap\r\n";
+        const char *not_quite = "HTTP/1.1 201 Created\r\nRestate-Takes: rewrapx\r\n";
+
+        CHECK(rs_remote_parse_headers(both, strlen(both), &a));
+        CHECK(a.takes_signatures);
+        CHECK(a.takes_rewrap);
+        CHECK(rs_remote_parse_headers(not_quite, strlen(not_quite), &a));
+        CHECK(!a.takes_rewrap);
     }
     CHECK(!rs_remote_parse_headers("", 0, &a));
     CHECK(!rs_remote_parse_headers("HTTP/1.1 OK\r\n", 13, &a));

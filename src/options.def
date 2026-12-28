@@ -306,6 +306,11 @@ RS_OPT(OPT_SETS_URL, "sets-url",     required_argument, "URL",
 RS_OPT(OPT_DROP_SIGNATURES, "drop-signatures", no_argument, NULL,
        "rekey: remove the signatures of each snapshot whose index it rewrites, rather than "
        "sign them again, where the signing keys are not to hand")
+RS_OPT(OPT_REWRAP, "rewrap",          no_argument,       NULL,
+       "rekey: seal again to the keys --encrypt-to gives each file sealed already to other "
+       "post-quantum keys -- the move from one post-quantum key to another -- opened with "
+       "the secret key it is sealed to now, which --decrypt-with gives; its data is kept as "
+       "it is")
 RS_OPT(OPT_CONFIRM, "confirm",        required_argument, "ID",
        "destroy: the identity of the repository to remove, as restate repos says it: "
        "nothing is removed unless it is that repository's")

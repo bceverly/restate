@@ -82,6 +82,13 @@ bool rs_seal_detect(const unsigned char *head, size_t len)
            head[sizeof(magic)] == VERSION;
 }
 
+bool rs_seal_same_salt(const unsigned char *a, size_t alen, const unsigned char *b, size_t blen)
+{
+    return alen >= FIXED_LEN && blen >= FIXED_LEN && rs_seal_detect(a, alen) &&
+           rs_seal_detect(b, blen) &&
+           memcmp(a + sizeof(magic) + 3, b + sizeof(magic) + 3, SALT_LEN) == 0;
+}
+
 static void hex_id(const unsigned char *fpr, char *id)
 {
     static const char digits[] = "0123456789ABCDEF";
@@ -804,24 +811,50 @@ static ssize_t read_full(int fd, unsigned char *buf, size_t want)
  * files `pubs`, written to `out`; the data key it gives into `data_key`.
  * False, with why; the keys read are wiped either way.
  */
+static bool header_make(const char *const *pubs, size_t n, enum rs_seal_kind kind,
+                        const unsigned char *secret, size_t len, const unsigned char *salt,
+                        unsigned char *header, unsigned char *data_key, struct rs_buf *err);
+
 static bool header_write(const char *const *pubs, size_t n, enum rs_seal_kind kind,
                          const unsigned char *secret, size_t len, int out,
                          unsigned char *data_key, struct rs_buf *err)
 {
-    struct key    *keys;
     size_t         hlen = rs_seal_header_size(n);
     unsigned char *header;
-    unsigned char  mac_key[MAC_LEN];
-    size_t         i;
-    bool           ok = true;
+    bool           ok;
 
     if (n == 0 || n > RS_SEAL_MAX_RECIPIENTS)
     {
         rs_buf_addf(err, "a file is sealed to 1 to %d keys, not %zu", RS_SEAL_MAX_RECIPIENTS, n);
         return false;
     }
-    keys = rs_xcalloc(n, sizeof(*keys));
     header = rs_xcalloc(1, hlen);
+    ok = header_make(pubs, n, kind, secret, len, NULL, header, data_key, err);
+    if (ok && !rs_write_all(out, header, hlen))
+    {
+        rs_buf_addf(err, "writing: %s", strerror(errno));
+        ok = false;
+    }
+    free(header);
+    return ok;
+}
+
+/*
+ * The header itself, into `header` (rs_seal_header_size(n) bytes): with
+ * `salt`, that one -- a header made again for a file sealed already, whose
+ * data its salt and secret are the keys of -- or else a random one.
+ */
+static bool header_make(const char *const *pubs, size_t n, enum rs_seal_kind kind,
+                        const unsigned char *secret, size_t len, const unsigned char *salt,
+                        unsigned char *header, unsigned char *data_key, struct rs_buf *err)
+{
+    struct key    *keys;
+    size_t         hlen = rs_seal_header_size(n);
+    unsigned char  mac_key[MAC_LEN];
+    size_t         i;
+    bool           ok = true;
+
+    keys = rs_xcalloc(n, sizeof(*keys));
     for (i = 0; ok && i < n; i++)
     {
         ok = key_read(pubs[i], &keys[i], err);
@@ -830,7 +863,10 @@ static bool header_write(const char *const *pubs, size_t n, enum rs_seal_kind ki
     header[sizeof(magic)] = VERSION;
     header[sizeof(magic) + 1] = (unsigned char)kind;
     header[sizeof(magic) + 2] = (unsigned char)n;
-    if (ok && RAND_bytes(header + sizeof(magic) + 3, SALT_LEN) != 1)
+    if (salt)
+    {
+        memcpy(header + sizeof(magic) + 3, salt, SALT_LEN);
+    } else if (ok && RAND_bytes(header + sizeof(magic) + 3, SALT_LEN) != 1)
     {
         openssl_failed(err, "the random source");
         ok = false;
@@ -841,18 +877,12 @@ static bool header_write(const char *const *pubs, size_t n, enum rs_seal_kind ki
     }
     ok = ok && file_keys(secret, len, header + sizeof(magic) + 3, mac_key, data_key) &&
          hmac384(mac_key, header, hlen - MAC_LEN, header + hlen - MAC_LEN);
-    if (ok && !rs_write_all(out, header, hlen))
-    {
-        rs_buf_addf(err, "writing: %s", strerror(errno));
-        ok = false;
-    }
     OPENSSL_cleanse(mac_key, sizeof(mac_key));
     for (i = 0; i < n; i++)
     {
         key_wipe(&keys[i]);
     }
     free(keys);
-    free(header);
     return ok;
 }
 
@@ -946,26 +976,13 @@ bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs
 
 /* A sealed file's header, read and opened with a key held: its kind, and its
  * secret into `secret` (*len bytes). False, with why. */
-static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal_kind *kind,
-                        unsigned char *mac_key, unsigned char *data_key, size_t *hlen_out,
-                        struct rs_buf *err)
+/* The fixed part of a header, `fixed`, checked: its kind into *kind, and the
+ * whole header's size into *hlen. False, with why. */
+static bool header_fixed(const unsigned char *fixed, enum rs_seal_kind *kind, size_t *hlen,
+                         struct rs_buf *err)
 {
-    unsigned char  fixed[FIXED_LEN];
-    unsigned char *header = NULL;
-    unsigned char  mac[MAC_LEN];
-    size_t         n;
-    size_t         hlen;
-    size_t         i;
-    size_t         k;
-    int            found = 0;
-    bool           ok;
+    size_t n = fixed[sizeof(magic) + 2];
 
-    if (read_full(in, fixed, FIXED_LEN) != (ssize_t)FIXED_LEN || !rs_seal_detect(fixed, FIXED_LEN))
-    {
-        rs_buf_addstr(err, "not a sealed file, or one cut short");
-        return false;
-    }
-    n = fixed[sizeof(magic) + 2];
     *kind = (enum rs_seal_kind)fixed[sizeof(magic) + 1];
     if (n == 0 || n > RS_SEAL_MAX_RECIPIENTS ||
         (*kind != RS_SEAL_STREAM && *kind != RS_SEAL_OPENPGP))
@@ -973,15 +990,25 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
         rs_buf_addstr(err, "a sealed file of a kind this restate does not read");
         return false;
     }
-    hlen = rs_seal_header_size(n);
-    header = rs_xmalloc(hlen);
-    memcpy(header, fixed, FIXED_LEN);
-    ok = read_full(in, header + FIXED_LEN, hlen - FIXED_LEN) == (ssize_t)(hlen - FIXED_LEN);
-    if (!ok)
-    {
-        rs_buf_addstr(err, "a sealed file cut short in its header");
-    }
-    for (i = 0; ok && found == 0 && i < n; i++)
+    *hlen = rs_seal_header_size(n);
+    return true;
+}
+
+/* A whole header, `header` (`hlen` bytes, its fixed part checked), opened
+ * with a key held: its secret into `secret` (*len bytes), and the keys it
+ * gives. False, with why. */
+static bool header_check(const unsigned char *header, size_t hlen, unsigned char *secret,
+                         size_t *len, unsigned char *mac_key, unsigned char *data_key,
+                         struct rs_buf *err)
+{
+    unsigned char mac[MAC_LEN];
+    size_t        n = header[sizeof(magic) + 2];
+    size_t        i;
+    size_t        k;
+    int           found = 0;
+    bool          ok = false;
+
+    for (i = 0; found == 0 && i < n; i++)
     {
         for (k = 0; found == 0 && k < nsecrets; k++)
         {
@@ -989,7 +1016,7 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
                                 len);
         }
     }
-    if (ok && found == 0)
+    if (found == 0)
     {
         char   ids[RS_SEAL_MAX_RECIPIENTS][17];
         size_t m = rs_seal_recipients(header, hlen, ids, RS_SEAL_MAX_RECIPIENTS, NULL);
@@ -1001,12 +1028,13 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
         }
         rs_buf_addf(err, ", and no secret key for %s was given (--decrypt-with)",
                     m == 1 ? "it" : "any of them");
-        ok = false;
-    } else if (ok && found < 0)
+    } else if (found < 0)
     {
         rs_buf_addstr(err, "its key for this secret key does not open: the file is damaged, or "
                       "was changed");
-        ok = false;
+    } else
+    {
+        ok = true;
     }
     ok = ok && file_keys(secret, *len, header + sizeof(magic) + 3, mac_key, data_key) &&
          hmac384(mac_key, header, hlen - MAC_LEN, mac);
@@ -1015,8 +1043,87 @@ static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal
         rs_buf_addstr(err, "its header does not match its key: the file was changed");
         ok = false;
     }
+    return ok;
+}
+
+/* A sealed file's header, read and opened with a key held: its kind, and its
+ * secret into `secret` (*len bytes). False, with why. */
+static bool header_open(int in, unsigned char *secret, size_t *len, enum rs_seal_kind *kind,
+                        unsigned char *mac_key, unsigned char *data_key, size_t *hlen_out,
+                        struct rs_buf *err)
+{
+    unsigned char  fixed[FIXED_LEN];
+    unsigned char *header;
+    size_t         hlen = 0;
+    bool           ok;
+
+    if (read_full(in, fixed, FIXED_LEN) != (ssize_t)FIXED_LEN || !rs_seal_detect(fixed, FIXED_LEN))
+    {
+        rs_buf_addstr(err, "not a sealed file, or one cut short");
+        return false;
+    }
+    if (!header_fixed(fixed, kind, &hlen, err))
+    {
+        return false;
+    }
+    header = rs_xmalloc(hlen);
+    memcpy(header, fixed, FIXED_LEN);
+    ok = read_full(in, header + FIXED_LEN, hlen - FIXED_LEN) == (ssize_t)(hlen - FIXED_LEN);
+    if (!ok)
+    {
+        rs_buf_addstr(err, "a sealed file cut short in its header");
+    }
+    ok = ok && header_check(header, hlen, secret, len, mac_key, data_key, err);
     *hlen_out = hlen;
     free(header);
+    return ok;
+}
+
+bool rs_seal_rewrap(const unsigned char *head, size_t len, const char *const *pubs, size_t n,
+                    struct rs_buf *hdr, struct rs_buf *err)
+{
+    unsigned char     secret[SLOT_PLAIN];
+    unsigned char     mac_key[MAC_LEN];
+    unsigned char     data_key[32];
+    unsigned char    *made;
+    enum rs_seal_kind kind = RS_SEAL_STREAM;
+    size_t            slen = 0;
+    size_t            hlen = 0;
+    size_t            mlen = rs_seal_header_size(n);
+    bool              ok;
+
+    if (n == 0 || n > RS_SEAL_MAX_RECIPIENTS)
+    {
+        rs_buf_addf(err, "a file is sealed to 1 to %d keys, not %zu", RS_SEAL_MAX_RECIPIENTS, n);
+        return false;
+    }
+    if (len < FIXED_LEN || !rs_seal_detect(head, len))
+    {
+        rs_buf_addstr(err, "not a sealed file, or one cut short");
+        return false;
+    }
+    if (!header_fixed(head, &kind, &hlen, err))
+    {
+        return false;
+    }
+    if (len < hlen)
+    {
+        rs_buf_addstr(err, "a sealed file cut short in its header");
+        return false;
+    }
+    made = rs_xcalloc(1, mlen);
+    /* The same secret and the same salt: the data's key, which they give, is
+     * the one its data is sealed with. Only who it is sealed to changes. */
+    ok = header_check(head, hlen, secret, &slen, mac_key, data_key, err) &&
+         header_make(pubs, n, kind, secret, slen, head + sizeof(magic) + 3, made, data_key, err);
+    if (ok)
+    {
+        rs_buf_add(hdr, made, mlen);
+    }
+    OPENSSL_cleanse(secret, sizeof(secret));
+    OPENSSL_cleanse(mac_key, sizeof(mac_key));
+    OPENSSL_cleanse(data_key, sizeof(data_key));
+    free(made);
     return ok;
 }
 

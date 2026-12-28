@@ -114,6 +114,9 @@ int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *head
 /* Whether the proxy said, opening the rekey session, that it takes a
  * snapshot's signatures put the same way (rs_repo_resign_put): 5.5 on. */
 bool rs_remote_takes_signatures(const struct rs_remote *rm);
+/* Whether the rekey session's proxy takes a sealed file's header made again
+ * for other keys (rekey --rewrap): after 6.0.0.12. */
+bool rs_remote_takes_rewrap(const struct rs_remote *rm);
 
 void rs_remote_prefetch(struct rs_remote *rm, const char *const *names, size_t n);
 /* How many bytes of what is fetched a session keeps, to fetch it once however
@@ -195,6 +198,7 @@ struct rs_remote_answer {
     char     session[33];
     unsigned lease;
     bool     takes_signatures; /* Restate-Takes: signatures (a rekey session's, 5.5) */
+    bool     takes_rewrap;     /* Restate-Takes: rewrap (a rekey session's, after 6.0.0.12) */
 };
 bool rs_remote_parse_headers(const char *text, size_t len, struct rs_remote_answer *out);
 

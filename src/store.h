@@ -97,6 +97,9 @@ int rs_store_rekey_put(const struct rs_store *st, const char *name, const void *
  * always for a local store, which puts them itself; through restate-proxy,
  * where the proxy said so (5.5 on). */
 bool rs_store_takes_signatures(const struct rs_store *st);
+/* Whether it takes a sealed file's header made again (rekey --rewrap): a
+ * local one does; through restate-proxy, a rekey session's after 6.0.0.12. */
+bool rs_store_takes_rewrap(const struct rs_store *st);
 /* For a remote store, `names` fetched at once, so that reading each asks
  * nothing more of the proxy; nothing, for a local one. */
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n);

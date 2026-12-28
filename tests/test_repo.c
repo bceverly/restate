@@ -2793,6 +2793,404 @@ static ino_t marker_inode(const char *repo)
  * root; written at init when the keys are post-quantum ones; and a line a
  * crash cut short, finished.
  */
+/* How many of `repo`'s files are sealed, into *sealed, and of them how many
+ * to the one key `id` alone: the number. */
+static size_t sealed_to(const char *repo, const char *id, size_t *sealed)
+{
+    char  *cmd = rs_xasprintf("find '%s' -type f ! -name restate-repository ! -name lock "
+                              "! -name readers 2> /dev/null", repo);
+    FILE  *fp = popen(cmd, "r");
+    char   line[1024];
+    size_t to_it = 0;
+
+    *sealed = 0;
+    while (fp && fgets(line, sizeof(line), fp))
+    {
+        unsigned char head[8192];
+        char          ids[RS_SEAL_MAX_RECIPIENTS][17];
+        ssize_t       got;
+        size_t        n;
+        int           fd;
+
+        line[strcspn(line, "\n")] = '\0';
+        fd = open(line, O_RDONLY);
+        got = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
+        n = got > 0 ? rs_seal_recipients(head, (size_t)got, ids, RS_SEAL_MAX_RECIPIENTS, NULL)
+                    : 0;
+        *sealed += n > 0;
+        to_it += n == 1 && strcmp(ids[0], id) == 0;
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+    }
+    if (fp)
+    {
+        (void)pclose(fp);
+    }
+    free(cmd);
+    return to_it;
+}
+
+/*
+ * rekey --rewrap: a repository sealed to one post-quantum key from the start
+ * moved to another -- counted by a dry run with no key, refused file by file
+ * without the secret key it is sealed to, then each header made again, its
+ * data as it was -- read with the new key alone and not the old; through
+ * restate-proxy's half, kept for --undo and staged for --apply; and a copy
+ * made before it brought over by copy.
+ */
+static void test_rewrap(const char *top)
+{
+    char                  *dir = rs_xasprintf("%s/rewrap", top);
+    char                  *abase = rs_xasprintf("%s/a", dir);
+    char                  *bbase = rs_xasprintf("%s/b", dir);
+    char                  *apub = rs_xasprintf("%s/a.pub", dir);
+    char                  *asec = rs_xasprintf("%s/a.sec", dir);
+    char                  *bpub = rs_xasprintf("%s/b.pub", dir);
+    char                  *bsec = rs_xasprintf("%s/b.sec", dir);
+    char                  *repo = rs_xasprintf("%s/repo", dir);
+    char                  *orig = rs_xasprintf("%s/orig", dir);
+    char                  *proxied = rs_xasprintf("%s/proxied", dir);
+    char                  *replica = rs_xasprintf("%s/replica", dir);
+    char                  *undo = rs_xasprintf("%s/undo", dir);
+    char                  *client = rs_xasprintf("%s/client", dir);
+    char                  *capply = rs_xasprintf("%s/client/" RS_REKEY_APPLY_DIR, dir);
+    char                  *tree = rs_xasprintf("%s/tree", dir);
+    char                  *cache = rs_xasprintf("%s/cache", dir);
+    const char            *apubs[1];
+    const char            *bpubs[1];
+    const char            *asecs[1];
+    const char            *bsecs[1];
+    char                  *name = NULL;
+    char                  *cmd;
+    char                  *errs = NULL;
+    char                   ida[17];
+    char                   idb[17];
+    char                   file[320];
+    struct rs_buf          err;
+    struct rs_buf          seen;
+    struct rs_index        ix;
+    struct rs_scan_stats   st;
+    struct rs_repo        *r;
+    struct rs_repo_stream *s;
+    struct rs_repo_rekeyed k;
+    struct rs_repo_copied  copied;
+    struct rs_repo_checked c;
+    size_t                 total = 0;
+    size_t                 sealed = 0;
+    bool                   busy;
+
+    rs_buf_init(&err);
+    rs_buf_init(&seen);
+    (void)mkdir(dir, 0700);
+    CHECK(rs_seal_keygen(abase, ida, &err));
+    CHECK(rs_seal_keygen(bbase, idb, &err));
+    apubs[0] = apub;
+    bpubs[0] = bpub;
+    asecs[0] = asec;
+    bsecs[0] = bsec;
+    rs_repo_set_cache_dir(cache);
+    put(tree, "etc/conf", "conf\n", 0644);
+    big_file(tree, "big", 3 * 1024 * 1024, 41);
+    CHECK(rs_repo_init(repo, true, &err));
+    r = rs_repo_open(repo, RS_REPO_WRITE, &busy, &err);
+    CHECK(r != NULL);
+    if (!r)
+    {
+        goto done;
+    }
+    rs_repo_set_recipients(r, apubs, 1);
+    rs_repo_set_pack_size(1024 * 1024);
+    CHECK(snap(r, tree, "2026-04-01T00:00:00.000000000Z", NULL, &st, &name));
+    rs_repo_close(r);
+    rs_repo_set_cache_dir(NULL);
+    total = sealed_to(repo, ida, &sealed);
+    CHECK(total >= 6);
+    CHECK_INT((int)sealed, (int)total);
+    cmd = rs_xasprintf("cp -a '%s' '%s' && cp -a '%s' '%s' && cp -a '%s' '%s'", repo, orig, repo,
+                       proxied, repo, replica);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+
+    TEST_CASE("repo: rekey --rewrap --dry-run counts the files sealed to other keys, with no key");
+    rs_seal_forget_secret_keys();
+    r = rs_repo_open(repo, RS_REPO_LOOK, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_repo_set_rewrap(r, true);
+        CHECK(rs_repo_rekey(r, bpubs, 1, true, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.files, (int)total);
+        CHECK_INT((int)k.rewrapped, (int)total);
+        CHECK_INT((int)k.already, 0);
+        rs_repo_rekeyed_free(&k);
+        /* Without --rewrap, a sealed file is one sealed already. */
+        rs_repo_set_rewrap(r, false);
+        CHECK(rs_repo_rekey(r, bpubs, 1, true, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.files, 0);
+        CHECK_INT((int)k.already, (int)total);
+        rs_repo_rekeyed_free(&k);
+        rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: rekey --rewrap without the secret key it is sealed to changes nothing");
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_repo_set_rewrap(r, true);
+        CHECK(rs_repo_rekey(r, bpubs, 1, false, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.files, 0);
+        CHECK_INT((int)k.failed, (int)total);
+        CHECK_CONTAINS(k.nfailures > 0 ? k.failures[0] : "", ida);
+        rs_repo_rekeyed_free(&k);
+        rs_repo_close(r);
+    }
+    CHECK_INT((int)sealed_to(repo, ida, &sealed), (int)total);
+
+    TEST_CASE("repo: rekey --rewrap seals each file again to the new key, its data as it was");
+    CHECK(rs_seal_use_secret_keys(asecs, 1, &err));
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_repo_set_rewrap(r, true);
+        rs_buf_reset(&err);
+        CHECK(!rs_repo_rekey(r, (const char *const *)&tree, 1, false, (int64_t)time(NULL), &k,
+                             &err));
+        CHECK_CONTAINS(err.data ? err.data : "", tree);
+        rs_repo_rekeyed_free(&k);
+        CHECK(rs_repo_rekey(r, bpubs, 1, false, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.files, (int)total);
+        CHECK_INT((int)k.rewrapped, (int)total);
+        CHECK_INT((int)k.failed, 0);
+        rs_repo_rekeyed_free(&k);
+        rs_repo_close(r);
+    }
+    CHECK_INT((int)sealed_to(repo, idb, &sealed), (int)total);
+    CHECK(sums_match(repo) > 0);
+    storage_check(repo, true, NULL, &c, &errs);
+    CHECK_INT((int)c.packs_bad, 0);
+    rs_repo_checked_free(&c);
+    free(errs);
+    errs = NULL;
+
+    TEST_CASE("repo: a repository rewrapped is read with the new key, and not the old");
+    CHECK(rs_seal_use_secret_keys(bsecs, 1, &err));
+    r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        rs_index_init(&ix);
+        CHECK(rs_repo_load_index(r, name, &ix, &err));
+        s = rs_repo_stream_open(r, &ix, NULL, 0, &err);
+        CHECK(read_stream(s, &seen, &err));
+        CHECK(rs_repo_stream_close(s, &err));
+        CHECK_INT((int)matching(&ix, seen.data), 2);
+        rs_index_free(&ix);
+        rs_repo_close(r);
+    }
+    CHECK(rs_seal_use_secret_keys(asecs, 1, &err));
+    r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
+    if (r)
+    {
+        rs_index_init(&ix);
+        rs_buf_reset(&err);
+        CHECK(!rs_repo_load_index(r, name, &ix, &err));
+        CHECK_CONTAINS(err.data ? err.data : "", idb);
+        rs_index_free(&ix);
+        rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: rekey --rewrap run again finds every file sealed to the new key");
+    r = rs_repo_open(repo, RS_REPO_PRUNE, &busy, &err);
+    if (r)
+    {
+        rs_repo_set_rewrap(r, true);
+        CHECK(rs_repo_rekey(r, bpubs, 1, false, (int64_t)time(NULL), &k, &err));
+        CHECK_INT((int)k.files, 0);
+        CHECK_INT((int)k.already, (int)total);
+        rs_repo_rekeyed_free(&k);
+        rs_repo_close(r);
+    }
+
+    TEST_CASE("repo: restate-proxy puts a header made again, keeps the old one, and --undo "
+              "puts it back");
+    (void)snprintf(file, sizeof(file), "snapshots/%s/index.json.gz", name);
+    r = rs_repo_open(proxied, RS_REPO_HELD, &busy, &err);
+    CHECK(r != NULL);
+    if (r)
+    {
+        char           ids[1][17];
+        const char     other[1][17] = { "0123456789ABCDEF" };
+        char          *from = rs_xasprintf("%s/%s", proxied, file);
+        char          *want = rs_xasprintf("%s/%s", orig, file);
+        char          *kept = rs_xasprintf("%s/%s", undo, file);
+        struct rs_buf  head;
+        struct rs_buf  hdr;
+        struct rs_buf  fresh;
+        int            fd = open(from, O_RDONLY);
+        unsigned char  buf[32768];
+        ssize_t        got = fd >= 0 ? read(fd, buf, sizeof(buf)) : -1;
+
+        if (fd >= 0)
+        {
+            (void)close(fd);
+        }
+        memcpy(ids[0], idb, sizeof(idb));
+        rs_buf_init(&head);
+        rs_buf_init(&hdr);
+        rs_buf_init(&fresh);
+        CHECK(got > 0);
+        rs_buf_add(&head, buf, got > 0 ? (size_t)got : 0);
+        CHECK(rs_seal_rewrap((const unsigned char *)head.data, head.len, bpubs, 1, &hdr, &err));
+        rs_buf_reset(&err);
+        CHECK_INT(rs_repo_rekey_put(r, file, hdr.data, hdr.len, other, 1, undo, NULL, &err),
+                  403);
+        /* A header sealed to the right key, but not this file's: its salt
+         * is another, and its data would not open. */
+        memcpy(buf, hdr.data, hdr.len);
+        buf[20] ^= 1;    /* in its salt */
+        rs_buf_reset(&err);
+        CHECK_INT(rs_repo_rekey_put(r, file, buf, hdr.len, (const char (*)[17])ids, 1, undo,
+                                    NULL, &err),
+                  422);
+        CHECK_CONTAINS(err.data ? err.data : "", "not a header made again for this file");
+        CHECK(access(kept, F_OK) != 0);
+        rs_buf_reset(&err);
+        CHECK_INT(rs_repo_rekey_put(r, file, hdr.data, hdr.len, (const char (*)[17])ids, 1,
+                                    undo, NULL, &err),
+                  201);
+        CHECK(access(kept, F_OK) == 0);
+        CHECK_INT(rs_repo_rekey_put(r, file, hdr.data, hdr.len, (const char (*)[17])ids, 1,
+                                    undo, NULL, &err),
+                  200);
+        rs_repo_close(r);
+        r = rs_repo_open(proxied, RS_REPO_PRUNE, &busy, &err);
+        CHECK(r && rs_repo_rekey_undo(r, undo, &k, &err));
+        CHECK_INT((int)k.files, 1);
+        CHECK_INT((int)k.failed, 0);
+        rs_repo_rekeyed_free(&k);
+        cmd = rs_xasprintf("cmp -s '%s' '%s'", from, want);
+        CHECK(system(cmd) == 0);
+        free(cmd);
+        CHECK(r && rs_repo_rekey_undo(r, undo, &k, &err));
+        CHECK_INT((int)k.files, 0);
+        rs_repo_rekeyed_free(&k);
+        if (r)
+        {
+            rs_repo_close(r);
+        }
+
+        TEST_CASE("repo: a header made again that the proxy's account cannot place is staged, "
+                  "and --apply puts it in place");
+        {
+            char *snapd = rs_xasprintf("%s/snapshots/%s", proxied, name);
+            char *cundo = rs_xasprintf("%s/client/" RS_REKEY_UNDO_DIR, dir);
+
+            CHECK(mkdir(client, 0700) == 0);
+            r = rs_repo_open(proxied, RS_REPO_HELD, &busy, &err);
+            CHECK(r != NULL && chmod(snapd, 0500) == 0);
+            rs_buf_reset(&err);
+            CHECK(r && rs_repo_rekey_put(r, file, hdr.data, hdr.len, (const char (*)[17])ids,
+                                         1, cundo, capply, &err) == 202);
+            CHECK(chmod(snapd, 0700) == 0);
+            if (r)
+            {
+                rs_repo_close(r);
+            }
+            r = rs_repo_open(proxied, RS_REPO_PRUNE, &busy, &err);
+            CHECK(r && rs_repo_rekey_apply(r, capply, &k, &err));
+            CHECK_INT((int)k.files, 1);
+            CHECK_INT((int)k.failed, 0);
+            rs_repo_rekeyed_free(&k);
+            rs_buf_add(&fresh, hdr.data, hdr.len);
+            rs_buf_add(&fresh, head.data + rs_seal_header_size(1),
+                       head.len - rs_seal_header_size(1));
+            {
+                char *expect = rs_xasprintf("%s/expect", dir);
+                FILE *f = fopen(expect, "wb");
+
+                CHECK(f && fwrite(fresh.data, 1, fresh.len, f) == fresh.len);
+                if (f)
+                {
+                    (void)fclose(f);
+                }
+                /* Its head, as far as was read of it: the header made again,
+                 * and the data after it as it was. */
+                cmd = rs_xasprintf("cmp -s -n %zu '%s' '%s'", fresh.len, expect, from);
+                CHECK(system(cmd) == 0);
+                free(cmd);
+                free(expect);
+            }
+            /* Undone again from its journal: the old header back. */
+            CHECK(r && rs_repo_rekey_undo(r, cundo, &k, &err));
+            CHECK_INT((int)k.files, 1);
+            rs_repo_rekeyed_free(&k);
+            cmd = rs_xasprintf("cmp -s '%s' '%s'", from, want);
+            CHECK(system(cmd) == 0);
+            free(cmd);
+            if (r)
+            {
+                rs_repo_close(r);
+            }
+            free(snapd);
+            free(cundo);
+        }
+        rs_buf_free(&head);
+        rs_buf_free(&hdr);
+        rs_buf_free(&fresh);
+        free(from);
+        free(want);
+        free(kept);
+    }
+
+    TEST_CASE("repo: copy from a repository rewrapped gives a copy made before it the new "
+              "headers");
+    r = rs_repo_open(repo, RS_REPO_READ, &busy, &err);
+    CHECK(r != NULL);
+    CHECK(r && rs_repo_copy(r, NULL, replica, &copied, &busy, &err));
+    CHECK(copied.already);
+    CHECK_INT((int)copied.rewrapped, (int)total);
+    rs_repo_copied_free(&copied);
+    CHECK_INT((int)sealed_to(replica, idb, &sealed), (int)total);
+    CHECK(sums_match(replica) > 0);
+    cmd = rs_xasprintf("diff -r -q '%s/packs' '%s/packs' > /dev/null && "
+                       "diff -r -q '%s/snapshots' '%s/snapshots' > /dev/null",
+                       repo, replica, repo, replica);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    CHECK(r && rs_repo_copy(r, NULL, replica, &copied, &busy, &err));
+    CHECK_INT((int)copied.rewrapped, 0);
+    rs_repo_copied_free(&copied);
+    if (r)
+    {
+        rs_repo_close(r);
+    }
+done:
+    rs_seal_forget_secret_keys();
+    free(name);
+    rs_buf_free(&err);
+    rs_buf_free(&seen);
+    free(dir);
+    free(abase);
+    free(bbase);
+    free(apub);
+    free(asec);
+    free(bpub);
+    free(bsec);
+    free(repo);
+    free(orig);
+    free(proxied);
+    free(replica);
+    free(undo);
+    free(client);
+    free(capply);
+    free(tree);
+    free(cache);
+}
+
 static void test_pq_marker(const char *top)
 {
     char                *dir = rs_xasprintf("%s/pqmark", top);
@@ -5265,6 +5663,7 @@ void test_repo(void)
     test_encrypted(dir, true);
     test_pq_marker(dir);
     test_rekey(dir);
+    test_rewrap(dir);
     test_ingest(dir);
     rs_test_rmtree(dir);
     free(dir);

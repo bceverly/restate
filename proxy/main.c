@@ -161,13 +161,16 @@ static int features(void)
      * ACL) takes them too. */
     /* rekey_sums: after 6.0.0.9, a rekey of a pack's content writes its
      * .sum again with it.
+     * rekey_rewrap: after 6.0.0.12, a rekey session takes a header made
+     * again for a file sealed already to other keys (Restate-Takes:
+     * rewrap): the move from one post-quantum key to another.
      * rekey_protected: from 6.0, a rekey of a file this account cannot
      * replace -- a repository made ready for machines only to add to, or
      * protected -- is staged for the storage host's root (rekey --apply)
      * and answered 202. */
     (void)printf("], \"restore_grant\": true, \"post_quantum_marker\": true, "
                  "\"rekey_protected\": true, \"rekey_apply_dirs\": true, "
-                 "\"rekey_sums\": true, "
+                 "\"rekey_sums\": true, \"rekey_rewrap\": true, "
                  "\"post_quantum_tls\": \"%s\", "
                  "\"config\": \"%s\", \"config_keys\": [", RS_TLS_POST_QUANTUM_GROUPS,
                  RS_PROXY_CONF);

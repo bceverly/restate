@@ -55,7 +55,8 @@ RS_CMD(CMD_REKEY,    "rekey",    "REPO",       1,  1,
        "seal each file of an encrypted repository that is encrypted to OpenPGP keys to the "
        "post-quantum keys --encrypt-to gives instead, with the OpenPGP secret keys "
        "--decrypt-with gives: only each file's session key is decrypted, and its data is "
-       "kept as it is; run again, it goes on where it stopped")
+       "kept as it is; with --rewrap, each file sealed to other post-quantum keys too; run "
+       "again, it goes on where it stopped")
 RS_CMD(CMD_PROTECT,  "protect",  "REPO",       1,  1,
        "run as root on the storage a repository is on, after each capture: make every "
        "finished pack and snapshot root's and read-only -- on Linux, immutable too, and the "

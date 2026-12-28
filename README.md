@@ -313,8 +313,9 @@ Commands:
                           encrypted to OpenPGP keys to the post-quantum keys
                           --encrypt-to gives instead, with the OpenPGP secret
                           keys --decrypt-with gives: only each file's session
-                          key is decrypted, and its data is kept as it is; run
-                          again, it goes on where it stopped
+                          key is decrypted, and its data is kept as it is; with
+                          --rewrap, each file sealed to other post-quantum keys
+                          too; run again, it goes on where it stopped
   protect REPO            run as root on the storage a repository is on, after
                           each capture: make every finished pack and snapshot
                           root's and read-only -- on Linux, immutable too, and
@@ -733,6 +734,11 @@ Options:
       --drop-signatures   rekey: remove the signatures of each snapshot whose
                           index it rewrites, rather than sign them again, where
                           the signing keys are not to hand
+      --rewrap            rekey: seal again to the keys --encrypt-to gives each
+                          file sealed already to other post-quantum keys -- the
+                          move from one post-quantum key to another -- opened
+                          with the secret key it is sealed to now, which
+                          --decrypt-with gives; its data is kept as it is
       --confirm=ID        destroy: the identity of the repository to remove, as
                           restate repos says it: nothing is removed unless it
                           is that repository's
@@ -2098,6 +2104,29 @@ source's snapshots to bring the whole copy over. Its `--json` says
 `rewrapped` and `staged`, and `features` says `copy_rewrap`. Before this a
 copy of a snapshot the copy had already was refused as "not the same
 snapshot".
+
+**From one post-quantum key to another.** `rekey --rewrap` moves a repository
+already sealed to post-quantum keys -- from the start, or by an earlier rekey
+-- to others: `restate rekey --rewrap --encrypt-to NEW.pub --decrypt-with
+OLD.sec REPO`. Each file sealed to keys that are not just the ones given has
+its header opened with the secret key it is sealed to now and made again for
+the new keys, with the same file key and salt, so its data is kept byte for
+byte and only the header changes, here or through restate-proxy. It never
+moves a file back to OpenPGP. Its dry run needs no key and counts them as
+`rewrapped`; without the old secret key it changes nothing and says which key
+it needs; run again, it finds every file sealed to the new keys. A file sealed
+to just the given keys is passed, so without `--rewrap` a rekey leaves sealed
+files as they are, as it always has. Through restate-proxy the grant's
+`rekey_to` names the new keys, the proxy keeps each header it replaces for
+`--undo` (which puts back what the files had before the first rekey its
+journal holds) and stages for `--apply` what its account cannot replace, and
+the proxy has to be newer than 6.0.0.12 (`restate-proxy --features` says
+`rekey_rewrap`); an older one is refused before anything changes. Once the
+move is done, the old secret key opens none of the files rewrapped -- but a
+copy made before it, or a replica not yet brought over, still opens with it,
+and `copy` from the moved repository brings a replica over as it does after a
+rekey from OpenPGP. `features` says `rekey_rewrap`; a job takes `rewrap =
+true`.
 
 A key given with `--decrypt-with` is imported into a GnuPG home of restate's
 own, and libgcrypt 1.12.0 (Ubuntu 26.04's) cannot use an imported cv25519

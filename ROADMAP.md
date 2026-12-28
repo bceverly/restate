@@ -514,6 +514,14 @@ decrypted then (CNSA 2.0). Asked for by SysManage (its ROADMAP 28.18).
       the copy has already the source's headers and signatures, through the
       proxy in a rekey session (`rewrapped`, `staged`). `features` says
       `rekey_sums` and `copy_rewrap`.
+    - At SysManage's request, for a tenant taking a repository over with a
+      key of their own: `rekey --rewrap` moves a repository from one
+      post-quantum key to another (job key `rewrap`), each header opened
+      with the old secret key and made again for the new keys, the data
+      unchanged, here or through a proxy that says `rekey_rewrap`; `--undo`,
+      `--apply` and `copy` take such headers too. Bryan's decision: never
+      to an OpenPGP recipient, which would move files back from
+      post-quantum; a tenant brings a `restate keygen` public key instead.
 11. **FreeBSD's and OpenBSD's unattended restore** (built, at SysManage's
     request: its rebuild of a BSD machine stopped where the installer did).
     - `autoinstall` for FreeBSD and OpenBSD takes `--image-from`,

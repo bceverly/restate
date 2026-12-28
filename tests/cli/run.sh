@@ -2026,6 +2026,40 @@ expect 0 "features says it can seal to post-quantum keys" -- "$BIN" features --j
 contains "$OUT" '"post_quantum": "ML-KEM-1024+X448"' "names the hybrid"
 contains "$OUT" '"rekey": true' "and that it can rekey"
 
+# rekey --rewrap: a repository sealed to pq1 from the start moved to pq2, each
+# file's header made again with pq1.sec and its data kept as it was; read
+# after with pq2.sec, and no longer with pq1.sec; a copy made before it
+# brought over by copy. No gpg in any of it.
+expect 0 "keygen a second post-quantum key" -- "$BIN" keygen pq2
+rm -rf pqmove pqmove.before && cp -a pqrepo pqmove && cp -a pqrepo pqmove.before
+expect 0 "rekey --rewrap --dry-run, with no key" -- \
+  "$BIN" rekey --rewrap --dry-run --json --encrypt-to pq2.pub pqmove
+contains "$OUT" '"rewrap": true' "says it would rewrap"
+if printf '%s\n' "$OUT" | grep -Eq '"rewrapped": [1-9]'; then ok; else fail "and counts what is sealed to pq1"; fi
+expect 0 "without --rewrap, nothing to do" -- "$BIN" rekey --dry-run --json --encrypt-to pq2.pub pqmove
+contains "$OUT" '"files": 0' "every file sealed to post-quantum keys already"
+expect 2 "rekey --rewrap without the secret key it is sealed to" -- \
+  "$BIN" rekey --rewrap --encrypt-to pq2.pub pqmove
+contains "$ERR" "with --decrypt-with" "says which key it needs"
+check "and changes nothing" diff -r -q pqmove pqmove.before
+expect 0 "rekey --rewrap with it" -- \
+  "$BIN" rekey --rewrap --json --encrypt-to pq2.pub --decrypt-with pq1.sec pqmove
+if printf '%s\n' "$OUT" | grep -Eq '"rewrapped": [1-9]'; then ok; else fail "rewraps every file"; fi
+contains "$OUT" '"failed": 0' "and none fails"
+expect 0 "whole to a check that reads no index" -- "$BIN" check --metadata-only pqmove
+expect 0 "read with the new key" -- "$BIN" check --read-all --decrypt-with pq2.sec pqmove
+contains "$ERR" "the repository is whole" "and found whole"
+expect 2 "not with the old one" -- "$BIN" list --decrypt-with pq1.sec pqmove /
+expect 0 "rekey --rewrap again" -- \
+  "$BIN" rekey --rewrap --json --encrypt-to pq2.pub --decrypt-with pq1.sec pqmove
+contains "$OUT" '"files": 0' "finds nothing left"
+expect 0 "copy to a copy made before the move" -- "$BIN" copy pqmove pqmove.before
+contains "$ERR" "the headers pqmove rekeyed them to" "gives it the new headers"
+expect 0 "which is read with the new key" -- \
+  "$BIN" check --read-all --decrypt-with pq2.sec pqmove.before
+expect 2 "and not the old" -- "$BIN" list --decrypt-with pq1.sec pqmove.before /
+rm -rf pqmove pqmove.before
+
 # rekey: a repository encrypted to an OpenPGP (RSA) key, each file's session
 # key sealed instead to pq1, its data kept as it was; read back after with
 # pq1.sec alone, gpg holding no key.
@@ -2733,6 +2767,7 @@ contains "$OUT" '"rekey_protected": true' "a rekey through the proxy of a protec
 contains "$OUT" '"rekey_apply_dirs": true' "rekey --apply lifts a directory's flags too"
 contains "$OUT" '"rekey_sums": true' "a rekey writes a pack's .sum with it"
 contains "$OUT" '"copy_rewrap": true' "copy gives a copy the headers of a rekey"
+contains "$OUT" '"rekey_rewrap": true' "rekey moves a repository from one post-quantum key to another"
 contains "$OUT" '"bsd_unattended": true' "FreeBSD's and OpenBSD's restore at the first boot"
 contains "$OUT" '"run"' "its commands"
 contains "$OUT" '"quiesce_with"' "its options, as job keys spell them"

@@ -285,6 +285,10 @@ reads the staging through no link),
 (after 6.0.0.9: a rekey of a pack's content writes its
 .I .sum
 again with it),
+.B rekey_rewrap
+(after 6.0.0.12: a rekey session takes a header made again for a file
+sealed already to other keys, the move from one post-quantum key to
+another),
 .B post_quantum_tls
 (the groups it requires, when it does),
 .B config

@@ -731,6 +731,9 @@ bool rs_options_parse(int argc, char **argv, struct rs_options *o, struct rs_buf
         case OPT_DROP_SIGNATURES:
             o->drop_signatures = true;
             break;
+        case OPT_REWRAP:
+            o->rewrap = true;
+            break;
         case OPT_CONFIRM:
             o->confirm = optarg;
             break;

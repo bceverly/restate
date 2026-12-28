@@ -89,6 +89,7 @@ contains "$OUT" '"post_quantum_marker": true' "--features has post_quantum_marke
 contains "$OUT" '"rekey_protected": true' "--features has rekey_protected"
 contains "$OUT" '"rekey_apply_dirs": true' "--features has rekey_apply_dirs"
 contains "$OUT" '"rekey_sums": true' "--features has rekey_sums"
+contains "$OUT" '"rekey_rewrap": true' "--features has rekey_rewrap"
 contains "$OUT" '"post_quantum_tls": "X25519MLKEM768' "--features has the post-quantum key exchange"
 if command -v python3 > /dev/null 2>&1; then
   if python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' out.txt; then
@@ -955,6 +956,39 @@ EOF
       if [ ! -e staging/en01/rekey-undo ]; then ok; else fail "and the journal is gone"; fi
       expect 0 "the repository is whole, with the post-quantum key alone" -- \
         env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqk.sec edst
+      # From one post-quantum key to another (rekey --rewrap): each header
+      # opened by the client with pqk.sec and made again for pqx, which the
+      # grant names now; the proxy keeps the old ones for --undo.
+      { printf 'repository = %s/edst\noperations = read, append, rekey\nrekey_to = %s\n' \
+          "$WORK" "$(sed -n 's/^id //p' pqx.pub)"
+        grep '^token_sha256' proxy.d/en01.conf; } > proxy.d/.en01.tmp
+      chmod 0644 proxy.d/.en01.tmp
+      mv proxy.d/.en01.tmp proxy.d/en01.conf
+      kill -HUP "$SERVER_PID"
+      sleep 1
+      rm -rf edst.pqk && cp -a edst edst.pqk
+      expect 0 "rekey --rewrap --dry-run through the proxy, with no key" -- \
+        "${RUN[@]}" rekey --rewrap --dry-run --json --encrypt-to pqx.pub "${EON[@]}" "$EURL"
+      contains "$OUT" "\"rewrapped\": $NFILES," "counts every file sealed to pqk"
+      expect 2 "rekey --rewrap without the key it is sealed to" -- \
+        "${RUN[@]}" rekey --rewrap --encrypt-to pqx.pub "${EON[@]}" "$EURL"
+      contains "$ERR" "with --decrypt-with" "says which key it needs"
+      expect 0 "rekey --rewrap through the proxy" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "${RUN[@]}" rekey --rewrap --json --encrypt-to pqx.pub \
+        --decrypt-with pqk.sec "${EON[@]}" "$EURL"
+      contains "$OUT" "\"rewrapped\": $NFILES," "makes every header again"
+      contains "$OUT" '"failed": 0' "and none fails"
+      left "a rekey --rewrap"
+      expect 0 "whole to a check that reads no index, after it" -- \
+        "$RESTATE" check --metadata-only edst
+      expect 0 "read with the new key alone" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" check --decrypt-with pqx.sec edst
+      expect 2 "and not with the old" -- \
+        env GNUPGHOME="$WORK/gnupg-empty" "$RESTATE" list --decrypt-with pqk.sec edst /
+      expect 0 "rekey --undo puts the old headers back" -- \
+        "$RESTATE" rekey --undo "$WORK/staging/en01/rekey-undo" edst
+      check "as they were" diff -r -q edst edst.pqk
+      rm -rf edst.pqk
       GNUPGHOME="$WORK/gnupg" gpgconf --kill gpg-agent 2> /dev/null || true
       GNUPGHOME="$WORK/gnupg-empty" gpgconf --kill gpg-agent 2> /dev/null || true
     else

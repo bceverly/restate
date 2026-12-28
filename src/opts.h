@@ -89,6 +89,7 @@ enum {
     OPT_DROP_UNDO,
     OPT_SIGNING,
     OPT_DROP_SIGNATURES,
+    OPT_REWRAP,
     OPT_CONFIRM,
     OPT_EVEN_PROTECTED,
     OPT_GRANTS,
@@ -214,6 +215,7 @@ struct rs_options {
     const char     *site_set;       /* autoinstall --site-set FILE: OpenBSD's */
     const char     *sets_url;       /* autoinstall --sets-url URL: the BSDs' sets */
     bool            drop_signatures; /* --drop-signatures: rekey (5.5) */
+    bool            rewrap;         /* --rewrap: rekey, from one post-quantum key to another */
     bool            signing;        /* --signing: keygen */
     const char     *confirm;        /* --confirm ID: destroy (5.6) */
     bool            even_protected; /* --even-protected: destroy (5.6) */

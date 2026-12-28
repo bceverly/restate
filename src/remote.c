@@ -86,6 +86,7 @@ struct rs_remote {
     int                  renew_fd;  /* the pipe whose closing tells it to end, or -1 */
     unsigned             lease;
     bool                 takes_signatures; /* the rekey session's proxy: 5.5 on */
+    bool                 takes_rewrap;     /* and a sealed file's header made again */
     time_t               alive_at;  /* when the session was last known to be held */
     bool                 lapsed;    /* gone, with what it held: nothing more is sent */
     unsigned             seq;
@@ -450,6 +451,9 @@ bool rs_remote_parse_headers(const char *text, size_t len, struct rs_remote_answ
                 if (w - i == 10 && strncmp(v + i, "signatures", 10) == 0)
                 {
                     out->takes_signatures = true;
+                } else if (w - i == 6 && strncmp(v + i, "rewrap", 6) == 0)
+                {
+                    out->takes_rewrap = true;
                 }
                 i = w;
             }
@@ -1807,6 +1811,7 @@ bool rs_remote_begin(struct rs_remote *rm, enum rs_remote_kind kind, bool *busy,
         rm->kind = kind;
         rm->lease = q->ans.lease ? q->ans.lease : 300;
         rm->takes_signatures = q->ans.takes_signatures;
+        rm->takes_rewrap = q->ans.takes_rewrap;
         rm->alive_at = now_s();
         rm->lapsed = false;
         start_renewer(rm);
@@ -2610,6 +2615,11 @@ int rs_remote_rekey_put(struct rs_remote *rm, const char *name, const void *head
 bool rs_remote_takes_signatures(const struct rs_remote *rm)
 {
     return rm->kind == RS_REMOTE_REKEY && rm->takes_signatures;
+}
+
+bool rs_remote_takes_rewrap(const struct rs_remote *rm)
+{
+    return rm->kind == RS_REMOTE_REKEY && rm->takes_rewrap;
 }
 
 /* A request to commit `name`. */

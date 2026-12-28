@@ -175,6 +175,10 @@ void            rs_repo_set_recipients(struct rs_repo *r, const char *const *rec
 /* What a prune asks, at each point it could stop and leave the repository
  * whole, whether to stop there: NULL, the default, for never. */
 void            rs_repo_set_stop(struct rs_repo *r, bool (*stop)(void));
+/* restate rekey --rewrap: a rekey seals again, to the keys it is given, each
+ * file sealed already to post-quantum keys that are not just those --
+ * opened with the secret keys held (--decrypt-with), its data unchanged. */
+void            rs_repo_set_rewrap(struct rs_repo *r, bool rewrap);
 /*
  * --no-lock: whether a repository opened RS_REPO_READ is read without its
  * readers lock, for one that cannot be written -- a read-only mount in a
@@ -489,6 +493,10 @@ struct rs_repo_rekeyed {
      * restate's rekey left saying what they were, written again (with a dry
      * run, to be). */
     size_t   resummed;
+    /* --rewrap's: of `files`, those sealed already to other post-quantum
+     * keys, their headers made again for the keys given (with a dry run, to
+     * be). */
+    size_t   rewrapped;
 };
 
 /* Beside each other in a client's staging (STAGING/CLIENT): what rekeys

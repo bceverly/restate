@@ -168,6 +168,7 @@ enum key_id {
     KEY_REPOSITORY_PIN_SHA256,
     KEY_DROP_UNDO,
     KEY_DROP_SIGNATURES,
+    KEY_REWRAP,
     KEY_NAME,
     KEY_MEMORY,
     KEY_CPUS,
@@ -267,6 +268,7 @@ static const struct key {
     [KEY_REPOSITORY_PIN_SHA256] = { "repository_pin_sha256", K_PIN, true, J_ANY & ~J_ESTIMATE },
     [KEY_DROP_UNDO] = { "drop_undo", K_PATH, false, J_REKEY },
     [KEY_DROP_SIGNATURES] = { "drop_signatures", K_BOOL, false, J_REKEY },
+    [KEY_REWRAP] = { "rewrap", K_BOOL, false, J_REKEY },
     [KEY_NAME] = { "name", K_VM_NAME, false, J_REBUILD | J_MACHINE },
     [KEY_MEMORY] = { "memory", K_MEMORY, false, J_REBUILD | J_MACHINE },
     [KEY_CPUS] = { "cpus", K_CPUS, false, J_REBUILD | J_MACHINE },
@@ -732,6 +734,9 @@ static void apply(struct rs_job *job, enum key_id k, const char *v)
         break;
     case KEY_DROP_SIGNATURES:
         o->drop_signatures = b;
+        break;
+    case KEY_REWRAP:
+        o->rewrap = b;
         break;
     case KEY_TRUSTED_KEY:
         add(&o->trusted, &o->ntrusted, v);
@@ -1355,7 +1360,8 @@ static bool only_reporting(const struct rs_options *o)
                 o->nincludes || o->tmpdir || o->one_fs || o->no_hash || o->group ||
                 o->ninclude_mounts || o->ninclude_repositories || o->repository_token_file ||
                 o->repository_ca_file || o->nrepository_pins || o->undo || o->drop_undo ||
-                o->signing || o->drop_signatures || o->confirm || o->even_protected ||
+                o->signing || o->drop_signatures || o->rewrap || o->confirm ||
+                o->even_protected ||
                 o->grants || o->vm_name || o->vm_memory_mib || o->vm_cpus ||
                 o->nvm_networks || o->vm_mac || o->rekey_apply || o->site_set ||
                 o->sets_url;

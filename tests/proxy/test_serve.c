@@ -511,7 +511,7 @@ static void test_reading(const struct rs_grant *grant)
     out = ask(grant, "POST /v1/web01/sessions HTTP/1.1\r\nHost: p\r\n" AUTH
                      "Content-Length: 5\r\n\r\nrekey", &log);
     CHECK_STR(last_kind, "rekey");
-    CHECK_CONTAINS(out, "\r\nRestate-Takes: signatures\r\n");
+    CHECK_CONTAINS(out, "\r\nRestate-Takes: signatures rewrap\r\n");
     free(out);
     free(log);
     {

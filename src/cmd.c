@@ -3447,6 +3447,9 @@ static void rekey_json(struct rs_jval *j, const struct rs_options *o,
     rs_jobj_u64(j, "signatures_dropped", k->dropped);
     /* Packs' .sum files an older rekey left stale, written again. */
     rs_jobj_u64(j, "sums_rewritten", k->resummed);
+    /* --rewrap: of files, those sealed to other post-quantum keys before. */
+    rs_jobj_bool(j, "rewrap", o->rewrap);
+    rs_jobj_u64(j, "rewrapped", k->rewrapped);
     if (o->dry_run)
     {
         rs_jobj_u64(j, "unkeyed_openpgp", k->unkeyed_openpgp);
@@ -3732,7 +3735,19 @@ int rs_cmd_rekey(const struct rs_options *o)
         log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
         return RESTATE_EXIT_TROUBLE;
     }
-    if (!o->dry_run && !rs_program_path(RS_PROG_GPG))
+    /* --rewrap opens each header sealed to other keys with the secret key it
+     * is sealed to: without one, every such file would fail. */
+    if (o->rewrap && !o->dry_run && rs_seal_secret_keys() == 0)
+    {
+        rs_error("rekey --rewrap: give the post-quantum secret key the files are sealed to now "
+                 "with --decrypt-with (its NAME.sec), to open each one's header");
+        log_outcome(o, RESTATE_EXIT_TROUBLE, began, "repository=%s", o->args[0]);
+        return RESTATE_EXIT_TROUBLE;
+    }
+    /* A repository sealed to post-quantum keys from the start has nothing
+     * for gpg: --rewrap goes on without it, and an OpenPGP file among them
+     * is said as one that could not be rekeyed. */
+    if (!o->dry_run && !o->rewrap && !rs_program_path(RS_PROG_GPG))
     {
         rs_error("rekey needs gpg, to take each file's session key from its OpenPGP wrapping, "
                  "which is not installed (or not owned by root)");
@@ -3767,6 +3782,7 @@ int rs_cmd_rekey(const struct rs_options *o)
         hold_stops();
         rs_repo_set_stop(r, interrupted);
     }
+    rs_repo_set_rewrap(r, o->rewrap);
     ok = rs_repo_rekey_resigning(r, (const char *const *)o->recipients, o->nrecipients,
                                  o->dry_run, (int64_t)time(NULL), &sg, &k, &err);
     rs_repo_close(r);
@@ -3819,6 +3835,11 @@ int rs_cmd_rekey(const struct rs_options *o)
 
             (void)printf("would rekey %zu files, %s; %zu sealed to post-quantum keys already\n",
                          k.files, size.data, k.already);
+            if (k.rewrapped > 0)
+            {
+                (void)printf("  %zu of them sealed to other post-quantum keys now, which "
+                             "--rewrap seals again to these\n", k.rewrapped);
+            }
             if (k.resummed > 0)
             {
                 (void)printf("  %zu packs' .sum would be written again: an older rekey left "
@@ -3844,6 +3865,11 @@ int rs_cmd_rekey(const struct rs_options *o)
         {
             (void)fprintf(stderr, "restate: rekeyed %zu files (%s) to post-quantum keys; %zu "
                           "were already\n", k.files, size.data, k.already);
+            if (k.rewrapped > 0)
+            {
+                (void)fprintf(stderr, "restate: of them, %zu were sealed to other post-quantum "
+                              "keys before (--rewrap)\n", k.rewrapped);
+            }
             if (k.staged > 0)
             {
                 (void)fprintf(stderr, "restate: %zu more staged by restate-proxy, whose account "
@@ -3888,9 +3914,9 @@ int rs_cmd_rekey(const struct rs_options *o)
                                          : RESTATE_EXIT_OK;
     log_outcome(o, status, began,
                 "repository=%s dry_run=%s files=%zu bytes=%" PRIu64 " already=%zu failed=%zu "
-                "resigned=%zu",
+                "resigned=%zu rewrapped=%zu",
                 o->args[0], o->dry_run ? "yes" : "no", k.files, k.bytes, k.already, k.failed,
-                k.resigned);
+                k.resigned, k.rewrapped);
     rs_repo_rekeyed_free(&k);
     rs_buf_free(&err);
     return status;
@@ -5216,6 +5242,11 @@ int rs_cmd_features(const struct rs_options *o)
      * copy's files it had already the source's headers (rewrapped). */
     rs_jobj_bool(&doc, "rekey_sums", true);
     rs_jobj_bool(&doc, "copy_rewrap", true);
+    /* After 6.0.0.12, rekey --rewrap moves a repository from one
+     * post-quantum key to another, here or through a restate-proxy whose
+     * --features says rekey_rewrap; copy gives a copy sealed to other keys
+     * the source's headers too. */
+    rs_jobj_bool(&doc, "rekey_rewrap", true);
     /* After 6.0.0.2, autoinstall for FreeBSD and OpenBSD takes --image-from,
      * --image-at and --first-boot: the restore runs at the new system's first
      * boot (bsdrebuild.h); --site-set writes OpenBSD's site set for it, and

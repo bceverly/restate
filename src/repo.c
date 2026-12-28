@@ -876,6 +876,9 @@ struct rs_repo {
     char               id[ID_LEN + 1];
     char              *cache;      /* this machine's cache of it, if it is encrypted */
     const char *const *recips;     /* the keys to encrypt to, given for this run */
+    bool               rewrap;     /* rekey --rewrap: files sealed to other keys too */
+    char             (*rekey_ids)[17];  /* with it, the ids of the keys rekeyed to */
+    size_t             nrekey_ids;
     size_t             nrecips;
     char             **packs;      /* names, without ".tar.gz", sorted */
     size_t             npacks;
@@ -1935,6 +1938,11 @@ void rs_repo_set_stop(struct rs_repo *r, bool (*stop)(void))
     r->stop = stop;
 }
 
+void rs_repo_set_rewrap(struct rs_repo *r, bool rewrap)
+{
+    r->rewrap = rewrap;
+}
+
 /* Whether a prune has been asked to stop where it is. */
 static bool stopping(const struct rs_repo *r)
 {
@@ -1976,6 +1984,7 @@ static void close_repo(struct rs_repo *r)
     rs_store_unlock(r->st, r->readers_fd);
     rs_repo_free_names(r->packs, r->npacks);
     free(r->gear);
+    free(r->rekey_ids);
     map_free(&r->objects);
     map_free(&r->listed);
     free(r->lists);
@@ -7445,8 +7454,45 @@ static bool rekey_session(struct rs_repo *r, const char *name, size_t off, uint6
     return ok;
 }
 
+/*
+ * With --rewrap, how long the header is of a sealed file whose first `got`
+ * bytes are `head` and which is sealed to keys other than just the ones
+ * rekeyed to: what a rekey seals again. 0 for one sealed to just those, or
+ * without --rewrap.
+ */
+static size_t rewrap_hlen(const struct rs_repo *r, const unsigned char *head, size_t got)
+{
+    char   ids[RS_SEAL_MAX_RECIPIENTS][17];
+    size_t n;
+    size_t i;
+    size_t k;
+
+    if (!r->rewrap || r->nrekey_ids == 0)
+    {
+        return 0;
+    }
+    n = rs_seal_recipients(head, got, ids, RS_SEAL_MAX_RECIPIENTS, NULL);
+    if (n == 0)
+    {
+        return 0;
+    }
+    for (i = 0; n == r->nrekey_ids && i < n; i++)
+    {
+        for (k = 0; k < r->nrekey_ids && strcmp(ids[i], r->rekey_ids[k]) != 0; k++)
+        {
+        }
+        if (k == r->nrekey_ids)
+        {
+            break;
+        }
+    }
+    return n == r->nrekey_ids && i == n ? 0 : rs_seal_header_size(n);
+}
+
 /* The header that takes the place of `name`'s session key packets: its
- * session key, decrypted, sealed to `pubs`, into `hdr`. */
+ * session key, decrypted, sealed to `pubs`, into `hdr`. Or, of a file sealed
+ * already (--rewrap), whose header is `off` bytes, that header opened and
+ * made again for `pubs`. */
 static bool rekey_header(struct rs_repo *r, const char *name, size_t off, uint64_t size,
                          const char *const *pubs, size_t n, struct rs_buf *hdr,
                          struct rs_buf *err)
@@ -7454,7 +7500,22 @@ static bool rekey_header(struct rs_repo *r, const char *name, size_t off, uint64
     unsigned char session[48];
     size_t        slen = 0;
     FILE         *t = NULL;
-    bool          ok = rekey_session(r, name, off, size, session, &slen, err);
+    bool          ok;
+
+    if (r->rewrap)
+    {
+        unsigned char *head = rs_xmalloc(off);
+        ssize_t        got = rs_store_peek(r->st, name, head, off);
+
+        if (got == (ssize_t)off && rs_seal_detect(head, off))
+        {
+            ok = rs_seal_rewrap(head, off, pubs, n, hdr, err);
+            free(head);
+            return ok;
+        }
+        free(head);
+    }
+    ok = rekey_session(r, name, off, size, session, &slen, err);
 
     if (ok)
     {
@@ -7703,8 +7764,9 @@ static bool rekey_resum(const struct rs_repo *r, const char *pack, struct rs_buf
 /*
  * `name`, `size` bytes, rewritten beside itself and renamed over itself:
  * `head` (`hlen` bytes), then what it holds from `from` on, byte for byte.
- * `sealed` says what `head` is to make of it: a header of kind
- * RS_SEAL_OPENPGP (a rekey), or else OpenPGP key packets (its undoing).
+ * `sealed` says it is a rekey -- `head` a header of kind RS_SEAL_OPENPGP, or
+ * of either kind made again for other keys (--rewrap) -- or else its undoing,
+ * `head` OpenPGP key packets, or the header a rekey to other keys replaced.
  * False, with why; the file is then as it was. *fatal where the marker could
  * not say post-quantum, which a rekey stops for.
  */
@@ -7780,11 +7842,21 @@ static bool rekey_place(struct rs_repo *r, const char *name, uint64_t from, uint
         struct rs_store_stat sb;
         unsigned char        check[16];
         ssize_t              k = rs_store_peek(r->st, tmp, check, sizeof(check));
+        bool                 as_meant = false;
 
-        ok = k > 0 &&
-             (sealed ? rs_seal_kind_of(check, (size_t)k) == RS_SEAL_OPENPGP
-                     : rs_pgp_detect(check, (size_t)k)) &&
-             rs_store_stat(r->st, tmp, &sb) == 0 && sb.size == hlen + (size - from);
+        /* A sealed header -- of the kind it was given, either one where it
+         * is made again for other keys (--rewrap) or put back -- or else
+         * OpenPGP's key packets. */
+        if (k > 0 && rs_seal_detect(head, hlen))
+        {
+            as_meant = rs_seal_kind_of(check, (size_t)k) == rs_seal_kind_of(head, hlen);
+        } else if (k > 0)
+        {
+            as_meant = !sealed && rs_pgp_detect(check, (size_t)k);
+        }
+
+        ok = as_meant && rs_store_stat(r->st, tmp, &sb) == 0 &&
+             sb.size == hlen + (size - from);
         if (!ok)
         {
             rs_buf_addstr(err, "what was written is not what was meant; the file is left as "
@@ -7948,6 +8020,7 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
     ssize_t              got = rs_store_peek(r->st, name, head, KEYS_HEAD);
     struct rs_store_stat sb;
     bool                 to_keys = false;
+    bool                 rewrap = false;
     size_t               off;
     bool                 ok = true;
 
@@ -7958,17 +8031,25 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
     }
     if (rs_seal_detect(head, (size_t)got))
     {
-        out->already++;
-        free(head);
-        rekey_resum_stale(r, name, dry_run, out);
-        return true;
-    }
-    if (!rs_pgp_detect(head, (size_t)got))
+        /* Sealed to other keys, with --rewrap: its header made again. */
+        off = rewrap_hlen(r, head, (size_t)got);
+        to_keys = off > 0;
+        rewrap = to_keys;
+        if (!rewrap)
+        {
+            out->already++;
+            free(head);
+            rekey_resum_stale(r, name, dry_run, out);
+            return true;
+        }
+    } else if (!rs_pgp_detect(head, (size_t)got))
     {
         free(head);
         return true;
+    } else
+    {
+        off = rs_pgp_data_offset(head, (size_t)got, &to_keys);
     }
-    off = rs_pgp_data_offset(head, (size_t)got, &to_keys);
     if (off == 0 || !to_keys || rs_store_stat(r->st, name, &sb) != 0 || sb.size <= off)
     {
         out->left++;
@@ -7988,6 +8069,7 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
         out->ages[b].bytes += sb.size;
         out->files++;
         out->bytes += sb.size;
+        out->rewrapped += rewrap ? 1 : 0;
         out->oldest = out->oldest == 0 || sb.mtime < out->oldest ? sb.mtime : out->oldest;
         out->newest = sb.mtime > out->newest ? sb.mtime : out->newest;
         free(head);
@@ -8007,6 +8089,7 @@ static bool rekey_file(struct rs_repo *r, const char *name, const char *const *p
         {
             out->files++;
             out->bytes += sb.size;
+            out->rewrapped += rewrap ? 1 : 0;
         } else if (rc == 0)
         {
             out->already++;
@@ -8065,7 +8148,8 @@ static char *index_beside(const char *sig)
 }
 
 /* Whether the index `name` is a rekeyed one: sealed with a header of kind
- * RS_SEAL_OPENPGP. */
+ * RS_SEAL_OPENPGP -- or of either kind, which a rekey to other keys
+ * (--rewrap) makes again. */
 static bool index_rekeyed(const struct rs_repo *r, const char *name)
 {
     unsigned char    *head = rs_xmalloc(KEYS_HEAD);
@@ -8073,8 +8157,7 @@ static bool index_rekeyed(const struct rs_repo *r, const char *name)
     char              ids[RS_SEAL_MAX_RECIPIENTS][17];
     enum rs_seal_kind kind = RS_SEAL_STREAM;
     bool              ok = got > 0 &&
-              rs_seal_recipients(head, (size_t)got, ids, RS_SEAL_MAX_RECIPIENTS, &kind) > 0 &&
-              kind == RS_SEAL_OPENPGP;
+              rs_seal_recipients(head, (size_t)got, ids, RS_SEAL_MAX_RECIPIENTS, &kind) > 0;
 
     free(head);
     return ok;
@@ -8201,6 +8284,11 @@ static bool would_rekey(const struct rs_repo *r, const char *name, size_t *off)
     *off = got > 0 && !rs_seal_detect(head, (size_t)got) && rs_pgp_detect(head, (size_t)got)
                ? rs_pgp_data_offset(head, (size_t)got, &to_keys)
                : 0;
+    if (got > 0 && rs_seal_detect(head, (size_t)got))
+    {
+        *off = rewrap_hlen(r, head, (size_t)got);
+        to_keys = *off > 0;
+    }
     free(head);
     return *off > 0 && to_keys;
 }
@@ -8401,6 +8489,7 @@ static bool rekey_signed_index(struct rs_repo *r, const char *snap, const char *
     {
         out->files++;
         out->bytes += old.len;
+        out->rewrapped += rs_seal_detect((const unsigned char *)old.data, old.len) ? 1 : 0;
     } else
     {
         out->already++;
@@ -8472,6 +8561,26 @@ bool rs_repo_rekey_resigning(struct rs_repo *r, const char *const *pubs, size_t 
         rs_buf_addf(err, "%s: it is not encrypted; there is nothing to rekey", r->dir);
         return false;
     }
+    if (r->rewrap)
+    {
+        free(r->rekey_ids);
+        r->rekey_ids = rs_xcalloc(n + 1, sizeof(*r->rekey_ids));
+        r->nrekey_ids = 0;
+        for (i = 0; i < n; i++)
+        {
+            struct rs_buf why;
+
+            rs_buf_init(&why);
+            if (!rs_seal_key_id(pubs[i], r->rekey_ids[r->nrekey_ids], &why))
+            {
+                rs_buf_addf(err, "%s: %s", pubs[i], why.data ? why.data : "not a key");
+                rs_buf_free(&why);
+                return false;
+            }
+            rs_buf_free(&why);
+            r->nrekey_ids++;
+        }
+    }
     list_packs(r);
     names = rs_repo_snapshots(r, &nsnaps);
     /* Signatures first: a rekey that would leave one bad, with no key to
@@ -8494,6 +8603,14 @@ bool rs_repo_rekey_resigning(struct rs_repo *r, const char *const *pubs, size_t 
         rs_buf_addstr(err, ", whose signatures a rekey would leave bad: give the key of each "
                            "kind with --sign-with, to sign them again, or --drop-signatures to "
                            "remove them; nothing is rekeyed");
+        rs_repo_free_names(names, nsnaps);
+        return false;
+    }
+    if (!dry_run && r->rewrap && !rs_store_takes_rewrap(r->st))
+    {
+        rs_buf_addf(err, "%s: a restate-proxy of 6.0.0.12 or before does not take a sealed file's "
+                    "header made again for other keys: upgrade the proxy (restate-proxy "
+                    "--features says rekey_rewrap); nothing is rekeyed", r->dir);
         rs_repo_free_names(names, nsnaps);
         return false;
     }
@@ -8566,6 +8683,68 @@ static bool rekey_id_in(const char *id, const char (*ids)[17], size_t n)
         }
     }
     return false;
+}
+
+/* Whether the ids `a` (`na`) and `b` (`nb`) are the same keys, in any order. */
+static bool ids_same(const char (*a)[17], size_t na, const char (*b)[17], size_t nb)
+{
+    size_t i;
+
+    for (i = 0; na == nb && i < na; i++)
+    {
+        if (!rekey_id_in(a[i], b, nb))
+        {
+            return false;
+        }
+    }
+    return na == nb;
+}
+
+/*
+ * Where the data of a file whose first `got` bytes are `head` begins after
+ * what a rekey's `header` (of `kind`, sealed to `ids`) takes the place of:
+ * its OpenPGP key packets, or the header of a file sealed already to other
+ * keys, which a header of the same kind -- and for a sealed stream, of the
+ * same salt, which its data's key is made with -- replaces. 0, with why and
+ * the status into *status: 200 for one sealed already to just those keys,
+ * 422 for what the header is not one for.
+ */
+static size_t rekey_put_off(const unsigned char *head, size_t got, uint64_t size,
+                            const unsigned char *header, size_t len, enum rs_seal_kind kind,
+                            const char (*ids)[17], size_t n, int *status, struct rs_buf *err)
+{
+    bool   to_keys = false;
+    size_t off = 0;
+
+    *status = 422;
+    if (got > 0 && rs_seal_detect(head, got))
+    {
+        char              cur[RS_SEAL_MAX_RECIPIENTS][17];
+        enum rs_seal_kind ck = RS_SEAL_STREAM;
+        size_t            cn = rs_seal_recipients(head, got, cur, RS_SEAL_MAX_RECIPIENTS, &ck);
+
+        if (cn > 0 && ids_same((const char (*)[17])cur, cn, ids, n))
+        {
+            /* Rekeyed already: by this client, whose answer was lost, or
+             * another run. Its header is kept. */
+            *status = 200;
+        } else if (cn == 0 || ck != kind ||
+                   (kind == RS_SEAL_STREAM && !rs_seal_same_salt(head, got, header, len)))
+        {
+            rs_buf_addstr(err, "what was sent is not a header made again for this file");
+        } else
+        {
+            off = rs_seal_header_size(cn);
+        }
+        return off < size ? off : 0;
+    }
+    off = got > 0 && rs_pgp_detect(head, got) ? rs_pgp_data_offset(head, got, &to_keys) : 0;
+    if (kind != RS_SEAL_OPENPGP || off == 0 || !to_keys || size <= off)
+    {
+        rs_buf_addstr(err, "not a file encrypted to OpenPGP keys");
+        return 0;
+    }
+    return off;
 }
 
 /* `len` bytes into `name` of the directory `st`, written beside it, flushed
@@ -8654,7 +8833,6 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
     struct rs_store_stat sb;
     unsigned char       *head;
     ssize_t              got;
-    bool                 to_keys = false;
     bool                 fatal = false;
     size_t               off;
     size_t               i;
@@ -8662,7 +8840,8 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
 
     /* The header: whole, nothing after it, and sealed to keys the grant
      * names, every one of them. */
-    if (n == 0 || kind != RS_SEAL_OPENPGP || len != rs_seal_header_size(n))
+    if (n == 0 || (kind != RS_SEAL_OPENPGP && kind != RS_SEAL_STREAM) ||
+        len != rs_seal_header_size(n))
     {
         rs_buf_addstr(err, "what was sent is not a rekeyed file's header");
         return 422;
@@ -8683,21 +8862,23 @@ int rs_repo_rekey_put(struct rs_repo *r, const char *name, const void *header, s
     }
     head = rs_xmalloc(KEYS_HEAD);
     got = rs_store_peek(r->st, name, head, KEYS_HEAD);
-    if (got > 0 && rs_seal_detect(head, (size_t)got))
     {
-        /* Rekeyed already: by this client, whose answer was lost, or
-         * another run. Its header is kept. */
-        free(head);
-        return 200;
+        struct rs_buf why;
+
+        rs_buf_init(&why);
+        off = rekey_put_off(head, got > 0 ? (size_t)got : 0, sb.size,
+                            (const unsigned char *)header, len, kind,
+                            (const char (*)[17])got_ids, n, &status, &why);
+        if (off == 0 && status != 200)
+        {
+            rs_buf_addf(err, "%s: %s", name, why.data ? why.data : "not one to rekey");
+        }
+        rs_buf_free(&why);
     }
-    off = got > 0 && rs_pgp_detect(head, (size_t)got)
-              ? rs_pgp_data_offset(head, (size_t)got, &to_keys)
-              : 0;
-    if (off == 0 || !to_keys || sb.size <= off)
+    if (off == 0)
     {
         free(head);
-        rs_buf_addf(err, "%s: not a file encrypted to OpenPGP keys", name);
-        return 422;
+        return status;
     }
     /* What is replaced, kept first where the client cannot reach it: the
      * storage host's to put back (restate rekey --undo) whatever a rekey
@@ -8923,8 +9104,21 @@ static void undo_signature(const struct rs_repo *r, const struct rs_store *u,
     free(index);
 }
 
+/* Of what a rekey through restate-proxy kept, `kept` (`len` bytes): the
+ * kind of the sealed file's header it is -- what a rekey to other keys
+ * (--rewrap) replaced -- or 0 for what is not one, whole. */
+static int kept_header(const unsigned char *kept, size_t len)
+{
+    char              ids[RS_SEAL_MAX_RECIPIENTS][17];
+    enum rs_seal_kind kind = RS_SEAL_STREAM;
+    size_t            n = rs_seal_recipients(kept, len, ids, RS_SEAL_MAX_RECIPIENTS, &kind);
+
+    return n > 0 && len == rs_seal_header_size(n) ? (int)kind : 0;
+}
+
 /* One file kept by a rekey through restate-proxy, `name`, put back: the key
- * packets in `undo` in place of the header it has now. */
+ * packets in `undo` -- or the header of a file sealed already, which a rekey
+ * to other keys replaced -- in place of the header it has now. */
 static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *name,
                      struct rs_repo_rekeyed *out)
 {
@@ -8935,6 +9129,7 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
     char                 ids[RS_SEAL_MAX_RECIPIENTS][17];
     enum rs_seal_kind    kind = RS_SEAL_STREAM;
     size_t               n = 0;
+    int                  was = 0;
     bool                 fatal = false;
     bool                 done = false;
 
@@ -8945,11 +9140,16 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
     }
     rs_buf_init(&kept);
     rs_buf_init(&why);
-    if (!rs_store_read(u, name, KEYS_HEAD, &kept, &why) ||
-        !rs_pgp_detect((const unsigned char *)kept.data, kept.len))
+    if (rs_store_read(u, name, KEYS_HEAD, &kept, &why))
+    {
+        was = kept_header((const unsigned char *)kept.data, kept.len);
+    }
+    if (kept.data == NULL ||
+        (was == 0 && !rs_pgp_detect((const unsigned char *)kept.data, kept.len)))
     {
         rs_buf_reset(&why);
-        rs_buf_addstr(&why, "what was kept of it is not OpenPGP key packets");
+        rs_buf_addstr(&why, "what was kept of it is not OpenPGP key packets, nor a sealed file's "
+                            "header");
     } else if (rs_store_stat(r->st, name, &sb) != 0)
     {
         /* Pruned since: nothing to put back. */
@@ -8961,7 +9161,9 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
 
         head = rs_xmalloc(KEYS_HEAD);
         got = rs_store_peek(r->st, name, head, KEYS_HEAD);
-        if (got > 0 && !rs_seal_detect(head, (size_t)got))
+        if (got > 0 && ((was == 0 && !rs_seal_detect(head, (size_t)got)) ||
+                        (was != 0 && (size_t)got >= kept.len &&
+                         memcmp(head, kept.data, kept.len) == 0)))
         {
             /* Put back already. */
             out->already++;
@@ -8971,7 +9173,7 @@ static void undo_one(struct rs_repo *r, const struct rs_store *u, const char *na
             n = rs_seal_recipients(head, (size_t)got, ids, RS_SEAL_MAX_RECIPIENTS, &kind);
         }
     }
-    if (!done && head && (n == 0 || kind != RS_SEAL_OPENPGP))
+    if (!done && head && (n == 0 || (int)kind != (was != 0 ? was : RS_SEAL_OPENPGP)))
     {
         rs_buf_addstr(&why, "it is not a rekeyed file now");
     } else if (!done && head &&
@@ -9207,7 +9409,6 @@ static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct 
     struct rs_store_stat sb;
     unsigned char       *head = NULL;
     size_t               n = 0;
-    bool                 to_keys = false;
     bool                 done = false;
     bool                 read;
 
@@ -9227,7 +9428,8 @@ static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct 
         n = rs_seal_recipients((const unsigned char *)hdr.data, hdr.len, ids,
                                RS_SEAL_MAX_RECIPIENTS, &kind);
     }
-    if (read && (n == 0 || kind != RS_SEAL_OPENPGP || hdr.len != rs_seal_header_size(n)))
+    if (read && (n == 0 || (kind != RS_SEAL_OPENPGP && kind != RS_SEAL_STREAM) ||
+                 hdr.len != rs_seal_header_size(n)))
     {
         rs_buf_reset(&why);
         rs_buf_addstr(&why, "what was staged is not a rekeyed file's header");
@@ -9244,25 +9446,24 @@ static void apply_one(struct rs_repo *r, const struct rs_store *a, const struct 
 
         head = rs_xmalloc(KEYS_HEAD);
         got = rs_store_peek(r->st, name, head, KEYS_HEAD);
-        if (got > 0 && rs_seal_detect(head, (size_t)got))
+        if (got > 0 && (size_t)got >= hdr.len && memcmp(head, hdr.data, hdr.len) == 0)
         {
-            if ((size_t)got >= hdr.len && memcmp(head, hdr.data, hdr.len) == 0)
-            {
-                out->already++;
-                done = true;
-            } else
-            {
-                rs_buf_addstr(&why, "it was rekeyed since, otherwise than this was staged");
-            }
+            out->already++;
+            done = true;
         } else
         {
-            size_t off = got > 0 && rs_pgp_detect(head, (size_t)got)
-                             ? rs_pgp_data_offset(head, (size_t)got, &to_keys)
-                             : 0;
+            int    status = 0;
+            size_t off = rekey_put_off(head, got > 0 ? (size_t)got : 0, sb.size,
+                                       (const unsigned char *)hdr.data, hdr.len, kind,
+                                       (const char (*)[17])ids, n, &status, &why);
 
-            if (off == 0 || !to_keys || sb.size <= off)
+            if (off == 0 && status == 200)
             {
-                rs_buf_addstr(&why, "it is not a file encrypted to OpenPGP keys");
+                rs_buf_reset(&why);
+                rs_buf_addstr(&why, "it was rekeyed since, otherwise than this was staged");
+            } else if (off == 0)
+            {
+                done = false;   /* why says why */
             } else if (u && rs_store_read(u, name, KEYS_HEAD, &kept, &why) &&
                        (kept.len != off || memcmp(kept.data, head, off) != 0))
             {
@@ -9873,8 +10074,8 @@ enum wrap_cmp {
 
 struct wrap {
     enum wrap_cmp  cmp;
-    bool           src_rekeyed;
-    bool           dst_rekeyed;
+    bool           src_sealed;
+    bool           dst_sealed;
     size_t         dst_off;      /* where the destination's data packet begins */
     uint64_t       dst_size;
     struct rs_buf  header;       /* WRAP_REWRAP's: the source's header */
@@ -9887,16 +10088,16 @@ struct wrap {
 
 /* Where the data packet of a file whose first `got` bytes are `head`
  * begins, and whether it is a rekeyed one; 0 for what holds none. */
-static size_t wrapped_data(const unsigned char *head, size_t got, bool *rekeyed)
+static size_t wrapped_data(const unsigned char *head, size_t got, bool *sealed)
 {
-    *rekeyed = false;
-    if (rs_seal_kind_of(head, got) == RS_SEAL_OPENPGP)
+    *sealed = false;
+    if (rs_seal_detect(head, got))
     {
         char              ids[RS_SEAL_MAX_RECIPIENTS][17];
         enum rs_seal_kind kind = RS_SEAL_STREAM;
         size_t            n = rs_seal_recipients(head, got, ids, RS_SEAL_MAX_RECIPIENTS, &kind);
 
-        *rekeyed = n > 0;
+        *sealed = n > 0;
         return n > 0 ? rs_seal_header_size(n) : 0;
     }
     if (!rs_seal_detect(head, got) && rs_pgp_detect(head, got))
@@ -9906,6 +10107,18 @@ static size_t wrapped_data(const unsigned char *head, size_t got, bool *rekeyed)
         return rs_pgp_data_offset(head, got, &to_keys);
     }
     return 0;
+}
+
+/* Whether the sealed headers `a` (`alen` bytes) and `b` are sealed to other
+ * keys than each other's. */
+static bool other_keys(const unsigned char *a, size_t alen, const unsigned char *b, size_t blen)
+{
+    char   ia[RS_SEAL_MAX_RECIPIENTS][17];
+    char   ib[RS_SEAL_MAX_RECIPIENTS][17];
+    size_t na = rs_seal_recipients(a, alen, ia, RS_SEAL_MAX_RECIPIENTS, NULL);
+    size_t nb = rs_seal_recipients(b, blen, ib, RS_SEAL_MAX_RECIPIENTS, NULL);
+
+    return !ids_same((const char (*)[17])ia, na, (const char (*)[17])ib, nb);
 }
 
 static void wrap_compare(const struct rs_store *src, const struct rs_store *dst,
@@ -9930,8 +10143,8 @@ static void wrap_compare(const struct rs_store *src, const struct rs_store *dst,
     }
     if (gs > 0 && gd > 0)
     {
-        so = wrapped_data(hs, (size_t)gs, &w->src_rekeyed);
-        doff = wrapped_data(hd, (size_t)gd, &w->dst_rekeyed);
+        so = wrapped_data(hs, (size_t)gs, &w->src_sealed);
+        doff = wrapped_data(hd, (size_t)gd, &w->dst_sealed);
     }
     /* As it is, to its size, from the same start: a sealed file's begins
      * with what its sealing chose at random, so the one file. */
@@ -9950,7 +10163,12 @@ static void wrap_compare(const struct rs_store *src, const struct rs_store *dst,
 
         if (avail >= need && memcmp(hs + so, hd + doff, avail) == 0)
         {
-            w->cmp = w->src_rekeyed && !w->dst_rekeyed ? WRAP_REWRAP : WRAP_SAME;
+            /* The source's header given to the copy: where the copy's is
+             * OpenPGP's, or sealed to other keys (a rekey --rewrap since
+             * the copy was made). */
+            w->cmp = w->src_sealed && (!w->dst_sealed || other_keys(hs, so, hd, doff))
+                         ? WRAP_REWRAP
+                         : WRAP_SAME;
             w->dst_off = doff;
             w->dst_size = ds.size;
             if (w->cmp == WRAP_REWRAP)
@@ -10005,7 +10223,7 @@ static bool copy_pack(const struct rs_repo *r, const struct rs_repo *dest, const
 
             wrap_compare(r->st, dest->st, idx, &w);
             differ = w.cmp == WRAP_DIFFERENT ||
-                     (differ && !w.src_rekeyed && !w.dst_rekeyed);
+                     (differ && !w.src_sealed && !w.dst_sealed);
             if (w.cmp == WRAP_REWRAP)
             {
                 char                *other;
@@ -10183,6 +10401,12 @@ static bool copy_rewrap(const struct rs_repo *r, struct rs_repo **dest, const ch
         {
             rs_buf_addf(err, "%s/%s: there already, and not the same as %s's", dest_dir, name,
                         r->dir);
+            ok = false;
+        } else if (w.cmp == WRAP_REWRAP && w.dst_sealed && !rs_store_takes_rewrap(d->st))
+        {
+            rs_buf_addf(err, "%s/%s: sealed to other keys than %s's, and its restate-proxy "
+                        "(6.0.0.12 or before) cannot take a sealed file's header made again: "
+                        "upgrade it", dest_dir, name, r->dir);
             ok = false;
         } else if (w.cmp == WRAP_REWRAP)
         {

@@ -102,6 +102,11 @@ int rs_seal_kind_of(const unsigned char *head, size_t len);
 size_t rs_seal_recipients(const unsigned char *data, size_t len, char ids[][17], size_t max,
                           enum rs_seal_kind *kind);
 
+/* Whether two sealed files' headers, the first `alen` and `blen` bytes of
+ * each, hold the same salt: a header made again for a file sealed already
+ * keeps its own (rs_seal_rewrap), as its data needs. */
+bool rs_seal_same_salt(const unsigned char *a, size_t alen, const unsigned char *b, size_t blen);
+
 /* How many bytes of a file reach past the header of a sealed file sealed to
  * `n` keys: what rs_seal_recipients needs to see. */
 size_t rs_seal_header_size(size_t n);
@@ -132,6 +137,17 @@ bool rs_seal_write(const char *const *pubs, size_t n, int in, int out, struct rs
  */
 bool rs_seal_write_openpgp(const char *const *pubs, size_t n, const unsigned char *session,
                            size_t len, int out, struct rs_buf *err);
+
+/*
+ * A sealed file's header made again for other keys (restate rekey --rewrap):
+ * `head`, the file's first `len` bytes, its whole header at least, opened
+ * with the secret keys held, and the same secret, under the same salt and of
+ * the same kind, sealed to the public keys in the files `pubs`, appended to
+ * `hdr` (rs_seal_header_size(n) bytes). What follows the old header is the
+ * data the new one opens, unchanged. False, with why.
+ */
+bool rs_seal_rewrap(const unsigned char *head, size_t len, const char *const *pubs, size_t n,
+                    struct rs_buf *hdr, struct rs_buf *err);
 
 /*
  * Opens the sealed file read from `in` into `out` with the secret keys held:

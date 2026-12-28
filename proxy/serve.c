@@ -847,8 +847,9 @@ static void open_session(const struct rs_proxy_conn *c, const struct rs_request 
     if (kind == RS_PROXY_REKEY)
     {
         /* From 5.5, a rekey session takes a snapshot's signatures, made
-         * again over its rekeyed index, the way it takes headers. */
-        rs_buf_addstr(&a->headers, "Restate-Takes: signatures\r\n");
+         * again over its rekeyed index, the way it takes headers; from
+         * after 6.0.0.12, a sealed file's header made again for other keys. */
+        rs_buf_addstr(&a->headers, "Restate-Takes: signatures rewrap\r\n");
     }
     rs_buf_addf(&a->body, "%s\n", id);
 }

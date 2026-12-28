@@ -538,6 +538,11 @@ bool rs_store_takes_signatures(const struct rs_store *st)
     return !st->remote || rs_remote_takes_signatures(st->remote);
 }
 
+bool rs_store_takes_rewrap(const struct rs_store *st)
+{
+    return !st->remote || rs_remote_takes_rewrap(st->remote);
+}
+
 void rs_store_prefetch(const struct rs_store *st, const char *const *names, size_t n)
 {
     if (st->remote)
