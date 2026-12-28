@@ -417,11 +417,20 @@ jobs:
             sudo pkg_add -I bash gmake
             ;;
           NetBSD)
-            # The image's pkgin points at FTP, which times out.
-            echo "https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/amd64/$(uname -r)/All" \
-              | sudo tee /usr/pkg/etc/pkgin/repositories.conf
+            # The image's pkgin points at FTP, which times out; use HTTPS:
+            # the CDN, two of NetBSD's mirrors and its own server in turns (on
+            # 2026-12-28 the CDN and ftp.NetBSD.org were both down for hours).
             n=0
-            until sudo pkgin -y update && sudo pkgin -y install bash gmake perl; do
+            while :; do
+              case $((n % 4)) in
+                0) HOST=https://cdn.NetBSD.org/pub/pkgsrc ;;
+                1) HOST=https://ftp.jaist.ac.jp/pub/pkgsrc ;;
+                2) HOST=https://ftp.allbsd.org/pkgsrc ;;
+                *) HOST=https://ftp.NetBSD.org/pub/pkgsrc ;;
+              esac
+              echo "${HOST}/packages/NetBSD/amd64/$(uname -r)/All" \
+                | sudo tee /usr/pkg/etc/pkgin/repositories.conf
+              sudo pkgin -y update && sudo pkgin -y install bash gmake perl && break
               n=$((n + 1))
               [ "$n" -lt 5 ] || { echo "pkgin could not install bash and gmake" >&2; exit 1; }
               sleep 15

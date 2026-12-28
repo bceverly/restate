@@ -803,15 +803,23 @@ jobs:
         shell: cpa.sh {0}
         run: |
           set -e
-          # The image's pkgin points at FTP, which times out; use the HTTPS CDN.
+          # The image's pkgin points at FTP, which times out; use HTTPS: the
+          # CDN, two of NetBSD's mirrors and its own server in turns, as on
+          # 2026-12-28 the CDN and ftp.NetBSD.org were both down for hours.
           REL="$(uname -r)"
-          echo "https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/amd64/${REL}/All" \
-            | sudo tee /usr/pkg/etc/pkgin/repositories.conf
           n=0
           until [ "$n" -ge 5 ]; do
+            case $((n % 4)) in
+              0) HOST=https://cdn.NetBSD.org/pub/pkgsrc ;;
+              1) HOST=https://ftp.jaist.ac.jp/pub/pkgsrc ;;
+              2) HOST=https://ftp.allbsd.org/pkgsrc ;;
+              *) HOST=https://ftp.NetBSD.org/pub/pkgsrc ;;
+            esac
+            echo "${HOST}/packages/NetBSD/amd64/${REL}/All" \
+              | sudo tee /usr/pkg/etc/pkgin/repositories.conf
             sudo pkgin -y update && sudo pkgin -y install bash gmake perl && break
             n=$((n + 1))
-            echo "pkgin attempt $n failed; retrying in 15s..." >&2
+            echo "pkgin attempt $n (from $HOST) failed; retrying in 15s..." >&2
             sleep 15
           done
           if [ "$n" -ge 5 ]; then
