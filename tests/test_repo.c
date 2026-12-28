@@ -3085,6 +3085,8 @@ static void test_rewrap(const char *top)
 
         TEST_CASE("repo: a header made again that the proxy's account cannot place is staged, "
                   "and --apply puts it in place");
+        /* Root can replace any file, so nothing is staged for it. */
+        if (geteuid() != 0)
         {
             char *snapd = rs_xasprintf("%s/snapshots/%s", proxied, name);
             char *cundo = rs_xasprintf("%s/client/" RS_REKEY_UNDO_DIR, dir);
@@ -3109,20 +3111,18 @@ static void test_rewrap(const char *top)
             rs_buf_add(&fresh, head.data + rs_seal_header_size(1),
                        head.len - rs_seal_header_size(1));
             {
-                char *expect = rs_xasprintf("%s/expect", dir);
-                FILE *f = fopen(expect, "wb");
+                /* Its head, as far as was read of it: the header made again,
+                 * and the data after it as it was. */
+                unsigned char *now = rs_xmalloc(fresh.len);
+                FILE          *f = fopen(from, "rb");
+                size_t         n = f ? fread(now, 1, fresh.len, f) : 0;
 
-                CHECK(f && fwrite(fresh.data, 1, fresh.len, f) == fresh.len);
                 if (f)
                 {
                     (void)fclose(f);
                 }
-                /* Its head, as far as was read of it: the header made again,
-                 * and the data after it as it was. */
-                cmd = rs_xasprintf("cmp -s -n %zu '%s' '%s'", fresh.len, expect, from);
-                CHECK(system(cmd) == 0);
-                free(cmd);
-                free(expect);
+                CHECK(n == fresh.len && memcmp(now, fresh.data, fresh.len) == 0);
+                free(now);
             }
             /* Undone again from its journal: the old header back. */
             CHECK(r && rs_repo_rekey_undo(r, cundo, &k, &err));
