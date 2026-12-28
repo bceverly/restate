@@ -492,9 +492,10 @@ section "container images"
 # No workflow pulls from Docker Hub alone: on 2026-12-16 it refused GitHub's
 # runners and failed a release. Every image is pulled with
 # scripts/pull-image.sh, which tries AWS's and Google's copies before Docker
-# Hub, and run with --pull=never, so a run cannot pull past it; a job
-# container, which nothing pulls first, names a registry that is not Docker
-# Hub. Comment lines are not code, and are left out.
+# Hub, and run with --pull=never, so a run cannot pull past it. No job runs
+# in a job container: GitHub pulls that itself, from the one registry it
+# names, with nowhere else to go when that one refuses (AWS's, "Data limit
+# exceeded", on 2026-12-28). Comment lines are not code, and are left out.
 IMAGE_HITS="$(awk '
   /^[[:space:]]*#/ { next }
   /docker pull|podman pull/ {
@@ -504,9 +505,7 @@ IMAGE_HITS="$(awk '
     print FILENAME ":" FNR ": docker run without --pull=never"
   }
   /^[[:space:]]*container:/ {
-    v = $0; sub(/^[[:space:]]*container:[[:space:]]*/, "", v)
-    if (v !~ /^[a-z0-9.-]+\.[a-z]+(:[0-9]+)?\// || v ~ /^docker\.io\//)
-      print FILENAME ":" FNR ": a job container from Docker Hub: name another registry"
+    print FILENAME ":" FNR ": a job container, which GitHub pulls from one registry: use scripts/pull-image.sh and docker run --pull=never"
   }
 ' .github/workflows/*.yml)"
 if [ -z "$IMAGE_HITS" ]; then

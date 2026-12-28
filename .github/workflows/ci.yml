@@ -133,64 +133,59 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    container: public.ecr.aws/docker/library/ubuntu:26.04
+    # Not a job container: GitHub pulls one itself, from the one registry it
+    # names, and on 2026-12-28 AWS's copy refused ("Data limit exceeded")
+    # with nowhere else to go. Pulled like every other image instead, past
+    # any one registry's outage, and run with --pull=never.
     steps:
-      - name: Install what the README says a developer needs
-        run: |
-          export DEBIAN_FRONTEND=noninteractive
-          # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
-          # something Acquire::Retries retries, and settles in a minute or two.
-          for try in 1 2 3; do apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
-          # The base image is "minimized": dpkg deletes manpages as packages
-          # unpack, and /usr/bin/man is replaced by a stub that prints a notice
-          # and exits 0 -- so `man -w restate` would pass without looking.
-          # Both are undone, so the manpage check below checks something.
-          rm -f /etc/dpkg/dpkg.cfg.d/excludes
-          apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-            build-essential git ca-certificates man-db perl openssl
-          if dpkg-divert --list /usr/bin/man | grep -q man.REAL; then
-            rm -f /usr/bin/man
-            dpkg-divert --quiet --remove --rename /usr/bin/man
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Say what this actually is
+      - name: Build, test and install it as the README says, in Ubuntu 26.04
         run: |
-          . /etc/os-release && echo "$PRETTY_NAME"
-          cc --version | head -1
-          make --version | head -1
-
-      # The checkout belongs to another uid inside the container; scripts/
-      # version.sh asks git about it, and git refuses an unsafe directory.
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: make build
-        run: make build WERROR=-Werror
-
-      - name: make test-unit and test-cli
-        run: make test-unit test-cli
-
-      - name: make install, staged and then for real
-        run: |
-          make install DESTDIR="$PWD/staged"
-          test -x staged/usr/local/sbin/restate
-          test "$(stat -c '%a' staged/usr/local/sbin/restate)" = 755
-          test "$(stat -c '%a' staged/usr/local/share/man/man8/restate.8)" = 644
-          test "$(stat -c '%a' staged/usr/local/libexec/restate/hooks/postgresql)" = 755
-          rm -rf staged
-          make install
-          /usr/local/sbin/restate --version
-          # The path, not just a zero exit: see the install step above.
-          # Resolved, because Ubuntu's /usr/local/man is a link to share/man
-          # and man(1) reports the page through it.
-          test "$(realpath "$(man -w restate)")" = /usr/local/share/man/man8/restate.8
-          man -w restate
-          /usr/local/sbin/restate classify /etc/passwd /usr/bin/ls /var/cache/apt
-          make uninstall
-          test ! -e /usr/local/sbin/restate
-          test ! -e /usr/local/libexec/restate
+          scripts/pull-image.sh ubuntu:26.04
+          docker run --rm --pull=never -v "$PWD:/w" -w /w ubuntu:26.04 bash -c '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            # Three tries: a mirror caught mid-sync ("File has unexpected size") is not
+            # something Acquire::Retries retries, and settles in a minute or two.
+            for try in 1 2 3; do apt-get -o Acquire::Retries=5 update -qq && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
+            # The base image is "minimized": dpkg deletes manpages as packages
+            # unpack, and /usr/bin/man is replaced by a stub that prints a notice
+            # and exits 0 -- so `man -w restate` would pass without looking.
+            # Both are undone, so the manpage check below checks something.
+            rm -f /etc/dpkg/dpkg.cfg.d/excludes
+            apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
+              build-essential git ca-certificates man-db perl openssl
+            if dpkg-divert --list /usr/bin/man | grep -q man.REAL; then
+              rm -f /usr/bin/man
+              dpkg-divert --quiet --remove --rename /usr/bin/man
+            fi
+            . /etc/os-release && echo "$PRETTY_NAME"
+            cc --version | head -1
+            make --version | head -1
+            # The checkout belongs to another uid inside the container; scripts/
+            # version.sh asks git about it, and git refuses an unsafe directory.
+            git config --global --add safe.directory /w
+            make build WERROR=-Werror
+            make test-unit test-cli
+            make install DESTDIR="$PWD/staged"
+            test -x staged/usr/local/sbin/restate
+            test "$(stat -c "%a" staged/usr/local/sbin/restate)" = 755
+            test "$(stat -c "%a" staged/usr/local/share/man/man8/restate.8)" = 644
+            test "$(stat -c "%a" staged/usr/local/libexec/restate/hooks/postgresql)" = 755
+            rm -rf staged
+            make install
+            /usr/local/sbin/restate --version
+            # The path, not just a zero exit: see the install above. Resolved,
+            # because Ubuntu'"'"'s /usr/local/man is a link to share/man and
+            # man(1) reports the page through it.
+            test "$(realpath "$(man -w restate)")" = /usr/local/share/man/man8/restate.8
+            man -w restate
+            /usr/local/sbin/restate classify /etc/passwd /usr/bin/ls /var/cache/apt
+            make uninstall
+            test ! -e /usr/local/sbin/restate
+            test ! -e /usr/local/libexec/restate
+            make clean'
 
   # ==========================================================================
   # aarch64: plain char is unsigned there and the ABI differs. Native runners,
